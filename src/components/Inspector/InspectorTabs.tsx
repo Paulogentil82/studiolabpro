@@ -36,6 +36,8 @@ import { BUILTIN_TEMPLATES, TemplateCategory } from '../../canvasEngine/template
 import { assetStore } from '../../storage/indexedDB';
 import { useStudio } from '../../store/useStudioStore';
 import {
+  BackgroundMode,
+  BackgroundPattern,
   BrushStyle,
   GoboBlendMode,
   GoboType,
@@ -43,6 +45,7 @@ import {
   GridPreset,
   ImageShape,
   LightLeakStyle,
+  StoryBackgroundConfig,
   StoryFrameType,
   WidgetTheme,
   WidgetType,
@@ -231,8 +234,27 @@ const SHAPES: Array<{ id: ImageShape; label: string }> = [
   { id: 'torn', label: 'Rasgada' },
 ];
 
+const BG_GRADIENT_PRESETS: Array<{ name: string; c1: string; c2: string; angle: number; mode: BackgroundMode }> = [
+  { name: 'Studio', c1: '#1E1B4B', c2: '#845EF7', angle: 140, mode: 'gradient' },
+  { name: 'Sunset', c1: '#FB7185', c2: '#F59E0B', angle: 135, mode: 'gradient' },
+  { name: 'Linho', c1: '#FAF5EE', c2: '#E5D3C0', angle: 160, mode: 'gradient' },
+  { name: 'Noite', c1: '#070A13', c2: '#1E293B', angle: 180, mode: 'radial' },
+  { name: 'Rosé', c1: '#4C1D95', c2: '#FF6B8B', angle: 130, mode: 'radial' },
+  { name: 'Botânico', c1: '#142219', c2: '#4A7C59', angle: 145, mode: 'gradient' },
+];
+
+const BG_PATTERNS: Array<{ id: BackgroundPattern; label: string }> = [
+  { id: 'none', label: 'Sem' },
+  { id: 'grid', label: 'Grade' },
+  { id: 'dots', label: 'Poá' },
+  { id: 'stripes', label: 'Listras' },
+  { id: 'checker', label: 'Xadrez' },
+  { id: 'paper', label: 'Papel' },
+];
+
 export const FotosGradesTab: React.FC = () => {
   const {
+    currentStory,
     demoPhotos,
     selectedLayer,
     activeGridCellIdx,
@@ -240,9 +262,26 @@ export const FotosGradesTab: React.FC = () => {
     addImageLayer,
     addGridLayer,
     updateLayer,
+    updateCurrentStory,
     commitHistory,
     showToast,
   } = useStudio();
+
+  const bgCfg: StoryBackgroundConfig = {
+    mode: currentStory.bgConfig?.mode || 'solid',
+    color1: currentStory.bgConfig?.color1 || currentStory.bg || '#0E1322',
+    color2: currentStory.bgConfig?.color2 || '#845EF7',
+    angle: currentStory.bgConfig?.angle ?? 135,
+    pattern: currentStory.bgConfig?.pattern || 'none',
+    patternColor: currentStory.bgConfig?.patternColor || '#FFFFFF',
+    patternOpacity: currentStory.bgConfig?.patternOpacity ?? 18,
+    patternScale: currentStory.bgConfig?.patternScale ?? 100,
+  };
+
+  const setBgConfig = (patch: Partial<StoryBackgroundConfig>, commit = false) => {
+    const next: StoryBackgroundConfig = { ...bgCfg, ...patch };
+    updateCurrentStory((s) => ({ ...s, bg: next.color1, bgConfig: next }), commit);
+  };
 
   const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -569,6 +608,202 @@ export const FotosGradesTab: React.FC = () => {
             </div>
           </div>
         )}
+      </div>
+
+      {/* Editable Story Background: Solid / Gradient / Radial + Procedural Patterns & Paper Texture */}
+      <div className="border-t border-white/10 pt-3.5 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="font-bold text-slate-200">Fundo do Story (Gradientes & Padrões)</span>
+          <span className="text-[10px] text-slate-400">1080×1920</span>
+        </div>
+
+        {/* Mode Switch */}
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0B1020] border border-white/10">
+          {(
+            [
+              { id: 'solid', label: 'Sólido' },
+              { id: 'gradient', label: 'Gradiente' },
+              { id: 'radial', label: 'Radial' },
+            ] as Array<{ id: BackgroundMode; label: string }>
+          ).map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setBgConfig({ mode: m.id }, true)}
+              className={`py-1.5 rounded-lg text-[10.5px] font-bold transition ${
+                bgCfg.mode === m.id ? 'bg-[#845EF7] text-white' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Curated Gradient Swatches */}
+        <div className="grid grid-cols-6 gap-1.5">
+          {BG_GRADIENT_PRESETS.map((gp) => (
+            <button
+              key={gp.name}
+              type="button"
+              title={`Aplicar fundo ${gp.name}`}
+              onClick={() =>
+                setBgConfig({ mode: gp.mode, color1: gp.c1, color2: gp.c2, angle: gp.angle }, true)
+              }
+              className="h-8 rounded-lg border border-white/20 hover:scale-105 transition relative overflow-hidden"
+              style={{
+                background:
+                  gp.mode === 'radial'
+                    ? `radial-gradient(circle at 50% 35%, ${gp.c2}, ${gp.c1})`
+                    : `linear-gradient(${gp.angle}deg, ${gp.c1}, ${gp.c2})`,
+              }}
+            />
+          ))}
+        </div>
+
+        {/* Color Pickers + Swap */}
+        <div className="flex items-center gap-2">
+          <label className="flex-1 flex items-center justify-between bg-[#0B1020] border border-white/10 rounded-lg px-2 py-1.5">
+            <span className="text-[11px] text-slate-300">Cor 1</span>
+            <input
+              type="color"
+              value={bgCfg.color1}
+              onChange={(e) => setBgConfig({ color1: e.target.value })}
+              onBlur={commitHistory}
+              className="w-6 h-6 bg-transparent cursor-pointer"
+            />
+          </label>
+          {bgCfg.mode !== 'solid' && (
+            <>
+              <label className="flex-1 flex items-center justify-between bg-[#0B1020] border border-white/10 rounded-lg px-2 py-1.5">
+                <span className="text-[11px] text-slate-300">Cor 2</span>
+                <input
+                  type="color"
+                  value={bgCfg.color2}
+                  onChange={(e) => setBgConfig({ color2: e.target.value })}
+                  onBlur={commitHistory}
+                  className="w-6 h-6 bg-transparent cursor-pointer"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setBgConfig({ color1: bgCfg.color2, color2: bgCfg.color1 }, true)}
+                title="Inverter cores do gradiente"
+                className="px-2 py-2 rounded-lg bg-[#0B1020] border border-white/10 text-slate-300 hover:text-white text-[10.5px] font-bold"
+              >
+                ⇄
+              </button>
+            </>
+          )}
+        </div>
+
+        <BrandSwatches
+          activeColor={bgCfg.color1}
+          onPick={(hex) => setBgConfig({ color1: hex }, true)}
+        />
+
+        {bgCfg.mode !== 'solid' && (
+          <div>
+            <div className="flex justify-between text-slate-400 mb-1">
+              <span>{bgCfg.mode === 'radial' ? 'Posição do Foco' : 'Ângulo do Gradiente'}</span>
+              <span className="font-mono tabular-nums text-white">{bgCfg.angle}°</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={360}
+              value={bgCfg.angle}
+              onChange={(e) => setBgConfig({ angle: Number(e.target.value) })}
+              onMouseUp={commitHistory}
+              onTouchEnd={commitHistory}
+              className="studio-slider"
+            />
+          </div>
+        )}
+
+        {/* Pattern / Texture Selector */}
+        <div className="space-y-2 pt-1">
+          <span className="text-slate-300 font-semibold block">Textura / Padrão de Fundo</span>
+          <div className="grid grid-cols-3 gap-1">
+            {BG_PATTERNS.map((pt) => (
+              <button
+                key={pt.id}
+                type="button"
+                onClick={() => setBgConfig({ pattern: pt.id }, true)}
+                className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition ${
+                  bgCfg.pattern === pt.id
+                    ? 'bg-[#845EF7] text-white'
+                    : 'bg-[#0B1020] border border-white/10 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {pt.label}
+              </button>
+            ))}
+          </div>
+
+          {bgCfg.pattern !== 'none' && (
+            <div className="space-y-2 p-2.5 rounded-xl bg-[#0B1020] border border-white/10">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Cor do Padrão</span>
+                <div className="flex items-center gap-1.5">
+                  {['#FFFFFF', '#0F172A', '#F59E0B', '#845EF7'].map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setBgConfig({ patternColor: c }, true)}
+                      className={`w-4 h-4 rounded-full border ${
+                        (bgCfg.patternColor || '#FFFFFF').toLowerCase() === c.toLowerCase()
+                          ? 'border-[#845EF7] ring-1 ring-[#845EF7]'
+                          : 'border-white/30'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={bgCfg.patternColor || '#FFFFFF'}
+                    onChange={(e) => setBgConfig({ patternColor: e.target.value })}
+                    onBlur={commitHistory}
+                    className="w-5 h-5 bg-transparent cursor-pointer"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>Opacidade</span>
+                    <span className="font-mono tabular-nums text-white">{bgCfg.patternOpacity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={100}
+                    value={bgCfg.patternOpacity}
+                    onChange={(e) => setBgConfig({ patternOpacity: Number(e.target.value) })}
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>Escala</span>
+                    <span className="font-mono tabular-nums text-white">{bgCfg.patternScale}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={50}
+                    max={200}
+                    value={bgCfg.patternScale}
+                    onChange={(e) => setBgConfig({ patternScale: Number(e.target.value) })}
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

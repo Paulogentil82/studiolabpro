@@ -70,6 +70,16 @@ interface HistorySnapshot {
   selectedLayerId: string | null;
 }
 
+export type LayerAlignMode =
+  | 'left'
+  | 'center-h'
+  | 'right'
+  | 'top'
+  | 'center-v'
+  | 'bottom'
+  | 'center-both'
+  | 'reset-rotation';
+
 interface StudioContextValue {
   ready: boolean;
   assetRevision: number;
@@ -86,6 +96,8 @@ interface StudioContextValue {
   setShowSafeZone: (v: boolean) => void;
   bypassFilters: boolean;
   setBypassFilters: (v: boolean) => void;
+  storyPreviewOpen: boolean;
+  setStoryPreviewOpen: (v: boolean) => void;
   zoom: number;
   setZoom: (z: number) => void;
   activeTab: InspectorTab;
@@ -139,6 +151,8 @@ interface StudioContextValue {
   addBrushLayer: (layer: StudioLayer) => void;
   deleteLayer: (id: string) => void;
   duplicateLayer: (id: string) => void;
+  cloneLayerForAltDrag: (id: string) => StudioLayer | null;
+  alignLayer: (id: string, align: LayerAlignMode) => void;
   moveLayerIndex: (id: string, direction: 'up' | 'down') => void;
   reorderLayer: (fromId: string, toId: string) => void;
   clearBrushLayers: () => void;
@@ -203,6 +217,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [toolMode, setToolMode] = useState<ToolMode>('select');
   const [showSafeZone, setShowSafeZone] = useState(false);
   const [bypassFilters, setBypassFilters] = useState(false);
+  const [storyPreviewOpen, setStoryPreviewOpen] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [activeTab, setActiveTab] = useState<InspectorTab>('modelos');
   const [brand, setBrand] = useState<BrandKit>(DEFAULT_BRAND);
@@ -223,8 +238,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toastTimerRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
 
-  const stateRef = useRef({ stories, currentStoryId, selectedLayerId, brand });
-  stateRef.current = { stories, currentStoryId, selectedLayerId, brand };
+  const stateRef = useRef({ stories, currentStoryId, selectedLayerId, brand, storyPreviewOpen });
+  stateRef.current = { stories, currentStoryId, selectedLayerId, brand, storyPreviewOpen };
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -464,38 +479,161 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Ação refeita');
   }, [showToast]);
 
-  // Global keyboard shortcuts (Ctrl+Z / Ctrl+Y / Delete)
+  // Global keyboard shortcuts (Undo/Redo, Duplicate, Delete, Arrow Nudge, Layer Order, Lock, Safe Zone, Preview)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+
+      const key = e.key;
+      const lower = key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (key === 'Escape') {
+        if (stateRef.current.storyPreviewOpen) {
+          setStoryPreviewOpen(false);
+          return;
+        }
+        setSelectedLayerId(null);
+        setActiveGridCellIdx(null);
+        setToolMode('select');
+        return;
+      }
+
+      // Pause editor shortcuts while fullscreen story preview is open
+      if (stateRef.current.storyPreviewOpen) return;
+
+      if (mod && lower === 'z') {
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        return;
+      }
+      if (mod && lower === 'y') {
         e.preventDefault();
         redo();
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && stateRef.current.selectedLayerId) {
+        return;
+      }
+
+      const selId = stateRef.current.selectedLayerId;
+      const curStory = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+      const selLayer = curStory?.layers.find((l) => l.id === selId) || null;
+
+      if (mod && lower === 'd' && selLayer) {
         e.preventDefault();
-        const delId = stateRef.current.selectedLayerId;
+        const copy = {
+          ...clone(selLayer),
+          id: `dup_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          name: `${selLayer.name} (cópia)`,
+          x: Math.min(CANVAS_W - 60, selLayer.x + 36),
+          y: Math.min(CANVAS_H - 60, selLayer.y + 36),
+        };
+        setStories((prev) => {
+          const next = prev.map((st) =>
+            st.id === stateRef.current.currentStoryId ? { ...st, layers: [...st.layers, copy] } : st
+          );
+          pushSnapshot(next, stateRef.current.currentStoryId, copy.id);
+          return next;
+        });
+        setSelectedLayerId(copy.id);
+        showToast('Camada duplicada (Ctrl+D)');
+        return;
+      }
+
+      if ((key === 'Delete' || key === 'Backspace') && selLayer) {
+        e.preventDefault();
+        if (selLayer.locked) {
+          showToast('Camada travada. Destrave (L) para excluir.');
+          return;
+        }
         setStories((prev) => {
           const next = prev.map((st) =>
             st.id === stateRef.current.currentStoryId
-              ? { ...st, layers: st.layers.filter((l) => l.id !== delId) }
+              ? { ...st, layers: st.layers.filter((l) => l.id !== selLayer.id) }
               : st
           );
           pushSnapshot(next, stateRef.current.currentStoryId, null);
           return next;
         });
         setSelectedLayerId(null);
+        return;
+      }
+
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key) && selLayer && selLayer.type !== 'brush') {
+        e.preventDefault();
+        if (selLayer.locked) return;
+        const step = e.shiftKey ? 24 : 4;
+        const dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
+        const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
+        setStories((prev) => {
+          const next = prev.map((st) =>
+            st.id === stateRef.current.currentStoryId
+              ? {
+                  ...st,
+                  layers: st.layers.map((l) => (l.id === selLayer.id ? { ...l, x: l.x + dx, y: l.y + dy } : l)),
+                }
+              : st
+          );
+          pushSnapshot(next, stateRef.current.currentStoryId, selLayer.id);
+          return next;
+        });
+        return;
+      }
+
+      if ((key === '[' || key === ']') && selLayer) {
+        e.preventDefault();
+        const dir = key === ']' ? 1 : -1;
+        setStories((prev) => {
+          const next = prev.map((st) => {
+            if (st.id !== stateRef.current.currentStoryId) return st;
+            const arr = [...st.layers];
+            const idx = arr.findIndex((l) => l.id === selLayer.id);
+            const targetIdx = idx + dir;
+            if (idx === -1 || targetIdx < 0 || targetIdx >= arr.length) return st;
+            [arr[idx], arr[targetIdx]] = [arr[targetIdx], arr[idx]];
+            return { ...st, layers: arr };
+          });
+          pushSnapshot(next, stateRef.current.currentStoryId, selLayer.id);
+          return next;
+        });
+        return;
+      }
+
+      if (!mod && lower === 'l' && selLayer) {
+        e.preventDefault();
+        const nextLocked = !selLayer.locked;
+        setStories((prev) => {
+          const next = prev.map((st) =>
+            st.id === stateRef.current.currentStoryId
+              ? {
+                  ...st,
+                  layers: st.layers.map((l) => (l.id === selLayer.id ? { ...l, locked: nextLocked } : l)),
+                }
+              : st
+          );
+          pushSnapshot(next, stateRef.current.currentStoryId, selLayer.id);
+          return next;
+        });
+        showToast(nextLocked ? 'Camada travada (L)' : 'Camada destravada (L)');
+        return;
+      }
+
+      if (!mod && lower === 'g') {
+        e.preventDefault();
+        setShowSafeZone((v) => !v);
+        return;
+      }
+
+      if (!mod && lower === 'p') {
+        e.preventDefault();
+        setStoryPreviewOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, pushSnapshot]);
+  }, [undo, redo, pushSnapshot, showToast]);
 
   const updateCurrentStory = useCallback(
     (updater: (story: StoryDoc) => StoryDoc, commit = false) => {
@@ -904,6 +1042,63 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       setSelectedLayerId(copy.id);
       showToast('Camada duplicada');
+    },
+    [pushSnapshot, showToast]
+  );
+
+  const cloneLayerForAltDrag = useCallback((id: string): StudioLayer | null => {
+    const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+    const src = cur?.layers.find((l) => l.id === id);
+    if (!src || src.locked) return null;
+    const copy: StudioLayer = {
+      ...clone(src),
+      id: `altdup_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: `${src.name} (cópia)`,
+    };
+    setStories((prev) =>
+      prev.map((st) =>
+        st.id === stateRef.current.currentStoryId ? { ...st, layers: [...st.layers, copy] } : st
+      )
+    );
+    setSelectedLayerId(copy.id);
+    return copy;
+  }, []);
+
+  const alignLayer = useCallback(
+    (id: string, align: LayerAlignMode) => {
+      const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+      const layer = cur?.layers.find((l) => l.id === id);
+      if (!layer || layer.type === 'brush') return;
+      if (layer.locked) {
+        showToast('Camada travada. Destrave para alinhar.');
+        return;
+      }
+      const sc = (layer.scale ?? 100) / 100;
+      const hw = (layer.w * sc) / 2;
+      const hh = (layer.h * sc) / 2;
+      let patch: { x?: number; y?: number; rotation?: number } = {};
+
+      if (align === 'left') patch = { x: Math.round(90 + hw) };
+      else if (align === 'center-h') patch = { x: CANVAS_W / 2 };
+      else if (align === 'right') patch = { x: Math.round(CANVAS_W - 90 - hw) };
+      else if (align === 'top') patch = { y: Math.round(250 + hh) };
+      else if (align === 'center-v') patch = { y: CANVAS_H / 2 };
+      else if (align === 'bottom') patch = { y: Math.round(1620 - hh) };
+      else if (align === 'center-both') patch = { x: CANVAS_W / 2, y: CANVAS_H / 2 };
+      else if (align === 'reset-rotation') patch = { rotation: 0 };
+
+      setStories((prev) => {
+        const next: StoryDoc[] = prev.map((st) =>
+          st.id === stateRef.current.currentStoryId
+            ? {
+                ...st,
+                layers: st.layers.map((l) => (l.id === id ? ({ ...l, ...patch } as StudioLayer) : l)),
+              }
+            : st
+        );
+        pushSnapshot(next, stateRef.current.currentStoryId, id);
+        return next;
+      });
     },
     [pushSnapshot, showToast]
   );
@@ -1410,6 +1605,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setShowSafeZone,
     bypassFilters,
     setBypassFilters,
+    storyPreviewOpen,
+    setStoryPreviewOpen,
     zoom,
     setZoom,
     activeTab,
@@ -1455,6 +1652,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     addBrushLayer,
     deleteLayer,
     duplicateLayer,
+    cloneLayerForAltDrag,
+    alignLayer,
     moveLayerIndex,
     reorderLayer,
     clearBrushLayers,

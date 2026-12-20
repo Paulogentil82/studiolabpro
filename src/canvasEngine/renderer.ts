@@ -1,5 +1,6 @@
 import { assetStore } from '../storage/indexedDB';
 import {
+  BackgroundPattern,
   BrandKit,
   BrushLayer,
   GrainStyle,
@@ -170,6 +171,152 @@ function getFilmDustTile(): HTMLCanvasElement {
   }
   cachedDustTile = tile;
   return tile;
+}
+
+// ==================== PRE-GENERATED 60FPS BACKGROUND PATTERN / TEXTURE CACHE ====================
+const bgPatternCache = new Map<string, HTMLCanvasElement>();
+
+function getBackgroundPatternTile(pattern: Exclude<BackgroundPattern, 'none'>, color: string): HTMLCanvasElement {
+  const key = `${pattern}_${color}`;
+  const existing = bgPatternCache.get(key);
+  if (existing) return existing;
+
+  const tile = document.createElement('canvas');
+  const size = pattern === 'paper' ? 256 : 120;
+  tile.width = size;
+  tile.height = size;
+  const g = tile.getContext('2d');
+
+  if (g) {
+    g.clearRect(0, 0, size, size);
+    if (pattern === 'grid') {
+      g.strokeStyle = color;
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(0, 0.5);
+      g.lineTo(size, 0.5);
+      g.moveTo(0.5, 0);
+      g.lineTo(0.5, size);
+      g.stroke();
+    } else if (pattern === 'dots') {
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(size * 0.25, size * 0.25, 6, 0, Math.PI * 2);
+      g.arc(size * 0.75, size * 0.75, 6, 0, Math.PI * 2);
+      g.fill();
+    } else if (pattern === 'stripes') {
+      g.strokeStyle = color;
+      g.lineWidth = 14;
+      g.beginPath();
+      g.moveTo(-size, size);
+      g.lineTo(size, -size);
+      g.moveTo(0, size * 2);
+      g.lineTo(size * 2, 0);
+      g.moveTo(0, size);
+      g.lineTo(size, 0);
+      g.stroke();
+    } else if (pattern === 'checker') {
+      g.fillStyle = color;
+      const half = size / 2;
+      g.fillRect(0, 0, half, half);
+      g.fillRect(half, half, half, half);
+    } else if (pattern === 'paper') {
+      // Organic fine linen / cotton paper fibers
+      let seed = 55109;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      g.fillStyle = color;
+      for (let i = 0; i < 650; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        const w = 1 + rand() * 3.5;
+        const h = 0.8 + rand() * 1.4;
+        g.globalAlpha = 0.14 + rand() * 0.35;
+        g.fillRect(x, y, w, h);
+      }
+      g.strokeStyle = color;
+      g.lineWidth = 0.8;
+      for (let i = 0; i < 36; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        const len = 8 + rand() * 22;
+        const a = rand() * Math.PI * 2;
+        g.globalAlpha = 0.16 + rand() * 0.22;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+        g.stroke();
+      }
+    }
+  }
+
+  if (bgPatternCache.size > 24) {
+    bgPatternCache.clear();
+  }
+  bgPatternCache.set(key, tile);
+  return tile;
+}
+
+function drawStoryBackground(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
+  const cfg = story.bgConfig;
+  const c1 = cfg?.color1 || story.bg || '#0E1322';
+  const c2 = cfg?.color2 || '#845EF7';
+  const mode = cfg?.mode || 'solid';
+
+  ctx.save();
+  ctx.filter = 'none';
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+
+  if (mode === 'gradient') {
+    const rad = (((cfg?.angle ?? 135) - 90) * Math.PI) / 180;
+    const dx = Math.cos(rad);
+    const dy = Math.sin(rad);
+    const halfDiag = Math.hypot(CANVAS_W, CANVAS_H) / 2;
+    const cx = CANVAS_W / 2;
+    const cy = CANVAS_H / 2;
+    const grad = ctx.createLinearGradient(
+      cx - dx * halfDiag,
+      cy - dy * halfDiag,
+      cx + dx * halfDiag,
+      cy + dy * halfDiag
+    );
+    grad.addColorStop(0, c1);
+    grad.addColorStop(1, c2);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  } else if (mode === 'radial') {
+    const rad = (((cfg?.angle ?? 0) * Math.PI) / 180);
+    const cx = CANVAS_W / 2 + Math.cos(rad) * 220;
+    const cy = CANVAS_H * 0.36 + Math.sin(rad) * 260;
+    const grad = ctx.createRadialGradient(cx, cy, 80, CANVAS_W / 2, CANVAS_H / 2, CANVAS_H * 0.85);
+    grad.addColorStop(0, c2);
+    grad.addColorStop(1, c1);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  } else {
+    ctx.fillStyle = c1;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  }
+
+  // Optional procedural pattern/texture overlay
+  if (cfg && cfg.pattern && cfg.pattern !== 'none' && cfg.patternOpacity > 0) {
+    const patColor = cfg.patternColor || '#FFFFFF';
+    const tile = getBackgroundPatternTile(cfg.pattern, patColor);
+    const pat = ctx.createPattern(tile, 'repeat');
+    if (pat) {
+      const sc = Math.max(0.4, Math.min(2.5, (cfg.patternScale || 100) / 100));
+      if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
+        pat.setTransform(new DOMMatrix().scale(sc, sc));
+      }
+      ctx.globalAlpha = Math.max(0.02, Math.min(1, cfg.patternOpacity / 100));
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    }
+  }
+  ctx.restore();
 }
 
 // Reusable offscreen buffer for real 0-100% filter intensity compositing
@@ -1803,13 +1950,8 @@ export function renderStoryCanvas(
   const isExport = Boolean(opts.isExport);
   const bypassFilters = !isExport && Boolean(opts.bypassFilters);
 
-  ctx.save();
-  ctx.filter = 'none';
-  ctx.globalAlpha = 1;
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = story.bg || '#0E1322';
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-  ctx.restore();
+  // 0. Story Background (Solid / Linear Gradient / Radial Glow + Editable Patterns)
+  drawStoryBackground(ctx, story);
 
   // 1. Layers
   for (const layer of story.layers) {

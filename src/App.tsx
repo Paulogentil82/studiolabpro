@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CanvasStage } from './components/CanvasStage/CanvasStage';
 import { RightInspector } from './components/Inspector/RightInspector';
 import { QuickEditModal } from './components/QuickEditModal';
+import { StoryPreviewModal } from './components/StoryPreviewModal';
 import { LayersSidebar } from './components/Sidebar/LayersSidebar';
 import { TopBar } from './components/TopBar';
 import { StudioProvider, useStudio } from './store/useStudioStore';
@@ -34,6 +35,7 @@ const StudioWorkspace: React.FC = () => {
       </main>
 
       <QuickEditModal />
+      <StoryPreviewModal />
 
       {/* Non-blocking Toast */}
       <div

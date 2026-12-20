@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   Redo2,
+  Smartphone,
   Sparkles,
   Undo2,
   X,
@@ -33,6 +34,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
     redo,
     exportStoryHD,
     exportAllStoriesZip,
+    setStoryPreviewOpen,
   } = useStudio();
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -199,6 +201,16 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
             <Redo2 className="w-3.5 h-3.5" />
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setStoryPreviewOpen(true)}
+          title="Prévia em tela cheia estilo Instagram Stories (P)"
+          className="px-2.5 sm:px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-100 flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+        >
+          <Smartphone className="w-3.5 h-3.5 text-[#845EF7]" />
+          <span className="hidden lg:inline">Prévia IG</span>
+        </button>
 
         <button
           type="button"

@@ -1,8 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  ArrowDown,
+  ArrowUp,
   ClipboardCopy,
+  Copy,
+  Crosshair,
   Download,
   Film,
+  Keyboard,
+  Lock,
   Magnet,
   Maximize2,
   MousePointer2,
@@ -10,9 +22,13 @@ import {
   Pencil,
   Pipette,
   Play,
+  RotateCcw,
   Shield,
   Signature,
+  Smartphone,
   Square,
+  Trash2,
+  Unlock,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -23,7 +39,7 @@ import {
   renderStoryCanvas,
   sampleStoryPixelHex,
 } from '../../canvasEngine/renderer';
-import { useStudio } from '../../store/useStudioStore';
+import { LayerAlignMode, useStudio } from '../../store/useStudioStore';
 import { BrushLayer, SnapGuides, StudioLayer, ToolMode } from '../../types/studio';
 
 const EMPTY_GUIDES: SnapGuides = {
@@ -54,6 +70,7 @@ export const CanvasStage: React.FC = () => {
     showSafeZone,
     setShowSafeZone,
     bypassFilters,
+    setStoryPreviewOpen,
     zoom,
     setZoom,
     brand,
@@ -61,11 +78,17 @@ export const CanvasStage: React.FC = () => {
     assetRevision,
     updateLayer,
     addBrushLayer,
+    duplicateLayer,
+    cloneLayerForAltDrag,
+    alignLayer,
+    moveLayerIndex,
+    deleteLayer,
     commitHistory,
     setQuickEditLayerId,
     applySampledColor,
     setActiveTab,
     exportIsolatedLayerPng,
+    showToast,
     isPlayingAnim,
     animPlayNonce,
     animTotalDuration,
@@ -87,6 +110,8 @@ export const CanvasStage: React.FC = () => {
   const [guides, setGuides] = useState<SnapGuides>(EMPTY_GUIDES);
   const guidesRef = useRef<SnapGuides>(EMPTY_GUIDES);
   const [animProgress, setAnimProgress] = useState(0);
+  const [showAlignTray, setShowAlignTray] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
 
   // Pointer & Multitouch state
   const activePointersRef = useRef<Map<number, PointerCoord>>(new Map());
@@ -318,11 +343,20 @@ export const CanvasStage: React.FC = () => {
       }
 
       if (!hit.locked) {
-        actionRef.current = { type: 'drag', startPt: pt, origLayer: { ...hit } };
+        if (e.altKey) {
+          const cloned = cloneLayerForAltDrag(hit.id);
+          if (cloned) {
+            actionRef.current = { type: 'drag', startPt: pt, origLayer: { ...cloned } };
+            showToast('Cópia criada (Alt + Arrastar)');
+          }
+        } else {
+          actionRef.current = { type: 'drag', startPt: pt, origLayer: { ...hit } };
+        }
       }
     } else {
       selectLayer(null);
       setActiveGridCellIdx(null);
+      setShowAlignTray(false);
     }
   };
 
@@ -567,7 +601,64 @@ export const CanvasStage: React.FC = () => {
             <span className="hidden md:inline">{isExportingVideo ? 'Gravando...' : 'Vídeo'}</span>
           </button>
         )}
+
+        <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
+
+        <button
+          type="button"
+          onClick={() => setStoryPreviewOpen(true)}
+          className="px-2.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 text-slate-200 hover:text-white hover:bg-white/10 transition whitespace-nowrap shrink-0"
+          title="Prévia em tela cheia estilo Instagram Stories (Atalho: P)"
+        >
+          <Smartphone className="w-3.5 h-3.5 text-[#845EF7]" />
+          <span className="hidden md:inline">Prévia IG</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowShortcuts((v) => !v)}
+          className={`hidden lg:flex w-7 h-7 rounded-full items-center justify-center transition shrink-0 ${
+            showShortcuts ? 'bg-[#845EF7] text-white' : 'text-slate-400 hover:text-white hover:bg-white/10'
+          }`}
+          title="Ver atalhos de teclado"
+        >
+          <Keyboard className="w-3.5 h-3.5" />
+        </button>
       </div>
+
+      {/* Keyboard Shortcuts Cheat-Sheet Popover */}
+      {showShortcuts && (
+        <div className="absolute top-14 right-4 z-40 w-64 studio-panel rounded-2xl p-3 border border-white/15 shadow-2xl text-[11px] space-y-1.5">
+          <div className="flex items-center justify-between pb-1 border-b border-white/10">
+            <span className="font-bold text-white flex items-center gap-1.5">
+              <Keyboard className="w-3.5 h-3.5 text-[#845EF7]" /> Atalhos Rápidos
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowShortcuts(false)}
+              className="text-slate-400 hover:text-white text-xs font-bold px-1"
+            >
+              ×
+            </button>
+          </div>
+          {[
+            ['Alt + Arrastar', 'Clonar camada no local'],
+            ['Ctrl + D', 'Duplicar camada'],
+            ['Ctrl + Z / Y', 'Desfazer / Refazer'],
+            ['Setas / Shift+Seta', 'Mover 4px / 24px'],
+            ['[  ou  ]', 'Descer / Subir camada'],
+            ['L', 'Travar / Destravar'],
+            ['G', 'Zona Segura IG'],
+            ['P', 'Prévia Tela Cheia IG'],
+            ['Del / Esc', 'Excluir / Desselecionar'],
+          ].map(([k, desc]) => (
+            <div key={k} className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-purple-200">{k}</span>
+              <span className="text-slate-300 text-right">{desc}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Snap Magnetic Feedback */}
       {guides.label && (
@@ -591,7 +682,7 @@ export const CanvasStage: React.FC = () => {
           className="relative rounded-2xl shadow-2xl border border-white/15 bg-[#0C101C] transition-transform duration-150"
           style={{
             aspectRatio: '9 / 16',
-            height: 'min(100%, calc(100vh - 196px))',
+            height: 'min(100%, calc(100vh - 208px))',
             maxWidth: '100%',
             transform: `scale(${zoom})`,
           }}
@@ -632,9 +723,144 @@ export const CanvasStage: React.FC = () => {
         </div>
       </div>
 
-      {/* Bottom Floating Bar: Zoom + Selected Layer Quick Isolated PNG Export */}
-      <div className="flex items-center justify-center gap-2 flex-wrap shrink-0">
-        <div className="studio-panel rounded-full px-3 py-1 flex items-center gap-2 text-xs">
+      {/* Expandable Safe-Zone & Canvas Alignment Tray (when selected layer + Alinhar active) */}
+      {selectedLayer && selectedLayer.type !== 'brush' && showAlignTray && !isPlayingAnim && (
+        <div className="studio-panel rounded-2xl px-2 py-1.5 border border-[#845EF7]/40 shadow-2xl flex items-center gap-1 max-w-full overflow-x-auto shrink-0">
+          <span className="text-[10px] font-bold text-slate-400 px-1.5 whitespace-nowrap">Zona Segura:</span>
+          {(
+            [
+              { id: 'left', label: 'Esq.', icon: <AlignStartVertical className="w-3.5 h-3.5" /> },
+              { id: 'center-h', label: 'Centro H', icon: <AlignCenterVertical className="w-3.5 h-3.5" /> },
+              { id: 'right', label: 'Dir.', icon: <AlignEndVertical className="w-3.5 h-3.5" /> },
+              { id: 'top', label: 'Topo', icon: <AlignStartHorizontal className="w-3.5 h-3.5" /> },
+              { id: 'center-v', label: 'Centro V', icon: <AlignCenterHorizontal className="w-3.5 h-3.5" /> },
+              { id: 'bottom', label: 'Base', icon: <AlignEndHorizontal className="w-3.5 h-3.5" /> },
+              { id: 'center-both', label: 'Centro', icon: <Crosshair className="w-3.5 h-3.5" /> },
+              { id: 'reset-rotation', label: '0°', icon: <RotateCcw className="w-3.5 h-3.5" /> },
+            ] as Array<{ id: LayerAlignMode; label: string; icon: React.ReactNode }>
+          ).map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => alignLayer(selectedLayer.id, a.id)}
+              title={`Alinhar: ${a.label}`}
+              className="px-2 py-1 rounded-lg bg-[#0B1020] hover:bg-[#845EF7] text-slate-200 hover:text-white text-[10.5px] font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+            >
+              {a.icon}
+              <span className="hidden sm:inline">{a.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Bottom Floating Bar: Selected Layer Quick-Action Bar + Compact Zoom */}
+      <div className="flex items-center justify-center gap-2 flex-wrap max-w-full shrink-0">
+        {selectedLayer && !isPlayingAnim ? (
+          <div className="studio-panel rounded-full px-2 py-1 border border-[#845EF7]/35 shadow-xl flex items-center gap-0.5 text-xs max-w-full overflow-x-auto">
+            {(selectedLayer.type === 'sticker' ||
+              selectedLayer.type === 'widget' ||
+              (selectedLayer.type === 'image' && selectedLayer.shape === 'polaroid')) && (
+              <button
+                type="button"
+                onClick={() => setQuickEditLayerId(selectedLayer.id)}
+                className="px-2.5 py-1 rounded-full bg-[#845EF7]/25 hover:bg-[#845EF7] text-white font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+              >
+                <Pencil className="w-3 h-3" /> Editar
+              </button>
+            )}
+
+            {selectedLayer.type !== 'brush' && (
+              <button
+                type="button"
+                onClick={() => setShowAlignTray((v) => !v)}
+                className={`px-2 py-1 rounded-full font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0 ${
+                  showAlignTray
+                    ? 'bg-[#845EF7] text-white'
+                    : 'text-slate-200 hover:text-white hover:bg-white/10'
+                }`}
+                title="Alinhamento automático na tela e Zona Segura IG"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Alinhar</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => duplicateLayer(selectedLayer.id)}
+              className="p-1.5 rounded-full hover:bg-white/10 text-slate-200 hover:text-white transition shrink-0"
+              title="Duplicar camada (Ctrl+D ou Alt+Arrastar)"
+            >
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => moveLayerIndex(selectedLayer.id, 'up')}
+              className="p-1.5 rounded-full hover:bg-white/10 text-slate-200 hover:text-white transition shrink-0"
+              title="Trazer camada para frente (])"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => moveLayerIndex(selectedLayer.id, 'down')}
+              className="p-1.5 rounded-full hover:bg-white/10 text-slate-200 hover:text-white transition shrink-0"
+              title="Enviar camada para trás ([)"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                updateLayer(selectedLayer.id, (l) => ({ ...l, locked: !l.locked }), true)
+              }
+              className={`p-1.5 rounded-full transition shrink-0 ${
+                selectedLayer.locked
+                  ? 'bg-amber-500/25 text-amber-300'
+                  : 'hover:bg-white/10 text-slate-200 hover:text-white'
+              }`}
+              title={selectedLayer.locked ? 'Destravar camada (L)' : 'Travar camada (L)'}
+            >
+              {selectedLayer.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+            </button>
+
+            <div className="w-px h-3.5 bg-white/15 mx-0.5 shrink-0" />
+
+            <button
+              type="button"
+              onClick={() => exportIsolatedLayerPng(selectedLayer.id, 'copy')}
+              className="px-2 py-1 rounded-full hover:bg-white/10 text-slate-200 font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+              title="Copiar camada como PNG transparente recortado"
+            >
+              <ClipboardCopy className="w-3 h-3 text-[#845EF7]" />
+              <span className="hidden md:inline">PNG</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportIsolatedLayerPng(selectedLayer.id, 'download')}
+              className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 hover:text-white transition shrink-0"
+              title="Baixar camada como PNG transparente"
+            >
+              <Download className="w-3.5 h-3.5 text-[#FF6B8B]" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedLayer.locked) {
+                  showToast('Camada travada. Destrave para excluir.');
+                  return;
+                }
+                deleteLayer(selectedLayer.id);
+              }}
+              className="p-1.5 rounded-full hover:bg-rose-500/25 text-slate-300 hover:text-rose-300 transition shrink-0"
+              title="Excluir camada (Delete)"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : null}
+
+        <div className="studio-panel rounded-full px-2.5 py-1 flex items-center gap-1.5 text-xs shrink-0">
           <button
             type="button"
             onClick={() => setZoom(Math.max(0.5, Number((zoom - 0.1).toFixed(2))))}
@@ -643,7 +869,7 @@ export const CanvasStage: React.FC = () => {
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
-          <span className="font-mono tabular-nums font-semibold text-slate-200 w-10 text-center">
+          <span className="font-mono tabular-nums font-semibold text-slate-200 w-9 text-center">
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -660,43 +886,9 @@ export const CanvasStage: React.FC = () => {
             onClick={() => setZoom(1)}
             className="text-[11px] font-bold text-[#845EF7] hover:text-purple-300 flex items-center gap-1"
           >
-            <Maximize2 className="w-3 h-3" /> Enquadrar
+            <Maximize2 className="w-3 h-3" /> <span className="hidden sm:inline">Enquadrar</span>
           </button>
         </div>
-
-        {selectedLayer && (
-          <div className="studio-panel rounded-full px-2 py-1 flex items-center gap-1 text-xs">
-            {(selectedLayer.type === 'sticker' ||
-              selectedLayer.type === 'widget' ||
-              (selectedLayer.type === 'image' && selectedLayer.shape === 'polaroid')) && (
-              <button
-                type="button"
-                onClick={() => setQuickEditLayerId(selectedLayer.id)}
-                className="px-2.5 py-1 rounded-full bg-[#845EF7]/25 hover:bg-[#845EF7]/40 text-white font-semibold flex items-center gap-1 transition whitespace-nowrap"
-              >
-                <Pencil className="w-3 h-3" /> Editar
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => exportIsolatedLayerPng(selectedLayer.id, 'copy')}
-              className="px-2.5 py-1 rounded-full hover:bg-white/10 text-slate-200 font-semibold flex items-center gap-1 transition whitespace-nowrap"
-              title="Copiar apenas esta camada como PNG transparente recortado"
-            >
-              <ClipboardCopy className="w-3 h-3 text-[#845EF7]" />
-              <span className="hidden md:inline">Copiar Camada PNG</span>
-              <span className="md:hidden">PNG</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => exportIsolatedLayerPng(selectedLayer.id, 'download')}
-              className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 hover:text-white transition"
-              title="Baixar camada isolada como PNG transparente"
-            >
-              <Download className="w-3.5 h-3.5 text-[#FF6B8B]" />
-            </button>
-          </div>
-        )}
       </div>
     </section>
   );

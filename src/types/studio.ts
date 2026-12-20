@@ -245,10 +245,26 @@ export interface StoryEffectsConfig {
   filmDustAmount?: number; // 0 to 100
 }
 
+export type BackgroundMode = 'solid' | 'gradient' | 'radial';
+
+export type BackgroundPattern = 'none' | 'grid' | 'dots' | 'stripes' | 'checker' | 'paper';
+
+export interface StoryBackgroundConfig {
+  mode: BackgroundMode;
+  color1: string;
+  color2: string;
+  angle: number; // 0 to 360
+  pattern: BackgroundPattern;
+  patternColor?: string;
+  patternOpacity: number; // 5 to 100
+  patternScale: number; // 50 to 200
+}
+
 export interface StoryDoc {
   id: string;
   name: string;
   bg: string;
+  bgConfig?: StoryBackgroundConfig;
   frame?: StoryFrameType;
   layers: StudioLayer[];
   filter: StoryFilterConfig;
