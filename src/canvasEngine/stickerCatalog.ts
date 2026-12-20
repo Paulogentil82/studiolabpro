@@ -2,6 +2,8 @@ import { trimTransparentCanvas } from './renderer';
 
 export type CatalogEditoria =
   | 'Todos'
+  | 'Formas Geométricas'
+  | 'Badges Instagram'
   | 'Rotina & Dias'
   | 'Vendas & CTA'
   | 'Setas & Doodles'
@@ -93,8 +95,49 @@ function drawPillSticker(
   ctx.fillText(text, 300, 302);
 }
 
+function drawRegularPolygon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  sides: number,
+  radius: number,
+  rotation = -Math.PI / 2
+) {
+  ctx.beginPath();
+  for (let i = 0; i < sides; i++) {
+    const a = rotation + (i * Math.PI * 2) / sides;
+    const x = cx + Math.cos(a) * radius;
+    const y = cy + Math.sin(a) * radius;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+function drawStarburst(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  points: number,
+  outerR: number,
+  innerR: number
+) {
+  ctx.beginPath();
+  for (let i = 0; i < points * 2; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const a = (i * Math.PI) / points - Math.PI / 2;
+    const x = cx + Math.cos(a) * r;
+    const y = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
 export const CATALOG_EDITORIAS: CatalogEditoria[] = [
   'Todos',
+  'Formas Geométricas',
+  'Badges Instagram',
   'Rotina & Dias',
   'Vendas & CTA',
   'Setas & Doodles',
@@ -554,6 +597,511 @@ export const STORYLABS_STICKER_CATALOG: CatalogStickerDef[] = [
       ctx.lineTo(pad, 600 - pad);
       ctx.lineTo(pad, 600 - pad - len);
       ctx.stroke();
+    },
+  },
+
+  // ==================== FORMAS GEOMÉTRICAS ====================
+  {
+    id: 'geo_arco_editorial',
+    name: 'Arco Editorial',
+    editoria: 'Formas Geométricas',
+    draw: (ctx, color, accent) => {
+      // Filled arch backdrop + inner offset stroke
+      const w = 260;
+      const h = 340;
+      const x = 300 - w / 2;
+      const y = 300 - h / 2;
+      const r = w / 2;
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(x, y + h);
+      ctx.lineTo(x, y + r);
+      ctx.arc(300, y + r, r, Math.PI, 0);
+      ctx.lineTo(x + w, y + h);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      const pad = 18;
+      ctx.moveTo(x + pad, y + h - pad);
+      ctx.lineTo(x + pad, y + r + 4);
+      ctx.arc(300, y + r + 4, r - pad, Math.PI, 0);
+      ctx.lineTo(x + w - pad, y + h - pad);
+      ctx.closePath();
+      ctx.stroke();
+    },
+  },
+  {
+    id: 'geo_anel_duplo',
+    name: 'Anel Duplo',
+    editoria: 'Formas Geométricas',
+    draw: (ctx, color, accent) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.arc(300, 300, 152, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 5;
+      ctx.setLineDash([16, 12]);
+      ctx.beginPath();
+      ctx.arc(300, 300, 122, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = accent;
+      drawStar4(ctx, 412, 188, 28);
+    },
+  },
+  {
+    id: 'geo_hexagono',
+    name: 'Hexágono Pro',
+    editoria: 'Formas Geométricas',
+    draw: (ctx, color, accent) => {
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = 0.22;
+      drawRegularPolygon(ctx, 300, 300, 6, 154, -Math.PI / 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 10;
+      ctx.lineJoin = 'round';
+      drawRegularPolygon(ctx, 300, 300, 6, 154, -Math.PI / 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 5;
+      drawRegularPolygon(ctx, 300, 300, 6, 124, -Math.PI / 2);
+      ctx.stroke();
+    },
+  },
+  {
+    id: 'geo_estrela_12',
+    name: 'Selo Estrela 12',
+    editoria: 'Formas Geométricas',
+    draw: (ctx, color, accent) => {
+      ctx.fillStyle = accent;
+      drawStarburst(ctx, 300, 300, 12, 162, 126);
+      ctx.fill();
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 6;
+      drawStarburst(ctx, 300, 300, 12, 140, 108);
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(300, 300, 18, 0, Math.PI * 2);
+      ctx.fill();
+    },
+  },
+  {
+    id: 'geo_grade_pontos',
+    name: 'Grade de Pontos',
+    editoria: 'Formas Geométricas',
+    draw: (ctx, color, accent) => {
+      const cols = 5;
+      const rows = 5;
+      const gap = 58;
+      const startX = 300 - ((cols - 1) * gap) / 2;
+      const startY = 300 - ((rows - 1) * gap) / 2;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const isDiag = r === c || r + c === cols - 1;
+          ctx.fillStyle = isDiag ? accent : color;
+          ctx.beginPath();
+          ctx.arc(startX + c * gap, startY + r * gap, isDiag ? 14 : 10, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    },
+  },
+  {
+    id: 'geo_moldura_offset',
+    name: 'Moldura Offset',
+    editoria: 'Formas Geométricas',
+    draw: (ctx, color, accent) => {
+      ctx.fillStyle = accent;
+      drawRoundedRect(ctx, 168, 178, 290, 270, 28);
+      ctx.fill();
+
+      ctx.fillStyle = color;
+      drawRoundedRect(ctx, 142, 152, 290, 270, 28);
+      ctx.fill();
+
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 6;
+      drawRoundedRect(ctx, 142, 152, 290, 270, 28);
+      ctx.stroke();
+    },
+  },
+  {
+    id: 'geo_bauhaus',
+    name: 'Meia-Lua Bauhaus',
+    editoria: 'Formas Geométricas',
+    draw: (ctx, color, accent) => {
+      // Top semicircle
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(300, 282, 140, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      // Bottom inverted semicircle
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(300, 318, 140, 0, Math.PI);
+      ctx.closePath();
+      ctx.fill();
+
+      // Divider pill dot
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(465, 300, 20, 0, Math.PI * 2);
+      ctx.fill();
+    },
+  },
+  {
+    id: 'geo_losango',
+    name: 'Losango Duplo',
+    editoria: 'Formas Geométricas',
+    draw: (ctx, color, accent) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(300, 126);
+      ctx.lineTo(446, 300);
+      ctx.lineTo(300, 474);
+      ctx.lineTo(154, 300);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.moveTo(300, 190);
+      ctx.lineTo(392, 300);
+      ctx.lineTo(300, 410);
+      ctx.lineTo(208, 300);
+      ctx.closePath();
+      ctx.fill();
+    },
+  },
+  {
+    id: 'geo_blob_organico',
+    name: 'Forma Orgânica',
+    editoria: 'Formas Geométricas',
+    draw: (ctx, color, accent) => {
+      const drawBlob = (ox: number, oy: number) => {
+        ctx.beginPath();
+        ctx.moveTo(300 + ox, 152 + oy);
+        ctx.bezierCurveTo(422 + ox, 138 + oy, 466 + ox, 240 + oy, 434 + ox, 336 + oy);
+        ctx.bezierCurveTo(404 + ox, 430 + oy, 294 + ox, 466 + oy, 204 + ox, 416 + oy);
+        ctx.bezierCurveTo(126 + ox, 372 + oy, 134 + ox, 250 + oy, 198 + ox, 188 + oy);
+        ctx.bezierCurveTo(234 + ox, 154 + oy, 266 + ox, 156 + oy, 300 + ox, 152 + oy);
+        ctx.closePath();
+      };
+      ctx.fillStyle = accent;
+      drawBlob(12, 14);
+      ctx.fill();
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 10;
+      drawBlob(-10, -10);
+      ctx.stroke();
+    },
+  },
+  {
+    id: 'geo_capsula_grad',
+    name: 'Cápsula Degradê',
+    editoria: 'Formas Geométricas',
+    draw: (ctx, color, accent) => {
+      const grad = ctx.createLinearGradient(110, 230, 490, 370);
+      grad.addColorStop(0, accent);
+      grad.addColorStop(1, color);
+      drawRoundedRect(ctx, 110, 236, 380, 128, 64);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 4;
+      drawRoundedRect(ctx, 124, 250, 352, 100, 50);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    },
+  },
+
+  // ==================== BADGES INSTAGRAM ====================
+  {
+    id: 'ig_verificado',
+    name: 'Selo Verificado',
+    editoria: 'Badges Instagram',
+    draw: (ctx, _color, accent) => {
+      // Classic verified scalloped badge (uses IG blue if default violet, else accent)
+      const badgeColor = accent.toLowerCase() === '#845ef7' ? '#0095F6' : accent;
+      ctx.fillStyle = badgeColor;
+      drawStarburst(ctx, 300, 300, 10, 146, 122);
+      ctx.fill();
+
+      // Crisp white checkmark
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 22;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(238, 304);
+      ctx.lineTo(282, 346);
+      ctx.lineTo(366, 256);
+      ctx.stroke();
+    },
+  },
+  {
+    id: 'ig_ao_vivo',
+    name: 'Badge AO VIVO',
+    editoria: 'Badges Instagram',
+    draw: (ctx) => {
+      const grad = ctx.createLinearGradient(130, 235, 470, 365);
+      grad.addColorStop(0, '#D92D7A');
+      grad.addColorStop(0.55, '#E1306C');
+      grad.addColorStop(1, '#F77737');
+      drawRoundedRect(ctx, 130, 240, 340, 120, 28);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Signal dot + ring
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(196, 300, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(196, 300, 26, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 46px "Montserrat", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('AO VIVO', 240, 302);
+    },
+  },
+  {
+    id: 'ig_melhores_amigos',
+    name: 'Melhores Amigos',
+    editoria: 'Badges Instagram',
+    draw: (ctx) => {
+      drawRoundedRect(ctx, 74, 244, 452, 112, 56);
+      ctx.fillStyle = '#1ED760';
+      ctx.fill();
+
+      // White 5-point star inside left circle
+      ctx.fillStyle = '#FFFFFF';
+      const cx = 132;
+      const cy = 300;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 === 0 ? 28 : 13;
+        const a = (i * Math.PI) / 5 - Math.PI / 2;
+        const x = cx + Math.cos(a) * r;
+        const y = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 32px "Montserrat", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('MELHORES AMIGOS', 176, 302);
+    },
+  },
+  {
+    id: 'ig_novo_post',
+    name: 'NEW POST IG',
+    editoria: 'Badges Instagram',
+    draw: (ctx) => {
+      // Classic IG story ring gradient border on white card
+      const grad = ctx.createLinearGradient(96, 226, 504, 374);
+      grad.addColorStop(0, '#FEDA75');
+      grad.addColorStop(0.35, '#FA7E1E');
+      grad.addColorStop(0.7, '#D62976');
+      grad.addColorStop(1, '#962FBF');
+
+      drawRoundedRect(ctx, 96, 232, 408, 136, 34);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      drawRoundedRect(ctx, 108, 244, 384, 112, 26);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+
+      ctx.fillStyle = grad;
+      ctx.font = '800 48px "Montserrat", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('NEW POST', 300, 302);
+    },
+  },
+  {
+    id: 'ig_localizacao',
+    name: 'Pin Localização',
+    editoria: 'Badges Instagram',
+    draw: (ctx, _color, accent) => {
+      drawRoundedRect(ctx, 84, 242, 432, 116, 26);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+
+      // Map Pin icon
+      const px = 142;
+      const py = 294;
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(px, py - 8, 22, Math.PI, 0);
+      ctx.lineTo(px, py + 32);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(px, py - 8, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = accent;
+      ctx.font = '800 36px "Montserrat", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('LOCALIZAÇÃO', 184, 302);
+    },
+  },
+  {
+    id: 'ig_mencao',
+    name: 'Menção @IG',
+    editoria: 'Badges Instagram',
+    draw: (ctx) => {
+      drawRoundedRect(ctx, 90, 242, 420, 116, 26);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+
+      const grad = ctx.createLinearGradient(120, 250, 480, 350);
+      grad.addColorStop(0, '#F58529');
+      grad.addColorStop(0.5, '#DD2A7B');
+      grad.addColorStop(1, '#8134AF');
+      ctx.fillStyle = grad;
+      ctx.font = '800 44px "Montserrat", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('@SEU.PERFIL', 300, 302);
+    },
+  },
+  {
+    id: 'ig_hashtag',
+    name: 'Hashtag #IG',
+    editoria: 'Badges Instagram',
+    draw: (ctx, _color, accent) => {
+      drawRoundedRect(ctx, 108, 242, 384, 116, 26);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+
+      ctx.fillStyle = accent;
+      ctx.font = '800 46px "Montserrat", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('#NOVIDADE', 300, 302);
+    },
+  },
+  {
+    id: 'ig_link_sticker',
+    name: 'Sticker Link IG',
+    editoria: 'Badges Instagram',
+    draw: (ctx, _color, accent) => {
+      const linkBlue = accent.toLowerCase() === '#845ef7' ? '#0095F6' : accent;
+      drawRoundedRect(ctx, 74, 242, 452, 116, 28);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+
+      // Chain link icon
+      ctx.save();
+      ctx.translate(134, 300);
+      ctx.rotate(-Math.PI / 4);
+      ctx.strokeStyle = linkBlue;
+      ctx.lineWidth = 8;
+      drawRoundedRect(ctx, -28, -12, 32, 24, 12);
+      ctx.stroke();
+      drawRoundedRect(ctx, -4, -12, 32, 24, 12);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = linkBlue;
+      ctx.font = '800 35px "Montserrat", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('ACESSE O LINK', 184, 302);
+    },
+  },
+  {
+    id: 'ig_enquete_mini',
+    name: 'Badge SIM / NÃO',
+    editoria: 'Badges Instagram',
+    draw: (ctx, _color, accent) => {
+      // Split white pill with divider
+      drawRoundedRect(ctx, 96, 238, 408, 124, 30);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+
+      // Right side subtle tint
+      ctx.save();
+      drawRoundedRect(ctx, 96, 238, 408, 124, 30);
+      ctx.clip();
+      ctx.fillStyle = '#F1F5F9';
+      ctx.fillRect(300, 238, 204, 124);
+      ctx.restore();
+
+      // Center divider
+      ctx.fillStyle = '#CBD5E1';
+      ctx.fillRect(298, 250, 4, 100);
+
+      ctx.font = '800 44px "Montserrat", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#10B981';
+      ctx.fillText('SIM', 198, 302);
+      ctx.fillStyle = accent;
+      ctx.fillText('NÃO', 402, 302);
+    },
+  },
+  {
+    id: 'ig_audio_original',
+    name: 'Áudio Reels',
+    editoria: 'Badges Instagram',
+    draw: (ctx, color, accent) => {
+      drawRoundedRect(ctx, 76, 248, 448, 104, 52);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Equalizer bars
+      const bars = [20, 38, 26, 44, 18];
+      ctx.fillStyle = accent;
+      bars.forEach((bh, i) => {
+        drawRoundedRect(ctx, 118 + i * 13, 300 - bh / 2, 7, bh, 4);
+        ctx.fill();
+      });
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 30px "Montserrat", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('ÁUDIO ORIGINAL', 202, 302);
     },
   },
 ];

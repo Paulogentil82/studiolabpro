@@ -271,7 +271,14 @@ export interface BrushConfig {
   color: string;
 }
 
-export type StickerCategory = 'Frases' | 'Rotina' | 'Negócios' | 'Lote' | 'PNGs';
+export type StickerCategory =
+  | 'Frases'
+  | 'Rotina'
+  | 'Negócios'
+  | 'Geométricas'
+  | 'Badges IG'
+  | 'Lote'
+  | 'PNGs';
 
 export interface SavedSticker {
   id: string;

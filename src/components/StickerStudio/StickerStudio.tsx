@@ -78,12 +78,22 @@ const TEXT_ANIMATIONS: Array<{ id: TextAnimationType; label: string }> = [
 const CATEGORIES: Array<'Todos' | 'Favoritas' | StickerCategory> = [
   'Todos',
   'Favoritas',
+  'Geométricas',
+  'Badges IG',
   'Frases',
   'Rotina',
   'Negócios',
   'Lote',
   'PNGs',
 ];
+
+function mapEditoriaToLibraryCategory(ed: CatalogStickerDef['editoria']): StickerCategory {
+  if (ed === 'Formas Geométricas') return 'Geométricas';
+  if (ed === 'Badges Instagram') return 'Badges IG';
+  if (ed === 'Vendas & CTA') return 'Negócios';
+  if (ed === 'Rotina & Dias' || ed === 'Treino & Café') return 'Rotina';
+  return 'Frases';
+}
 
 export const StickerStudio: React.FC = () => {
   const {
@@ -163,6 +173,15 @@ export const StickerStudio: React.FC = () => {
       h: Math.max(80, Math.round(rendered.height * sc)),
     });
     showToast(`"${def.name}" inserida no Story!`);
+  };
+
+  const handleSaveCatalogToLibrary = async (
+    def: CatalogStickerDef,
+    rendered: { dataUrl: string; width: number; height: number }
+  ) => {
+    const targetCat = mapEditoriaToLibraryCategory(def.editoria);
+    await savePngToLibrary(rendered.dataUrl, def.name, targetCat, rendered.width, rendered.height);
+    showToast(`"${def.name}" salva em ${targetCat} na Biblioteca!`);
   };
 
   // --- Advanced Text Creator state (syncs with selected StickerTextLayer if selected) ---
@@ -581,7 +600,7 @@ export const StickerStudio: React.FC = () => {
                 type="text"
                 value={catSearch}
                 onChange={(e) => setCatSearch(e.target.value)}
-                placeholder="Buscar figurinha (bom dia, seta, link, café...)"
+                placeholder="Buscar figurinha (arco, verificado, ao vivo, link...)"
                 className="w-full bg-[#131A2E] border border-white/10 rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-white outline-none focus:border-[#845EF7]"
               />
             </div>
@@ -644,6 +663,14 @@ export const StickerStudio: React.FC = () => {
                       >
                         <ClipboardCopy className="w-3 h-3" />
                         Copiar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveCatalogToLibrary(def, rendered)}
+                        className="p-1 rounded-md bg-slate-800 hover:bg-[#845EF7]/30 text-slate-300 hover:text-purple-200 transition"
+                        title="Salvar na Biblioteca Local"
+                      >
+                        <BookmarkPlus className="w-3 h-3" />
                       </button>
                       <button
                         type="button"

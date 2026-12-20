@@ -12,7 +12,11 @@ import {
   createDefaultStory,
   renderTextStickerToPng,
 } from '../canvasEngine/templates';
-import { extractDominantPalette } from '../canvasEngine/stickerCatalog';
+import {
+  extractDominantPalette,
+  renderCatalogSticker,
+  STORYLABS_STICKER_CATALOG,
+} from '../canvasEngine/stickerCatalog';
 import {
   assetStore,
   deleteStickerDB,
@@ -287,7 +291,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       // Seed starter stickers if library is empty
-      let finalStickers = savedStickers;
+      let finalStickers = [...savedStickers];
       if (finalStickers.length === 0) {
         const seeds: Array<{ text: string; effect: TextEffectStyle; cat: StickerCategory; ci: number }> = [
           { text: 'BOM DIA', effect: 'diecut', cat: 'Rotina', ci: 0 },
@@ -295,7 +299,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           { text: 'NOVIDADE NO AR', effect: 'pill', cat: 'Negócios', ci: 0 },
           { text: '100% FEITO', effect: 'neon', cat: 'Frases', ci: 2 },
         ];
-        const created: SavedSticker[] = [];
         for (const seed of seeds) {
           const rendered = renderTextStickerToPng(seed.text, seed.effect, initBrand, seed.ci);
           const assetId = await assetStore.registerAsset(rendered.dataUrl, seed.text);
@@ -310,9 +313,57 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             height: rendered.height,
           };
           await saveStickerDB(rec);
-          created.push(rec);
+          finalStickers.push(rec);
         }
-        finalStickers = created;
+      }
+
+      // Seed ready-made Geométricas & Badges IG packs once into the local IndexedDB library
+      const seededGeoIgKey = 'storylab_seeded_geo_ig_v1';
+      let alreadySeededGeoIg = false;
+      try {
+        alreadySeededGeoIg = window.localStorage.getItem(seededGeoIgKey) === '1';
+      } catch {
+        alreadySeededGeoIg = false;
+      }
+      const hasGeoOrIg = finalStickers.some((s) => s.category === 'Geométricas' || s.category === 'Badges IG');
+      if (!alreadySeededGeoIg && !hasGeoOrIg) {
+        const packIds: Array<{ id: string; cat: StickerCategory; fav?: boolean }> = [
+          { id: 'geo_arco_editorial', cat: 'Geométricas', fav: true },
+          { id: 'geo_anel_duplo', cat: 'Geométricas' },
+          { id: 'geo_hexagono', cat: 'Geométricas' },
+          { id: 'geo_estrela_12', cat: 'Geométricas' },
+          { id: 'geo_bauhaus', cat: 'Geométricas' },
+          { id: 'ig_verificado', cat: 'Badges IG', fav: true },
+          { id: 'ig_ao_vivo', cat: 'Badges IG', fav: true },
+          { id: 'ig_melhores_amigos', cat: 'Badges IG' },
+          { id: 'ig_novo_post', cat: 'Badges IG' },
+          { id: 'ig_link_sticker', cat: 'Badges IG' },
+          { id: 'ig_audio_original', cat: 'Badges IG' },
+        ];
+        const accentColor = initBrand.colors[0] || '#845EF7';
+        for (const item of packIds) {
+          const def = STORYLABS_STICKER_CATALOG.find((d) => d.id === item.id);
+          if (!def) continue;
+          const rendered = renderCatalogSticker(def, '#FFFFFF', accentColor);
+          const assetId = await assetStore.registerAsset(rendered.dataUrl, def.name);
+          const rec: SavedSticker = {
+            id: `stk_pack_${def.id}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            name: def.name,
+            assetId,
+            category: item.cat,
+            favorite: Boolean(item.fav),
+            createdAt: Date.now(),
+            width: rendered.width,
+            height: rendered.height,
+          };
+          await saveStickerDB(rec);
+          finalStickers.push(rec);
+        }
+        try {
+          window.localStorage.setItem(seededGeoIgKey, '1');
+        } catch {
+          // ignore storage quota errors
+        }
       }
 
       if (!alive) return;
