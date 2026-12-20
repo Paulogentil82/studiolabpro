@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Copy,
   Download,
   FolderArchive,
   FolderKanban,
+  GalleryHorizontalEnd,
   Layers,
+  LayoutGrid,
   Pencil,
   Plus,
   Redo2,
@@ -35,6 +38,9 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
     redo,
     exportStoryHD,
     exportAllStoriesZip,
+    exportCarouselStripPng,
+    exportMultiFormatZip,
+    canvasFormatSpec,
     setStoryPreviewOpen,
     activeProjectName,
     setProjectsModalOpen,
@@ -43,6 +49,19 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const [exportingZip, setExportingZip] = useState(false);
+  const [packMenuOpen, setPackMenuOpen] = useState(false);
+  const packMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!packMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (packMenuRef.current && !packMenuRef.current.contains(e.target as Node)) {
+        setPackMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [packMenuOpen]);
 
   const startRename = (id: string, currentName: string) => {
     setEditingId(id);
@@ -57,12 +76,28 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
   };
 
   const handleZip = async () => {
+    setPackMenuOpen(false);
     setExportingZip(true);
     try {
       await exportAllStoriesZip();
     } finally {
       setExportingZip(false);
     }
+  };
+
+  const handleMultiFormatZip = async () => {
+    setPackMenuOpen(false);
+    setExportingZip(true);
+    try {
+      await exportMultiFormatZip();
+    } finally {
+      setExportingZip(false);
+    }
+  };
+
+  const handleCarouselStrip = () => {
+    setPackMenuOpen(false);
+    exportCarouselStripPng();
   };
 
   return (
@@ -224,20 +259,72 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
           <span className="hidden lg:inline">Prévia IG</span>
         </button>
 
-        <button
-          type="button"
-          onClick={handleZip}
-          disabled={exportingZip}
-          title="Exportar toda a sequência em arquivo .zip"
-          className="hidden md:flex px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-200 items-center gap-1.5 transition whitespace-nowrap shrink-0 disabled:opacity-60"
-        >
-          <FolderArchive className="w-3.5 h-3.5 text-[#FF6B8B]" />
-          <span>{exportingZip ? 'Gerando .zip...' : `Lote .zip (${stories.length})`}</span>
-        </button>
+        <div className="relative hidden md:block" ref={packMenuRef}>
+          <button
+            type="button"
+            onClick={() => setPackMenuOpen((v) => !v)}
+            disabled={exportingZip}
+            title="Opções de exportação em lote, Carrossel contínuo e Pack Multi-Formato"
+            className="flex px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-200 items-center gap-1.5 transition whitespace-nowrap shrink-0 disabled:opacity-60"
+          >
+            <FolderArchive className="w-3.5 h-3.5 text-[#FF6B8B]" />
+            <span>{exportingZip ? 'Gerando .zip...' : `Lote (${stories.length})`}</span>
+            <ChevronDown className="w-3 h-3 text-slate-400" />
+          </button>
+
+          {packMenuOpen && (
+            <div className="absolute right-0 mt-1.5 w-64 studio-panel rounded-2xl p-1.5 border border-white/15 shadow-2xl z-50 space-y-1 text-xs">
+              <button
+                type="button"
+                onClick={handleZip}
+                className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-start gap-2 transition"
+              >
+                <FolderArchive className="w-4 h-4 text-[#FF6B8B] shrink-0 mt-0.5" />
+                <div>
+                  <span className="block font-bold text-white">
+                    Lote Atual .zip ({canvasFormatSpec.shortLabel})
+                  </span>
+                  <span className="block text-[10px] text-slate-400">
+                    Todos os {stories.length} slides em {canvasFormatSpec.width}×{canvasFormatSpec.height}
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleMultiFormatZip}
+                className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-start gap-2 transition"
+              >
+                <LayoutGrid className="w-4 h-4 text-[#845EF7] shrink-0 mt-0.5" />
+                <div>
+                  <span className="block font-bold text-white">Pack Multi-Formato .zip</span>
+                  <span className="block text-[10px] text-slate-400">
+                    Stories 9:16 + Feed 4:5 adaptados automaticamente
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCarouselStrip}
+                className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-start gap-2 transition"
+              >
+                <GalleryHorizontalEnd className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="block font-bold text-white">Carrossel Contínuo (PNG)</span>
+                  <span className="block text-[10px] text-slate-400">
+                    Faixa panorâmica única ({canvasFormatSpec.width * stories.length}×{canvasFormatSpec.height}px)
+                  </span>
+                </div>
+              </button>
+            </div>
+          )}
+        </div>
 
         <button
           type="button"
           onClick={exportStoryHD}
+          title={`Exportar arte atual em PNG HD (${canvasFormatSpec.width}×${canvasFormatSpec.height})`}
           className="px-3.5 py-2 rounded-xl accent-grad hover:opacity-95 text-xs font-bold text-white shadow-lg shadow-[#845EF7]/25 flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
         >
           <Download className="w-3.5 h-3.5" />

@@ -9,6 +9,7 @@ import {
   ArrowDown,
   ArrowUp,
   ClipboardCopy,
+  ClipboardPaste,
   Clock,
   Copy,
   Crosshair,
@@ -19,7 +20,9 @@ import {
   Magnet,
   Maximize2,
   MousePointer2,
+  Music,
   Paintbrush,
+  PaintBucket,
   Pencil,
   Pipette,
   Play,
@@ -30,19 +33,27 @@ import {
   Square,
   Trash2,
   Unlock,
+  Upload,
+  Volume2,
+  VolumeX,
   Wand2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import {
-  CANVAS_H,
-  CANVAS_W,
   getGridCellRects,
   renderStoryCanvas,
   sampleStoryPixelHex,
 } from '../../canvasEngine/renderer';
 import { LayerAlignMode, useStudio } from '../../store/useStudioStore';
-import { BrushLayer, SnapGuides, StoryTransitionType, StudioLayer, ToolMode } from '../../types/studio';
+import {
+  BrushLayer,
+  CANVAS_FORMATS,
+  SnapGuides,
+  StoryTransitionType,
+  StudioLayer,
+  ToolMode,
+} from '../../types/studio';
 
 const EMPTY_GUIDES: SnapGuides = {
   vCenter: false,
@@ -108,9 +119,20 @@ export const CanvasStage: React.FC = () => {
     playAnimations,
     stopAnimations,
     exportStoryVideo,
+    canvasFormat,
+    canvasFormatSpec,
+    changeCanvasFormat,
+    projectAudio,
+    uploadProjectAudio,
+    updateProjectAudio,
+    removeProjectAudio,
+    copiedLayerStyle,
+    copyLayerStyle,
+    pasteLayerStyle,
   } = useStudio();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
   const activeBrushRef = useRef<BrushLayer | null>(null);
   const brushCursorRef = useRef<{ lastPt: PointerCoord | null; dist: number; charIdx: number }>({
     lastPt: null,
@@ -157,6 +179,7 @@ export const CanvasStage: React.FC = () => {
       brand,
       animTimeSec,
       bypassFilters,
+      canvasFormat,
     });
   };
 
@@ -171,7 +194,7 @@ export const CanvasStage: React.FC = () => {
     if (!isPlayingAnim) {
       drawNow(scrubTimeSec);
     }
-  }, [assetRevision, isPlayingAnim, scrubTimeSec]);
+  }, [assetRevision, isPlayingAnim, scrubTimeSec, canvasFormat]);
 
   // 60fps Reels / Stories Animation Preview Loop
   useEffect(() => {
@@ -192,14 +215,14 @@ export const CanvasStage: React.FC = () => {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlayingAnim, animPlayNonce, animTotalDuration, currentStory, brand, showSafeZone, bypassFilters]);
+  }, [isPlayingAnim, animPlayNonce, animTotalDuration, currentStory, brand, showSafeZone, bypassFilters, canvasFormat]);
 
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>): PointerCoord => {
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
     return {
-      x: ((e.clientX - rect.left) * CANVAS_W) / rect.width,
-      y: ((e.clientY - rect.top) * CANVAS_H) / rect.height,
+      x: ((e.clientX - rect.left) * canvasFormatSpec.width) / rect.width,
+      y: ((e.clientY - rect.top) * canvasFormatSpec.height) / rect.height,
     };
   };
 
@@ -240,7 +263,7 @@ export const CanvasStage: React.FC = () => {
 
     // Eyedropper mode
     if (toolMode === 'eyedropper') {
-      const hex = sampleStoryPixelHex(currentStory, brand, pt.x, pt.y);
+      const hex = sampleStoryPixelHex(currentStory, brand, pt.x, pt.y, canvasFormat);
       applySampledColor(hex);
       return;
     }
@@ -254,8 +277,8 @@ export const CanvasStage: React.FC = () => {
         name: toolMode === 'brush-text' ? 'Texto Curvo' : 'Traço Pincel',
         x: 0,
         y: 0,
-        w: CANVAS_W,
-        h: CANVAS_H,
+        w: canvasFormatSpec.width,
+        h: canvasFormatSpec.height,
         scale: 100,
         rotation: 0,
         opacity: 100,
@@ -449,33 +472,39 @@ export const CanvasStage: React.FC = () => {
       const hw = (orig.w * sc) / 2;
       const hh = (orig.h * sc) / 2;
 
+      const cw = canvasFormatSpec.width;
+      const ch = canvasFormatSpec.height;
+      const sSide = canvasFormatSpec.safeSide;
+      const sTop = canvasFormatSpec.safeTop;
+      const sBotY = ch - canvasFormatSpec.safeBottom;
+
       const snap: SnapGuides = { ...EMPTY_GUIDES };
       const labels: string[] = [];
 
-      if (Math.abs(nx - CANVAS_W / 2) < 22) {
-        nx = CANVAS_W / 2;
+      if (Math.abs(nx - cw / 2) < 22) {
+        nx = cw / 2;
         snap.vCenter = true;
-        labels.push('540px Centro H');
-      } else if (Math.abs(nx - hw - 90) < 18) {
-        nx = 90 + hw;
+        labels.push(`${cw / 2}px Centro H`);
+      } else if (Math.abs(nx - hw - sSide) < 18) {
+        nx = sSide + hw;
         snap.safeLeft = true;
         labels.push('Margem Esq.');
-      } else if (Math.abs(nx + hw - (CANVAS_W - 90)) < 18) {
-        nx = CANVAS_W - 90 - hw;
+      } else if (Math.abs(nx + hw - (cw - sSide)) < 18) {
+        nx = cw - sSide - hw;
         snap.safeRight = true;
         labels.push('Margem Dir.');
       }
 
-      if (Math.abs(ny - CANVAS_H / 2) < 22) {
-        ny = CANVAS_H / 2;
+      if (Math.abs(ny - ch / 2) < 22) {
+        ny = ch / 2;
         snap.hCenter = true;
-        labels.push('960px Centro V');
-      } else if (Math.abs(ny - hh - 250) < 18) {
-        ny = 250 + hh;
+        labels.push(`${ch / 2}px Centro V`);
+      } else if (Math.abs(ny - hh - sTop) < 18) {
+        ny = sTop + hh;
         snap.safeTop = true;
         labels.push('Zona Segura Topo');
-      } else if (Math.abs(ny + hh - 1620) < 18) {
-        ny = 1620 - hh;
+      } else if (Math.abs(ny + hh - sBotY) < 18) {
+        ny = sBotY - hh;
         snap.safeBottom = true;
         labels.push('Zona Segura Base');
       }
@@ -658,6 +687,48 @@ export const CanvasStage: React.FC = () => {
         </button>
       </div>
 
+      {/* Quick Multi-Format Switcher Strip (with Magic Resize) */}
+      <div className="flex items-center justify-center gap-1.5 flex-wrap max-w-full shrink-0">
+        <div className="studio-panel rounded-full px-1 py-0.5 flex items-center gap-0.5 border border-white/10 shadow-md">
+          {CANVAS_FORMATS.map((fmt) => {
+            const active = canvasFormat === fmt.id;
+            return (
+              <button
+                key={fmt.id}
+                type="button"
+                onClick={() => changeCanvasFormat(fmt.id)}
+                title={`${fmt.label} (${fmt.width}×${fmt.height}) — Redimensionamento Inteligente`}
+                className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold transition whitespace-nowrap ${
+                  active
+                    ? 'bg-[#845EF7] text-white shadow'
+                    : 'text-slate-400 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                {fmt.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+        <span className="hidden sm:inline text-[10px] font-mono tabular-nums text-slate-400">
+          {canvasFormatSpec.width}×{canvasFormatSpec.height}
+        </span>
+        {projectAudio && (
+          <button
+            type="button"
+            onClick={() => setTimelineOpen(true)}
+            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold flex items-center gap-1 border transition ${
+              projectAudio.enabled
+                ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
+                : 'bg-slate-800/80 border-white/10 text-slate-400'
+            }`}
+            title="Abrir controles da trilha sonora na Linha do Tempo"
+          >
+            <Music className="w-3 h-3" />
+            <span className="max-w-[110px] truncate">{projectAudio.name}</span>
+          </button>
+        )}
+      </div>
+
       {/* Keyboard Shortcuts Cheat-Sheet Popover */}
       {showShortcuts && (
         <div className="absolute top-14 right-4 z-40 w-64 studio-panel rounded-2xl p-3 border border-white/15 shadow-2xl text-[11px] space-y-1.5">
@@ -708,21 +779,24 @@ export const CanvasStage: React.FC = () => {
         </div>
       )}
 
-      {/* Responsive 9:16 Stage */}
+      {/* Responsive Multi-Format Stage */}
       <div className="flex-1 w-full min-h-0 flex items-center justify-center px-2 overflow-hidden relative">
         <div
-          className="relative rounded-2xl shadow-2xl border border-white/15 bg-[#0C101C] transition-transform duration-150"
+          className="relative rounded-2xl shadow-2xl border border-white/15 bg-[#0C101C] transition-all duration-200"
           style={{
-            aspectRatio: '9 / 16',
-            height: 'min(100%, calc(100vh - 208px))',
+            aspectRatio: `${canvasFormatSpec.width} / ${canvasFormatSpec.height}`,
+            height:
+              canvasFormatSpec.height >= 1600
+                ? 'min(100%, calc(100vh - 236px))'
+                : 'min(94%, calc(100vh - 252px))',
             maxWidth: '100%',
             transform: `scale(${zoom})`,
           }}
         >
           <canvas
             ref={canvasRef}
-            width={CANVAS_W}
-            height={CANVAS_H}
+            width={canvasFormatSpec.width}
+            height={canvasFormatSpec.height}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
@@ -985,6 +1059,129 @@ export const CanvasStage: React.FC = () => {
                 );
               })}
           </div>
+          {/* Hidden Audio File Input */}
+          <input
+            ref={audioInputRef}
+            type="file"
+            accept="audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/aac,audio/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) uploadProjectAudio(file);
+              e.target.value = '';
+            }}
+          />
+
+          {/* Local Audio Soundtrack Row (MP3/WAV Trim + Volume + Smooth Fade-out) */}
+          <div className="rounded-xl bg-[#090D18]/90 border border-white/10 p-2 space-y-2">
+            {!projectAudio ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] text-slate-300 font-semibold flex items-center gap-1.5">
+                  <Music className="w-3.5 h-3.5 text-[#FF6B8B]" />
+                  Trilha Sonora (mixada direto no vídeo)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => audioInputRef.current?.click()}
+                  className="px-2.5 py-1 rounded-lg bg-[#845EF7]/25 hover:bg-[#845EF7]/40 border border-[#845EF7]/45 text-[10.5px] font-bold text-purple-100 flex items-center gap-1.5 transition"
+                >
+                  <Upload className="w-3 h-3" /> Importar MP3 / WAV
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Music className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="font-bold text-slate-100 truncate max-w-[170px]">
+                      {projectAudio.name}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                      ({Math.round(projectAudio.durationSec)}s)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => updateProjectAudio({ enabled: !projectAudio.enabled })}
+                      className={`px-2 py-0.5 rounded-lg text-[10px] font-semibold flex items-center gap-1 border transition ${
+                        projectAudio.enabled
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                          : 'bg-slate-800 border-white/10 text-slate-400'
+                      }`}
+                      title={projectAudio.enabled ? 'Silenciar trilha' : 'Ativar trilha'}
+                    >
+                      {projectAudio.enabled ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
+                      {projectAudio.enabled ? 'Ativo' : 'Mudo'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => audioInputRef.current?.click()}
+                      className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold"
+                    >
+                      Trocar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={removeProjectAudio}
+                      className="p-1 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-300"
+                      title="Remover áudio"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[9.5px] text-slate-400 mb-0.5">
+                      <span>Início (Trecho)</span>
+                      <span className="font-mono text-slate-200">{projectAudio.startSec.toFixed(1)}s</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(0.5, Number((projectAudio.durationSec - 1).toFixed(1)))}
+                      step={0.5}
+                      value={projectAudio.startSec}
+                      onChange={(e) => updateProjectAudio({ startSec: Number(e.target.value) })}
+                      className="studio-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[9.5px] text-slate-400 mb-0.5">
+                      <span>Volume</span>
+                      <span className="font-mono text-slate-200">{projectAudio.volume}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={projectAudio.volume}
+                      onChange={(e) => updateProjectAudio({ volume: Number(e.target.value) })}
+                      className="studio-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[9.5px] text-slate-400 mb-0.5">
+                      <span>Fade-out</span>
+                      <span className="font-mono text-slate-200">{projectAudio.fadeOutSec.toFixed(1)}s</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={3.0}
+                      step={0.2}
+                      value={projectAudio.fadeOutSec}
+                      onChange={(e) => updateProjectAudio({ fadeOutSec: Number(e.target.value) })}
+                      className="studio-slider"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1102,6 +1299,26 @@ export const CanvasStage: React.FC = () => {
             </button>
 
             <div className="w-px h-3.5 bg-white/15 mx-0.5 shrink-0" />
+
+            <button
+              type="button"
+              onClick={() => copyLayerStyle(selectedLayer.id)}
+              className="p-1.5 rounded-full hover:bg-white/10 text-slate-200 hover:text-white transition shrink-0"
+              title="Copiar estilo e animação desta camada"
+            >
+              <PaintBucket className="w-3.5 h-3.5 text-amber-300" />
+            </button>
+            {copiedLayerStyle && (
+              <button
+                type="button"
+                onClick={() => pasteLayerStyle(selectedLayer.id)}
+                className="px-2 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                title="Colar estilo copiado nesta camada"
+              >
+                <ClipboardPaste className="w-3 h-3" />
+                <span className="hidden md:inline">Colar Estilo</span>
+              </button>
+            )}
 
             <button
               type="button"

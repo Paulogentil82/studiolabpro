@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   ClipboardCopy,
+  ClipboardPaste,
   Copy,
   Crosshair,
   Download,
@@ -17,6 +18,7 @@ import {
   LayoutGrid,
   Lock,
   Paintbrush,
+  PaintBucket,
   Pencil,
   Play,
   SlidersHorizontal,
@@ -27,7 +29,6 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { CANVAS_H, CANVAS_W } from '../../canvasEngine/renderer';
 import { useStudio } from '../../store/useStudioStore';
 import { BlendMode, ShadowPreset, StudioLayer, TextAnimationType } from '../../types/studio';
 
@@ -83,6 +84,10 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
     playAnimations,
     stopAnimations,
     exportStoryVideo,
+    canvasFormatSpec,
+    copiedLayerStyle,
+    copyLayerStyle,
+    pasteLayerStyle,
   } = useStudio();
 
   const [dragLayerId, setDragLayerId] = useState<string | null>(null);
@@ -278,6 +283,33 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
                 Editar Conteúdo da Camada
               </button>
             )}
+
+            {/* Copy / Paste Layer Style */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => copyLayerStyle(selectedLayer.id)}
+                className="py-1.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-[11px] font-semibold text-slate-200 flex items-center justify-center gap-1.5 transition"
+                title="Copiar cores, sombra, fonte, opacidade e animação"
+              >
+                <PaintBucket className="w-3 h-3 text-amber-300" />
+                Copiar Estilo
+              </button>
+              <button
+                type="button"
+                disabled={!copiedLayerStyle}
+                onClick={() => pasteLayerStyle(selectedLayer.id)}
+                className={`py-1.5 px-2 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition ${
+                  copiedLayerStyle
+                    ? 'bg-amber-500/20 hover:bg-amber-500/30 border-amber-400/40 text-amber-100'
+                    : 'bg-slate-900/60 border-white/5 text-slate-500 cursor-not-allowed'
+                }`}
+                title="Colar estilo copiado nesta camada"
+              >
+                <ClipboardPaste className="w-3 h-3" />
+                Colar Estilo
+              </button>
+            </div>
 
             {/* Universal Motion / Reels Entrance Animation Panel (Works for ALL layers) */}
             <div className="p-2.5 rounded-xl bg-[#090D18] border border-white/10 space-y-2 text-xs">
@@ -603,24 +635,32 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
               <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
-                  onClick={() => updateLayer(selectedLayer.id, (l) => ({ ...l, x: CANVAS_W / 2 }), true)}
+                  onClick={() =>
+                    updateLayer(selectedLayer.id, (l) => ({ ...l, x: canvasFormatSpec.width / 2 }), true)
+                  }
                   className="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center justify-center gap-1 transition"
-                  title="Centralizar Horizontal (540px)"
+                  title={`Centralizar Horizontal (${canvasFormatSpec.width / 2}px)`}
                 >
                   <AlignCenterHorizontal className="w-3.5 h-3.5" /> H
                 </button>
                 <button
                   type="button"
-                  onClick={() => updateLayer(selectedLayer.id, (l) => ({ ...l, y: CANVAS_H / 2 }), true)}
+                  onClick={() =>
+                    updateLayer(selectedLayer.id, (l) => ({ ...l, y: canvasFormatSpec.height / 2 }), true)
+                  }
                   className="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center justify-center gap-1 transition"
-                  title="Centralizar Vertical (960px)"
+                  title={`Centralizar Vertical (${canvasFormatSpec.height / 2}px)`}
                 >
                   <AlignCenterVertical className="w-3.5 h-3.5" /> V
                 </button>
                 <button
                   type="button"
                   onClick={() =>
-                    updateLayer(selectedLayer.id, (l) => ({ ...l, x: CANVAS_W / 2, y: CANVAS_H / 2 }), true)
+                    updateLayer(
+                      selectedLayer.id,
+                      (l) => ({ ...l, x: canvasFormatSpec.width / 2, y: canvasFormatSpec.height / 2 }),
+                      true
+                    )
                   }
                   className="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center justify-center gap-1 transition"
                   title="Centralizar no Canvas"

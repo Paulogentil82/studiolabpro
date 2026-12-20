@@ -1,5 +1,77 @@
 export type ToolMode = 'select' | 'eyedropper' | 'brush-draw' | 'brush-text';
 
+export type CanvasFormatId = 'story-9-16' | 'feed-4-5' | 'post-1-1' | 'carousel-4-5';
+
+export interface CanvasFormatSpec {
+  id: CanvasFormatId;
+  label: string;
+  shortLabel: string;
+  width: number;
+  height: number;
+  safeTop: number;
+  safeBottom: number;
+  safeSide: number;
+  isCarousel?: boolean;
+}
+
+export const CANVAS_FORMATS: CanvasFormatSpec[] = [
+  {
+    id: 'story-9-16',
+    label: 'Story / Reels (9:16)',
+    shortLabel: '9:16',
+    width: 1080,
+    height: 1920,
+    safeTop: 250,
+    safeBottom: 300,
+    safeSide: 90,
+  },
+  {
+    id: 'feed-4-5',
+    label: 'Feed Retrato (4:5)',
+    shortLabel: '4:5',
+    width: 1080,
+    height: 1350,
+    safeTop: 80,
+    safeBottom: 80,
+    safeSide: 72,
+  },
+  {
+    id: 'post-1-1',
+    label: 'Post Quadrado (1:1)',
+    shortLabel: '1:1',
+    width: 1080,
+    height: 1080,
+    safeTop: 72,
+    safeBottom: 72,
+    safeSide: 72,
+  },
+  {
+    id: 'carousel-4-5',
+    label: 'Carrossel Contínuo (4:5)',
+    shortLabel: 'Carrossel',
+    width: 1080,
+    height: 1350,
+    safeTop: 80,
+    safeBottom: 100,
+    safeSide: 64,
+    isCarousel: true,
+  },
+];
+
+export function getCanvasFormatSpec(id?: CanvasFormatId): CanvasFormatSpec {
+  return CANVAS_FORMATS.find((f) => f.id === id) || CANVAS_FORMATS[0];
+}
+
+export interface ProjectAudioConfig {
+  assetId: string;
+  name: string;
+  durationSec: number;
+  startSec: number;
+  volume: number; // 0 to 100
+  fadeOutSec: number; // 0 to 3.0
+  enabled: boolean;
+}
+
 export type BlendMode = 'source-over' | 'multiply' | 'screen' | 'overlay' | 'soft-light';
 
 export type ShadowPreset =
@@ -292,6 +364,8 @@ export interface StoryDoc {
 export interface ProjectRecord {
   id: string;
   name: string;
+  canvasFormat?: CanvasFormatId;
+  audio?: ProjectAudioConfig | null;
   stories: StoryDoc[];
   currentStoryId: string;
   brand: BrandKit;
@@ -305,6 +379,49 @@ export interface BrandKit {
   colors: [string, string, string, string, string];
   primaryFont: string;
   secondaryFont: string;
+  logoAssetId?: string;
+  logoName?: string;
+}
+
+export interface CopiedLayerStyle {
+  sourceType: StudioLayer['type'];
+  opacity: number;
+  blend: BlendMode;
+  shadowPreset: ShadowPreset;
+  shadowBlur: number;
+  shadowColor?: string;
+  animation?: LayerAnimationConfig;
+  // Text-specific
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: number;
+  italic?: boolean;
+  align?: TextAlignMode;
+  letterSpacing?: number;
+  lineHeight?: number;
+  color?: string;
+  color2?: string;
+  effect?: TextEffectStyle;
+  outlineColor?: string;
+  outlineWidth?: number;
+  // Widget-specific
+  widgetTheme?: WidgetTheme;
+  widgetColor?: string;
+  // Image-specific
+  imageShape?: ImageShape;
+  imageRadius?: number;
+  borderWidth?: number;
+  borderColor?: string;
+}
+
+export interface CopiedStoryStyle {
+  bg: string;
+  bgConfig?: StoryBackgroundConfig;
+  frame?: StoryFrameType;
+  transition?: StoryTransitionType;
+  filter: StoryFilterConfig;
+  gobo: StoryGoboConfig;
+  effects: StoryEffectsConfig;
 }
 
 export interface BrushConfig {

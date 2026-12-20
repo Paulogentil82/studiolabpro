@@ -1,15 +1,22 @@
+import { prepareMuxedAudioForExport } from './audioEngine';
 import {
-  CANVAS_H,
-  CANVAS_W,
   computeStoryDurationSec,
   renderStoryCanvas,
   renderStoryTransitionFrame,
 } from './renderer';
-import { BrandKit, StoryDoc } from '../types/studio';
+import {
+  BrandKit,
+  CanvasFormatId,
+  getCanvasFormatSpec,
+  ProjectAudioConfig,
+  StoryDoc,
+} from '../types/studio';
 
 export interface VideoExportOptions {
   stories: StoryDoc[];
   brand: BrandKit;
+  canvasFormat?: CanvasFormatId;
+  audio?: ProjectAudioConfig | null;
   fps?: number;
   transitionSec?: number;
   onProgress?: (pct: number, label: string) => void;
@@ -20,16 +27,25 @@ export interface VideoExportResult {
   blob: Blob;
   ext: 'mp4' | 'webm';
   mimeType: string;
+  hasAudio: boolean;
 }
 
-function pickSupportedVideoFormat(): { mimeType: string; ext: 'mp4' | 'webm' } {
-  const candidates: Array<{ mime: string; ext: 'mp4' | 'webm' }> = [
-    { mime: 'video/mp4;codecs=avc1.42E01E', ext: 'mp4' },
-    { mime: 'video/mp4', ext: 'mp4' },
-    { mime: 'video/webm;codecs=vp9', ext: 'webm' },
-    { mime: 'video/webm;codecs=vp8', ext: 'webm' },
-    { mime: 'video/webm', ext: 'webm' },
-  ];
+function pickSupportedVideoFormat(withAudio: boolean): { mimeType: string; ext: 'mp4' | 'webm' } {
+  const candidates: Array<{ mime: string; ext: 'mp4' | 'webm' }> = withAudio
+    ? [
+        { mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
+        { mime: 'video/mp4', ext: 'mp4' },
+        { mime: 'video/webm;codecs=vp9,opus', ext: 'webm' },
+        { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+        { mime: 'video/webm', ext: 'webm' },
+      ]
+    : [
+        { mime: 'video/mp4;codecs=avc1.42E01E', ext: 'mp4' },
+        { mime: 'video/mp4', ext: 'mp4' },
+        { mime: 'video/webm;codecs=vp9', ext: 'webm' },
+        { mime: 'video/webm;codecs=vp8', ext: 'webm' },
+        { mime: 'video/webm', ext: 'webm' },
+      ];
   for (const c of candidates) {
     if (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(c.mime)) {
       return { mimeType: c.mime, ext: c.ext };
@@ -41,6 +57,8 @@ function pickSupportedVideoFormat(): { mimeType: string; ext: 'mp4' | 'webm' } {
 export async function exportStoriesToVideo({
   stories,
   brand,
+  canvasFormat = 'story-9-16',
+  audio,
   fps = 30,
   transitionSec = 0.55,
   onProgress,
@@ -50,18 +68,18 @@ export async function exportStoriesToVideo({
     throw new Error('Este navegador não suporta gravação de vídeo client-side.');
   }
   if (!stories.length) {
-    throw new Error('Nenhum Story disponível para exportar.');
+    throw new Error('Nenhum slide disponível para exportar.');
   }
 
+  const spec = getCanvasFormatSpec(canvasFormat);
   const off = document.createElement('canvas');
-  off.width = CANVAS_W;
-  off.height = CANVAS_H;
+  off.width = spec.width;
+  off.height = spec.height;
   const ctx = off.getContext('2d');
   if (!ctx) {
     throw new Error('Falha ao inicializar contexto de vídeo 2D.');
   }
 
-  // Build timeline segments for all stories + transitions
   interface TimelineSegment {
     kind: 'story' | 'transition';
     storyIdx: number;
@@ -100,12 +118,28 @@ export async function exportStoriesToVideo({
   });
 
   const totalSec = Math.max(1, cursor);
-  const { mimeType, ext } = pickSupportedVideoFormat();
 
-  const stream = off.captureStream(fps);
+  // Prepare optional muxed soundtrack with trim & fade-out
+  const muxedAudio = await prepareMuxedAudioForExport(audio, totalSec);
+  const hasAudio = Boolean(muxedAudio && muxedAudio.tracks.length > 0);
+  const { mimeType, ext } = pickSupportedVideoFormat(hasAudio);
+
+  const canvasStream = off.captureStream(fps);
+  const combinedTracks: MediaStreamTrack[] = [
+    ...canvasStream.getVideoTracks(),
+    ...(muxedAudio ? muxedAudio.tracks : []),
+  ];
+  const combinedStream = new MediaStream(combinedTracks);
+
   const recorder = new MediaRecorder(
-    stream,
-    mimeType ? { mimeType, videoBitsPerSecond: 7_500_000 } : undefined
+    combinedStream,
+    mimeType
+      ? {
+          mimeType,
+          videoBitsPerSecond: 7_500_000,
+          ...(hasAudio ? { audioBitsPerSecond: 192_000 } : {}),
+        }
+      : undefined
   );
   const chunks: BlobPart[] = [];
   recorder.ondataavailable = (ev) => {
@@ -118,102 +152,113 @@ export async function exportStoriesToVideo({
     };
   });
 
-  // Render first frame before starting recorder so frame 0 is clean
   renderStoryCanvas(ctx, stories[0], {
     isExport: true,
     brand,
     animTimeSec: 0,
+    canvasFormat,
   });
 
   recorder.start(250);
-  onProgress?.(1, stories.length > 1 ? `Gravando Story 1/${stories.length}...` : 'Gravando Story HD...');
+  muxedAudio?.start();
+  onProgress?.(
+    1,
+    stories.length > 1
+      ? `Gravando ${spec.shortLabel} (1/${stories.length})${hasAudio ? ' + Áudio' : ''}...`
+      : `Gravando ${spec.shortLabel}${hasAudio ? ' + Áudio' : ''}...`
+  );
 
   const totalMs = Math.round(totalSec * 1000);
   let aborted = false;
 
-  await new Promise<void>((resolve, reject) => {
-    const startPerf = performance.now();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const startPerf = performance.now();
 
-    const step = (now: number) => {
-      if (signal?.aborted) {
-        aborted = true;
-        resolve();
-        return;
-      }
-
-      const elapsedMs = now - startPerf;
-      const t = Math.min(totalSec, elapsedMs / 1000);
-
-      // Find active segment
-      let seg = segments[segments.length - 1];
-      for (const s of segments) {
-        if (t >= s.startSec && t <= s.startSec + s.durationSec) {
-          seg = s;
-          break;
+      const step = (now: number) => {
+        if (signal?.aborted) {
+          aborted = true;
+          resolve();
+          return;
         }
-      }
 
-      const localT = Math.max(0, t - seg.startSec);
+        const elapsedMs = now - startPerf;
+        const t = Math.min(totalSec, elapsedMs / 1000);
 
-      try {
-        if (seg.kind === 'story') {
-          const st = stories[seg.storyIdx];
-          renderStoryCanvas(ctx, st, {
-            isExport: true,
-            brand,
-            animTimeSec: localT,
-          });
-          onProgress?.(
-            Math.min(99, Math.round((t / totalSec) * 100)),
-            stories.length > 1
-              ? `Gravando ${st.name} (${seg.storyIdx + 1}/${stories.length})...`
-              : `Gravando ${st.name}...`
-          );
-        } else if (seg.nextIdx !== undefined) {
-          const fromStory = stories[seg.storyIdx];
-          const toStory = stories[seg.nextIdx];
-          const p = Math.max(0, Math.min(1, localT / Math.max(0.05, seg.durationSec)));
-          const fromEndTime = computeStoryDurationSec(fromStory) - seg.durationSec + localT;
-          renderStoryTransitionFrame(
-            ctx,
-            fromStory,
-            toStory,
-            toStory.transition || 'fade',
-            p,
-            brand,
-            fromEndTime,
-            localT
-          );
-          onProgress?.(
-            Math.min(99, Math.round((t / totalSec) * 100)),
-            `Transição ${seg.storyIdx + 1} → ${seg.nextIdx + 1}...`
-          );
+        let seg = segments[segments.length - 1];
+        for (const s of segments) {
+          if (t >= s.startSec && t <= s.startSec + s.durationSec) {
+            seg = s;
+            break;
+          }
         }
-      } catch (err) {
-        reject(err);
-        return;
-      }
 
-      if (elapsedMs < totalMs) {
-        requestAnimationFrame(step);
-      } else {
-        resolve();
-      }
-    };
+        const localT = Math.max(0, t - seg.startSec);
 
-    requestAnimationFrame(step);
-  });
+        try {
+          if (seg.kind === 'story') {
+            const st = stories[seg.storyIdx];
+            renderStoryCanvas(ctx, st, {
+              isExport: true,
+              brand,
+              animTimeSec: localT,
+              canvasFormat,
+            });
+            onProgress?.(
+              Math.min(99, Math.round((t / totalSec) * 100)),
+              stories.length > 1
+                ? `Gravando ${st.name} (${seg.storyIdx + 1}/${stories.length})...`
+                : `Gravando ${st.name}...`
+            );
+          } else if (seg.nextIdx !== undefined) {
+            const fromStory = stories[seg.storyIdx];
+            const toStory = stories[seg.nextIdx];
+            const p = Math.max(0, Math.min(1, localT / Math.max(0.05, seg.durationSec)));
+            const fromEndTime = computeStoryDurationSec(fromStory) - seg.durationSec + localT;
+            renderStoryTransitionFrame(
+              ctx,
+              fromStory,
+              toStory,
+              toStory.transition || 'fade',
+              p,
+              brand,
+              fromEndTime,
+              localT,
+              canvasFormat
+            );
+            onProgress?.(
+              Math.min(99, Math.round((t / totalSec) * 100)),
+              `Transição ${seg.storyIdx + 1} → ${seg.nextIdx + 1}...`
+            );
+          }
+        } catch (err) {
+          reject(err);
+          return;
+        }
 
-  if (recorder.state !== 'inactive') {
-    recorder.stop();
+        if (elapsedMs < totalMs) {
+          requestAnimationFrame(step);
+        } else {
+          resolve();
+        }
+      };
+
+      requestAnimationFrame(step);
+    });
+  } finally {
+    if (recorder.state !== 'inactive') {
+      recorder.stop();
+    }
+    muxedAudio?.cleanup();
   }
+
   const blob = await donePromise;
-  stream.getTracks().forEach((tr) => tr.stop());
+  canvasStream.getTracks().forEach((tr) => tr.stop());
 
   if (aborted) {
     throw new DOMException('Exportação cancelada', 'AbortError');
   }
 
   onProgress?.(100, 'Vídeo finalizado!');
-  return { blob, ext, mimeType: mimeType || 'video/webm' };
+  return { blob, ext, mimeType: mimeType || 'video/webm', hasAudio };
 }

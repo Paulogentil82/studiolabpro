@@ -5,7 +5,10 @@ import {
   Calendar,
   Camera,
   Check,
+  ClipboardCopy,
+  ClipboardPaste,
   Clock,
+  CopyCheck,
   Eraser,
   Eye,
   FileDown,
@@ -14,6 +17,7 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   HelpCircle,
+  Image as ImageIcon,
   LayoutGrid,
   Link2,
   ListChecks,
@@ -1086,7 +1090,19 @@ const LIGHT_LEAK_STYLES: Array<{ id: LightLeakStyle; label: string; dot: string 
 type FiltrosSubTab = 'presets' | 'ajustes' | 'gobo' | 'filme';
 
 export const FiltrosTab: React.FC = () => {
-  const { currentStory, updateCurrentStory, commitHistory, showToast, bypassFilters, setBypassFilters } = useStudio();
+  const {
+    stories,
+    currentStory,
+    updateCurrentStory,
+    commitHistory,
+    showToast,
+    bypassFilters,
+    setBypassFilters,
+    copiedStoryStyle,
+    copyStoryStyle,
+    pasteStoryStyle,
+    applyStoryStyleToAll,
+  } = useStudio();
   const [subTab, setSubTab] = useState<FiltrosSubTab>('presets');
   const [filterCat, setFilterCat] = useState<'Todos' | FilterCategory>('Todos');
 
@@ -1285,6 +1301,47 @@ export const FiltrosTab: React.FC = () => {
             <RotateCcw className="w-3 h-3" /> Resetar
           </button>
         </div>
+      </div>
+
+      {/* Copy / Paste Story Look (Filters, Gobo, Effects, Background) */}
+      <div className="grid grid-cols-3 gap-1.5">
+        <button
+          type="button"
+          onClick={copyStoryStyle}
+          className="py-1.5 px-2 rounded-xl bg-[#0B1020] hover:bg-slate-800 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center justify-center gap-1 transition"
+          title="Copiar filtros, sombras gobo, efeitos e fundo deste Story"
+        >
+          <ClipboardCopy className="w-3 h-3 text-[#845EF7]" />
+          Copiar Look
+        </button>
+        <button
+          type="button"
+          disabled={!copiedStoryStyle}
+          onClick={pasteStoryStyle}
+          className={`py-1.5 px-2 rounded-xl border text-[10.5px] font-semibold flex items-center justify-center gap-1 transition ${
+            copiedStoryStyle
+              ? 'bg-[#845EF7]/20 hover:bg-[#845EF7]/35 border-[#845EF7]/45 text-purple-100'
+              : 'bg-[#090D18] border-white/5 text-slate-500 cursor-not-allowed'
+          }`}
+          title="Colar look copiado neste Story"
+        >
+          <ClipboardPaste className="w-3 h-3" />
+          Colar Look
+        </button>
+        <button
+          type="button"
+          disabled={stories.length < 2}
+          onClick={applyStoryStyleToAll}
+          className={`py-1.5 px-2 rounded-xl border text-[10.5px] font-semibold flex items-center justify-center gap-1 transition ${
+            stories.length >= 2
+              ? 'bg-[#FF6B8B]/15 hover:bg-[#FF6B8B]/30 border-[#FF6B8B]/35 text-pink-100'
+              : 'bg-[#090D18] border-white/5 text-slate-500 cursor-not-allowed'
+          }`}
+          title="Aplicar filtros, gobo e fundo deste Story em todos os slides"
+        >
+          <CopyCheck className="w-3 h-3" />
+          Em Todos
+        </button>
       </div>
 
       {/* Segmented Sub-Tabs for Clean Pro Workflow */}
@@ -2412,15 +2469,26 @@ export const MarcaTab: React.FC = () => {
     brand,
     updateBrand,
     currentStory,
+    canvasFormatSpec,
     updateCurrentStory,
     addStickerTextLayer,
+    uploadBrandLogo,
+    removeBrandLogo,
+    insertBrandWatermark,
+    applyBrandKitToCurrentStory,
     exportFullBackupJson,
     importFullBackupJson,
     extractPaletteFromCurrentStory,
     showToast,
   } = useStudio();
 
+  const logoPreviewUrl = brand.logoAssetId ? assetStore.getDataUrl(brand.logoAssetId) : undefined;
+
   const handleStamp = () => {
+    const safeY = Math.min(
+      canvasFormatSpec.height - 64,
+      Math.max(120, canvasFormatSpec.height - Math.round(canvasFormatSpec.safeBottom * 0.72))
+    );
     addStickerTextLayer({
       text: brand.handle || '@seu.usuario',
       fontFamily: brand.secondaryFont || 'Montserrat',
@@ -2428,7 +2496,7 @@ export const MarcaTab: React.FC = () => {
       effect: 'pill',
       color: '#0F172A',
       color2: brand.colors[3] || '#FDF6EC',
-      y: 1680,
+      y: safeY,
       w: 440,
       h: 90,
     });
@@ -2460,6 +2528,102 @@ export const MarcaTab: React.FC = () => {
           </button>
         </div>
 
+        {/* 1-Click Apply Brand Kit to Entire Current Story */}
+        <button
+          type="button"
+          onClick={applyBrandKitToCurrentStory}
+          className="w-full py-2.5 px-3 rounded-xl accent-grad text-white font-bold flex items-center justify-center gap-2 shadow-lg hover:brightness-110 transition"
+          title="Harmoniza fundo, fontes, cores de texto e widgets do slide atual com seu Kit de Marca"
+        >
+          <Sparkles className="w-4 h-4" />
+          Aplicar Kit de Marca no Story (1 Clique)
+        </button>
+
+        {/* Brand Logo PNG Upload & 1-Click Watermark */}
+        <div className="p-2.5 rounded-xl bg-[#090D18] border border-white/10 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+              <ImageIcon className="w-3.5 h-3.5 text-[#FF6B8B]" />
+              Logo PNG & Marca d’Água
+            </span>
+            {brand.logoAssetId && (
+              <button
+                type="button"
+                onClick={removeBrandLogo}
+                className="text-[10.5px] text-slate-400 hover:text-rose-300 flex items-center gap-1"
+                title="Remover logo salva"
+              >
+                <Trash2 className="w-3 h-3" /> Remover
+              </button>
+            )}
+          </div>
+
+          {!logoPreviewUrl ? (
+            <label className="w-full py-3 px-3 rounded-xl border border-dashed border-white/20 hover:border-[#845EF7] bg-[#131A2E]/60 hover:bg-[#131A2E] text-slate-200 font-semibold flex items-center justify-center gap-2 cursor-pointer transition">
+              <Upload className="w-4 h-4 text-[#845EF7]" />
+              <span>Enviar Logo PNG (fundo transparente)</span>
+              <input
+                type="file"
+                accept="image/png,image/webp,image/svg+xml,image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) uploadBrandLogo(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2.5 p-2 rounded-lg bg-[#131A2E] border border-white/10">
+                <div
+                  className="w-12 h-12 rounded-lg border border-white/15 flex items-center justify-center p-1 shrink-0 overflow-hidden"
+                  style={{
+                    backgroundImage:
+                      'repeating-conic-gradient(#1e293b 0% 25%, #0f172a 0% 50%)',
+                    backgroundSize: '12px 12px',
+                  }}
+                >
+                  <img
+                    src={logoPreviewUrl}
+                    alt={brand.logoName || 'Logo'}
+                    className="max-w-full max-h-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="block font-bold text-white truncate">
+                    {brand.logoName || 'Logo Oficial'}
+                  </span>
+                  <span className="block text-[10px] text-slate-400">
+                    Pronta para marca d’água na Zona Segura
+                  </span>
+                </div>
+                <label className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold text-slate-200 cursor-pointer shrink-0">
+                  Trocar
+                  <input
+                    type="file"
+                    accept="image/png,image/webp,image/svg+xml,image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) uploadBrandLogo(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                onClick={insertBrandWatermark}
+                className="w-full py-2 px-3 rounded-xl bg-[#845EF7]/25 hover:bg-[#845EF7]/40 border border-[#845EF7]/45 text-purple-100 font-bold flex items-center justify-center gap-1.5 transition"
+              >
+                <Stamp className="w-3.5 h-3.5" />
+                Inserir como Marca d’Água
+              </button>
+            </div>
+          )}
+        </div>
+
         <div>
           <label className="text-slate-400 block mb-1">Seu @ / Assinatura</label>
           <div className="flex gap-2">
@@ -2472,9 +2636,9 @@ export const MarcaTab: React.FC = () => {
             <button
               type="button"
               onClick={handleStamp}
-              className="px-3 py-2 rounded-lg accent-grad text-white font-bold flex items-center gap-1.5 shrink-0"
+              className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-white font-bold flex items-center gap-1.5 shrink-0 transition"
             >
-              <Stamp className="w-3.5 h-3.5" />
+              <Stamp className="w-3.5 h-3.5 text-[#FF6B8B]" />
               Carimbar @
             </button>
           </div>

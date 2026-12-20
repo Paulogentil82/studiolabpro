@@ -3,6 +3,8 @@ import {
   BackgroundPattern,
   BrandKit,
   BrushLayer,
+  CanvasFormatId,
+  getCanvasFormatSpec,
   GrainStyle,
   GridLayer,
   GridPreset,
@@ -262,6 +264,8 @@ function getBackgroundPatternTile(pattern: Exclude<BackgroundPattern, 'none'>, c
 }
 
 function drawStoryBackground(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
+  const cw = ctx.canvas.width || CANVAS_W;
+  const ch = ctx.canvas.height || CANVAS_H;
   const cfg = story.bgConfig;
   const c1 = cfg?.color1 || story.bg || '#0E1322';
   const c2 = cfg?.color2 || '#845EF7';
@@ -276,9 +280,9 @@ function drawStoryBackground(ctx: CanvasRenderingContext2D, story: StoryDoc): vo
     const rad = (((cfg?.angle ?? 135) - 90) * Math.PI) / 180;
     const dx = Math.cos(rad);
     const dy = Math.sin(rad);
-    const halfDiag = Math.hypot(CANVAS_W, CANVAS_H) / 2;
-    const cx = CANVAS_W / 2;
-    const cy = CANVAS_H / 2;
+    const halfDiag = Math.hypot(cw, ch) / 2;
+    const cx = cw / 2;
+    const cy = ch / 2;
     const grad = ctx.createLinearGradient(
       cx - dx * halfDiag,
       cy - dy * halfDiag,
@@ -288,19 +292,19 @@ function drawStoryBackground(ctx: CanvasRenderingContext2D, story: StoryDoc): vo
     grad.addColorStop(0, c1);
     grad.addColorStop(1, c2);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.fillRect(0, 0, cw, ch);
   } else if (mode === 'radial') {
-    const rad = (((cfg?.angle ?? 0) * Math.PI) / 180);
-    const cx = CANVAS_W / 2 + Math.cos(rad) * 220;
-    const cy = CANVAS_H * 0.36 + Math.sin(rad) * 260;
-    const grad = ctx.createRadialGradient(cx, cy, 80, CANVAS_W / 2, CANVAS_H / 2, CANVAS_H * 0.85);
+    const rad = ((cfg?.angle ?? 0) * Math.PI) / 180;
+    const cx = cw / 2 + Math.cos(rad) * (cw * 0.2);
+    const cy = ch * 0.36 + Math.sin(rad) * (ch * 0.14);
+    const grad = ctx.createRadialGradient(cx, cy, 80, cw / 2, ch / 2, Math.max(cw, ch) * 0.85);
     grad.addColorStop(0, c2);
     grad.addColorStop(1, c1);
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.fillRect(0, 0, cw, ch);
   } else {
     ctx.fillStyle = c1;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.fillRect(0, 0, cw, ch);
   }
 
   // Optional procedural pattern/texture overlay
@@ -315,7 +319,7 @@ function drawStoryBackground(ctx: CanvasRenderingContext2D, story: StoryDoc): vo
       }
       ctx.globalAlpha = Math.max(0.02, Math.min(1, cfg.patternOpacity / 100));
       ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      ctx.fillRect(0, 0, cw, ch);
     }
   }
   ctx.restore();
@@ -1558,9 +1562,12 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
   ctx.globalCompositeOperation = blend;
   if (blur > 0) ctx.filter = `blur(${blur}px)`;
 
+  const cw = ctx.canvas.width || CANVAS_W;
+  const ch = ctx.canvas.height || CANVAS_H;
+
   if (type === 'spotlight') {
-    const cx = CANVAS_W / 2 + offsetX + Math.sin((rotation * Math.PI) / 180) * 180;
-    const cy = CANVAS_H * 0.44 + offsetY + Math.cos((rotation * Math.PI) / 180) * 120;
+    const cx = cw / 2 + offsetX + Math.sin((rotation * Math.PI) / 180) * 180;
+    const cy = ch * 0.44 + offsetY + Math.cos((rotation * Math.PI) / 180) * 120;
     const rInner = Math.max(60, 120 * goboScale);
     const rOuter = Math.max(320, 780 * goboScale);
     const g = ctx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
@@ -1568,9 +1575,9 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
     g.addColorStop(0.62, hexToRgba(color, 0.46));
     g.addColorStop(1, hexToRgba(color, 0.9));
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.fillRect(0, 0, cw, ch);
   } else {
-    ctx.translate(CANVAS_W / 2 + offsetX, CANVAS_H / 2 + offsetY);
+    ctx.translate(cw / 2 + offsetX, ch / 2 + offsetY);
     ctx.rotate((rotation * Math.PI) / 180);
     ctx.scale(goboScale, goboScale);
     ctx.fillStyle = hexToRgba(color, 0.78);
@@ -1780,6 +1787,8 @@ function drawStoryFrameOverlay(
   frame: StoryFrameType,
   handle: string
 ): void {
+  const cw = ctx.canvas.width || CANVAS_W;
+  const ch = ctx.canvas.height || CANVAS_H;
   ctx.save();
   if (frame === 'viewfinder') {
     const pad = 64;
@@ -1789,9 +1798,9 @@ function drawStoryFrameOverlay(
     ctx.beginPath();
     // 4 L-brackets
     ctx.moveTo(pad, pad + len); ctx.lineTo(pad, pad); ctx.lineTo(pad + len, pad);
-    ctx.moveTo(CANVAS_W - pad - len, pad); ctx.lineTo(CANVAS_W - pad, pad); ctx.lineTo(CANVAS_W - pad, pad + len);
-    ctx.moveTo(CANVAS_W - pad, CANVAS_H - pad - len); ctx.lineTo(CANVAS_W - pad, CANVAS_H - pad); ctx.lineTo(CANVAS_W - pad - len, CANVAS_H - pad);
-    ctx.moveTo(pad + len, CANVAS_H - pad); ctx.lineTo(pad, CANVAS_H - pad); ctx.lineTo(pad, CANVAS_H - pad - len);
+    ctx.moveTo(cw - pad - len, pad); ctx.lineTo(cw - pad, pad); ctx.lineTo(cw - pad, pad + len);
+    ctx.moveTo(cw - pad, ch - pad - len); ctx.lineTo(cw - pad, ch - pad); ctx.lineTo(cw - pad - len, ch - pad);
+    ctx.moveTo(pad + len, ch - pad); ctx.lineTo(pad, ch - pad); ctx.lineTo(pad, ch - pad - len);
     ctx.stroke();
 
     // REC dot & label
@@ -1806,44 +1815,41 @@ function drawStoryFrameOverlay(
     ctx.fillText('REC  00:14:28', 142, 119);
 
     ctx.textAlign = 'right';
-    ctx.fillText('HD 60FPS · RAW', CANVAS_W - 96, 119);
+    ctx.fillText('HD 60FPS · RAW', cw - 96, 119);
 
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     ctx.font = '600 24px "JetBrains Mono", monospace';
-    ctx.fillText(`ISO 400   ·   F/1.8   ·   ${handle || '@STORYLAB'}`, CANVAS_W / 2, CANVAS_H - 108);
+    ctx.fillText(`ISO 400   ·   F/1.8   ·   ${handle || '@STORYLAB'}`, cw / 2, ch - 108);
   } else if (frame === 'film35mm') {
-    // 35mm Film strips left & right
     ctx.fillStyle = '#0A0A0C';
-    ctx.fillRect(0, 0, 76, CANVAS_H);
-    ctx.fillRect(CANVAS_W - 76, 0, 76, CANVAS_H);
-    ctx.fillRect(0, 0, CANVAS_W, 44);
-    ctx.fillRect(0, CANVAS_H - 44, CANVAS_W, 44);
+    ctx.fillRect(0, 0, 76, ch);
+    ctx.fillRect(cw - 76, 0, 76, ch);
+    ctx.fillRect(0, 0, cw, 44);
+    ctx.fillRect(0, ch - 44, cw, 44);
 
-    // Sprocket holes
     ctx.fillStyle = 'rgba(255,255,255,0.82)';
-    for (let y = 76; y < CANVAS_H - 76; y += 92) {
+    for (let y = 76; y < ch - 76; y += 92) {
       roundRectPath(ctx, 22, y, 32, 48, 8);
       ctx.fill();
-      roundRectPath(ctx, CANVAS_W - 54, y, 32, 48, 8);
+      roundRectPath(ctx, cw - 54, y, 32, 48, 8);
       ctx.fill();
     }
 
-    // Film markings
     ctx.fillStyle = '#F59E0B';
     ctx.font = '700 20px "JetBrains Mono", monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText('KODAK PORTRA 400  ·  35MM', 96, 23);
     ctx.textAlign = 'right';
-    ctx.fillText('FRAME 24A', CANVAS_W - 96, CANVAS_H - 22);
+    ctx.fillText('FRAME 24A', cw - 96, ch - 22);
   } else if (frame === 'editorial') {
     ctx.strokeStyle = 'rgba(255,255,255,0.68)';
     ctx.lineWidth = 3;
-    ctx.strokeRect(48, 48, CANVAS_W - 96, CANVAS_H - 96);
+    ctx.strokeRect(48, 48, cw - 96, ch - 96);
     ctx.strokeStyle = 'rgba(255,255,255,0.28)';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(64, 64, CANVAS_W - 128, CANVAS_H - 128);
+    ctx.strokeRect(64, 64, cw - 128, ch - 128);
 
     ctx.fillStyle = 'rgba(255,255,255,0.88)';
     ctx.font = '600 22px "Montserrat", sans-serif';
@@ -1851,83 +1857,106 @@ function drawStoryFrameOverlay(
     ctx.textBaseline = 'middle';
     ctx.fillText('EDIÇÃO ESPECIAL', 86, 102);
     ctx.textAlign = 'right';
-    ctx.fillText((handle || '@STORYLAB').toUpperCase(), CANVAS_W - 86, CANVAS_H - 96);
+    ctx.fillText((handle || '@STORYLAB').toUpperCase(), cw - 86, ch - 96);
   } else if (frame === 'polaroid-frame') {
-    // Full Story Polaroid border
+    const bottomH = ch >= 1600 ? 250 : 185;
     ctx.fillStyle = '#FAF8F5';
-    ctx.fillRect(0, 0, CANVAS_W, 88);
-    ctx.fillRect(0, 0, 68, CANVAS_H);
-    ctx.fillRect(CANVAS_W - 68, 0, 68, CANVAS_H);
-    ctx.fillRect(0, CANVAS_H - 250, CANVAS_W, 250);
+    ctx.fillRect(0, 0, cw, 80);
+    ctx.fillRect(0, 0, 64, ch);
+    ctx.fillRect(cw - 64, 0, 64, ch);
+    ctx.fillRect(0, ch - bottomH, cw, bottomH);
 
     ctx.fillStyle = '#334155';
-    ctx.font = '700 58px "Caveat", cursive';
+    ctx.font = '700 54px "Caveat", cursive';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`${handle || '@storylab'} · memórias`, CANVAS_W / 2, CANVAS_H - 125);
+    ctx.fillText(`${handle || '@storylab'} · memórias`, cw / 2, ch - bottomH / 2);
   }
   ctx.restore();
 }
 
 // ==================== INSTAGRAM SAFE ZONE & SELECTION HANDLES ====================
-function drawInstagramSafeZone(ctx: CanvasRenderingContext2D, handle: string): void {
-  ctx.save();
-  // Top bar mask (0..250px)
-  ctx.fillStyle = 'rgba(255, 107, 139, 0.14)';
-  ctx.fillRect(0, 0, CANVAS_W, 250);
-  // Bottom bar mask (1620..1920px)
-  ctx.fillRect(0, 1620, CANVAS_W, 300);
+function drawInstagramSafeZone(
+  ctx: CanvasRenderingContext2D,
+  handle: string,
+  canvasFormat?: CanvasFormatId
+): void {
+  const cw = ctx.canvas.width || CANVAS_W;
+  const ch = ctx.canvas.height || CANVAS_H;
+  const spec = getCanvasFormatSpec(canvasFormat);
+  const isStory = spec.id === 'story-9-16';
 
-  // Dashed safe zone boundary
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 107, 139, 0.14)';
+  ctx.fillRect(0, 0, cw, spec.safeTop);
+  ctx.fillRect(0, ch - spec.safeBottom, cw, spec.safeBottom);
+
   ctx.strokeStyle = 'rgba(255, 107, 139, 0.75)';
   ctx.lineWidth = 3;
   ctx.setLineDash([14, 10]);
-  ctx.strokeRect(90, 250, CANVAS_W - 180, 1370);
+  ctx.strokeRect(
+    spec.safeSide,
+    spec.safeTop,
+    cw - spec.safeSide * 2,
+    ch - spec.safeTop - spec.safeBottom
+  );
   ctx.setLineDash([]);
 
-  // Simulated IG Story progress bars
-  ctx.fillStyle = 'rgba(255,255,255,0.45)';
-  for (let i = 0; i < 3; i++) {
-    roundRectPath(ctx, 36 + i * 340, 48, 326, 7, 4);
+  if (isStory) {
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    for (let i = 0; i < 3; i++) {
+      roundRectPath(ctx, 36 + i * 340, 48, 326, 7, 4);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    roundRectPath(ctx, 36, 48, 220, 7, 4);
     ctx.fill();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.beginPath();
+    ctx.arc(84, 128, 36, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.font = '700 30px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(handle || '@seu.usuario', 138, 124);
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.font = '500 24px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('2h', 138 + ctx.measureText(handle || '@seu.usuario').width + 26, 124);
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 3;
+    roundRectPath(ctx, 48, ch - 178, 740, 96, 48);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.font = '500 28px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('Enviar mensagem...', 92, ch - 129);
+
+    ctx.font = '600 44px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('♡', 862, ch - 128);
+    ctx.fillText('➤', 968, ch - 128);
+  } else if (spec.isCarousel) {
+    // Carousel slide edge indicator & pagination dots hint
+    ctx.fillStyle = 'rgba(255,255,255,0.82)';
+    for (let i = 0; i < 4; i++) {
+      ctx.globalAlpha = i === 0 ? 0.95 : 0.35;
+      ctx.beginPath();
+      ctx.arc(cw / 2 - 36 + i * 24, ch - 42, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   }
-  ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  roundRectPath(ctx, 36, 48, 220, 7, 4);
-  ctx.fill();
 
-  // Simulated IG Avatar & @handle
-  ctx.fillStyle = 'rgba(255,255,255,0.28)';
-  ctx.beginPath();
-  ctx.arc(84, 128, 36, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.88)';
-  ctx.font = '700 30px "Plus Jakarta Sans", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(handle || '@seu.usuario', 138, 124);
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.font = '500 24px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('2h', 138 + ctx.measureText(handle || '@seu.usuario').width + 26, 124);
-
-  // Simulated IG Bottom Message Input + Heart + Share
-  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-  ctx.lineWidth = 3;
-  roundRectPath(ctx, 48, 1742, 740, 96, 48);
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.65)';
-  ctx.font = '500 28px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Enviar mensagem...', 92, 1791);
-
-  ctx.font = '600 44px "Plus Jakarta Sans", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('♡', 862, 1792);
-  ctx.fillText('➤', 968, 1792);
-
-  // Safe Zone label
   ctx.fillStyle = 'rgba(255, 107, 139, 0.92)';
   ctx.font = '700 22px "JetBrains Mono", monospace';
   ctx.textAlign = 'right';
-  ctx.fillText('ZONA SEGURA IG (NÃO EXPORTADA)', CANVAS_W - 96, 286);
+  ctx.fillText(
+    `ZONA SEGURA ${spec.shortLabel.toUpperCase()} (NÃO EXPORTADA)`,
+    cw - spec.safeSide - 8,
+    spec.safeTop + 34
+  );
   ctx.restore();
 }
 
@@ -1992,6 +2021,7 @@ export interface RenderOptions {
   brand: BrandKit;
   animTimeSec?: number | null;
   bypassFilters?: boolean;
+  canvasFormat?: CanvasFormatId;
 }
 
 export function renderStoryCanvas(
@@ -1999,6 +2029,9 @@ export function renderStoryCanvas(
   story: StoryDoc,
   opts: RenderOptions
 ): void {
+  const cw = ctx.canvas.width || CANVAS_W;
+  const ch = ctx.canvas.height || CANVAS_H;
+  const spec = getCanvasFormatSpec(opts.canvasFormat);
   const isExport = Boolean(opts.isExport);
   const bypassFilters = !isExport && Boolean(opts.bypassFilters);
 
@@ -2065,20 +2098,20 @@ export function renderStoryCanvas(
     // 2. Reading Scrims (Top & Bottom Gradients)
     if (story.filter.scrimTop > 0) {
       ctx.save();
-      const tg = ctx.createLinearGradient(0, 0, 0, CANVAS_H * 0.36);
+      const tg = ctx.createLinearGradient(0, 0, 0, ch * 0.36);
       tg.addColorStop(0, `rgba(0,0,0,${(story.filter.scrimTop / 100) * 0.82})`);
       tg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = tg;
-      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H * 0.36);
+      ctx.fillRect(0, 0, cw, ch * 0.36);
       ctx.restore();
     }
     if (story.filter.scrimBottom > 0) {
       ctx.save();
-      const bg = ctx.createLinearGradient(0, CANVAS_H * 0.64, 0, CANVAS_H);
+      const bg = ctx.createLinearGradient(0, ch * 0.64, 0, ch);
       bg.addColorStop(0, 'rgba(0,0,0,0)');
       bg.addColorStop(1, `rgba(0,0,0,${(story.filter.scrimBottom / 100) * 0.85})`);
       ctx.fillStyle = bg;
-      ctx.fillRect(0, CANVAS_H * 0.64, CANVAS_W, CANVAS_H * 0.36);
+      ctx.fillRect(0, ch * 0.64, cw, ch * 0.36);
       ctx.restore();
     }
 
@@ -2088,17 +2121,17 @@ export function renderStoryCanvas(
     if (totalVig > 0) {
       ctx.save();
       const vg = ctx.createRadialGradient(
-        CANVAS_W / 2,
-        CANVAS_H / 2,
-        CANVAS_W * 0.28,
-        CANVAS_W / 2,
-        CANVAS_H / 2,
-        CANVAS_H * 0.68
+        cw / 2,
+        ch / 2,
+        cw * 0.28,
+        cw / 2,
+        ch / 2,
+        Math.max(cw, ch) * 0.68
       );
       vg.addColorStop(0, 'rgba(0,0,0,0)');
       vg.addColorStop(1, `rgba(0,0,0,${(totalVig / 100) * 0.82})`);
       ctx.fillStyle = vg;
-      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      ctx.fillRect(0, 0, cw, ch);
       ctx.restore();
     }
 
@@ -2110,12 +2143,12 @@ export function renderStoryCanvas(
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
       ctx.globalAlpha = (story.effects.softBloomAmount / 100) * 0.38;
-      const bloom = ctx.createRadialGradient(CANVAS_W * 0.5, CANVAS_H * 0.42, 40, CANVAS_W * 0.5, CANVAS_H * 0.42, 840);
+      const bloom = ctx.createRadialGradient(cw * 0.5, ch * 0.42, 40, cw * 0.5, ch * 0.42, 840);
       bloom.addColorStop(0, 'rgba(255,244,230,0.88)');
       bloom.addColorStop(0.55, 'rgba(244,180,210,0.35)');
       bloom.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = bloom;
-      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      ctx.fillRect(0, 0, cw, ch);
       ctx.restore();
     }
 
@@ -2126,44 +2159,44 @@ export function renderStoryCanvas(
       ctx.globalAlpha = story.effects.lightLeakAmount / 100;
 
       if (leakStyle === 'prism') {
-        const lg = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H * 0.65);
+        const lg = ctx.createLinearGradient(0, 0, cw, ch * 0.65);
         lg.addColorStop(0, 'rgba(56, 189, 248, 0.52)');
         lg.addColorStop(0.35, 'rgba(168, 85, 247, 0.42)');
         lg.addColorStop(0.68, 'rgba(244, 63, 94, 0.32)');
         lg.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = lg;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        ctx.fillRect(0, 0, cw, ch);
       } else if (leakStyle === 'rose') {
-        const lg = ctx.createRadialGradient(CANVAS_W * 0.14, CANVAS_H * 0.18, 20, CANVAS_W * 0.2, CANVAS_H * 0.24, 880);
+        const lg = ctx.createRadialGradient(cw * 0.14, ch * 0.18, 20, cw * 0.2, ch * 0.24, 880);
         lg.addColorStop(0, 'rgba(255, 107, 139, 0.68)');
         lg.addColorStop(0.5, 'rgba(192, 132, 252, 0.32)');
         lg.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = lg;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-        const lg2 = ctx.createRadialGradient(CANVAS_W * 0.9, CANVAS_H * 0.85, 20, CANVAS_W * 0.84, CANVAS_H * 0.82, 620);
+        ctx.fillRect(0, 0, cw, ch);
+        const lg2 = ctx.createRadialGradient(cw * 0.9, ch * 0.85, 20, cw * 0.84, ch * 0.82, 620);
         lg2.addColorStop(0, 'rgba(251, 113, 133, 0.45)');
         lg2.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = lg2;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        ctx.fillRect(0, 0, cw, ch);
       } else if (leakStyle === 'vintage') {
-        const lg = ctx.createLinearGradient(0, 0, CANVAS_W * 0.45, 0);
+        const lg = ctx.createLinearGradient(0, 0, cw * 0.45, 0);
         lg.addColorStop(0, 'rgba(234, 88, 12, 0.65)');
         lg.addColorStop(0.42, 'rgba(245, 158, 11, 0.35)');
         lg.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = lg;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        ctx.fillRect(0, 0, cw, ch);
       } else {
-        const lg = ctx.createRadialGradient(CANVAS_W * 0.88, CANVAS_H * 0.14, 30, CANVAS_W * 0.82, CANVAS_H * 0.2, 900);
+        const lg = ctx.createRadialGradient(cw * 0.88, ch * 0.14, 30, cw * 0.82, ch * 0.2, 900);
         lg.addColorStop(0, 'rgba(255, 130, 75, 0.65)');
         lg.addColorStop(0.45, 'rgba(236, 72, 153, 0.32)');
         lg.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = lg;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-        const lg2 = ctx.createRadialGradient(CANVAS_W * 0.08, CANVAS_H * 0.88, 20, CANVAS_W * 0.12, CANVAS_H * 0.84, 640);
+        ctx.fillRect(0, 0, cw, ch);
+        const lg2 = ctx.createRadialGradient(cw * 0.08, ch * 0.88, 20, cw * 0.12, ch * 0.84, 640);
         lg2.addColorStop(0, 'rgba(251, 191, 36, 0.45)');
         lg2.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.fillStyle = lg2;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        ctx.fillRect(0, 0, cw, ch);
       }
       ctx.restore();
     }
@@ -2177,14 +2210,13 @@ export function renderStoryCanvas(
       const pat = ctx.createPattern(getGrainTile(grainType), 'repeat');
       if (pat) {
         if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
-          // Subtle 18fps analog film jitter when Reels animation is playing
           const frameStep = opts.animTimeSec != null ? Math.floor(opts.animTimeSec * 18) : 0;
-          const ox = frameStep ? ((frameStep * 97) % 256) : 0;
-          const oy = frameStep ? ((frameStep * 151) % 256) : 0;
+          const ox = frameStep ? (frameStep * 97) % 256 : 0;
+          const oy = frameStep ? (frameStep * 151) % 256 : 0;
           pat.setTransform(new DOMMatrix().translate(ox, oy).scale(grainSize, grainSize));
         }
         ctx.fillStyle = pat;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        ctx.fillRect(0, 0, cw, ch);
       }
       ctx.restore();
     }
@@ -2196,7 +2228,7 @@ export function renderStoryCanvas(
       const dustPat = ctx.createPattern(getFilmDustTile(), 'repeat');
       if (dustPat) {
         ctx.fillStyle = dustPat;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        ctx.fillRect(0, 0, cw, ch);
       }
       ctx.restore();
     }
@@ -2215,7 +2247,7 @@ export function renderStoryCanvas(
   // 7. Editor-only Overlays (Safe Zone, Snap Guides, Handles)
   if (!isExport) {
     if (opts.showSafeZone) {
-      drawInstagramSafeZone(ctx, opts.brand.handle);
+      drawInstagramSafeZone(ctx, opts.brand.handle, opts.canvasFormat);
     }
 
     if (opts.guides) {
@@ -2226,39 +2258,39 @@ export function renderStoryCanvas(
       ctx.setLineDash([14, 10]);
       if (g.vCenter) {
         ctx.beginPath();
-        ctx.moveTo(CANVAS_W / 2, 0);
-        ctx.lineTo(CANVAS_W / 2, CANVAS_H);
+        ctx.moveTo(cw / 2, 0);
+        ctx.lineTo(cw / 2, ch);
         ctx.stroke();
       }
       if (g.hCenter) {
         ctx.beginPath();
-        ctx.moveTo(0, CANVAS_H / 2);
-        ctx.lineTo(CANVAS_W, CANVAS_H / 2);
+        ctx.moveTo(0, ch / 2);
+        ctx.lineTo(cw, ch / 2);
         ctx.stroke();
       }
       ctx.strokeStyle = '#FF6B8B';
       if (g.safeLeft) {
         ctx.beginPath();
-        ctx.moveTo(90, 0);
-        ctx.lineTo(90, CANVAS_H);
+        ctx.moveTo(spec.safeSide, 0);
+        ctx.lineTo(spec.safeSide, ch);
         ctx.stroke();
       }
       if (g.safeRight) {
         ctx.beginPath();
-        ctx.moveTo(CANVAS_W - 90, 0);
-        ctx.lineTo(CANVAS_W - 90, CANVAS_H);
+        ctx.moveTo(cw - spec.safeSide, 0);
+        ctx.lineTo(cw - spec.safeSide, ch);
         ctx.stroke();
       }
       if (g.safeTop) {
         ctx.beginPath();
-        ctx.moveTo(0, 250);
-        ctx.lineTo(CANVAS_W, 250);
+        ctx.moveTo(0, spec.safeTop);
+        ctx.lineTo(cw, spec.safeTop);
         ctx.stroke();
       }
       if (g.safeBottom) {
         ctx.beginPath();
-        ctx.moveTo(0, 1620);
-        ctx.lineTo(CANVAS_W, 1620);
+        ctx.moveTo(0, ch - spec.safeBottom);
+        ctx.lineTo(cw, ch - spec.safeBottom);
         ctx.stroke();
       }
       ctx.restore();
@@ -2317,11 +2349,13 @@ export function trimTransparentCanvas(source: HTMLCanvasElement, padding = 16): 
 export function renderIsolatedLayerCanvas(
   layer: StudioLayer,
   story: StoryDoc,
-  brand: BrandKit
+  brand: BrandKit,
+  canvasFormat?: CanvasFormatId
 ): HTMLCanvasElement {
+  const spec = getCanvasFormatSpec(canvasFormat);
   const off = document.createElement('canvas');
-  off.width = CANVAS_W;
-  off.height = CANVAS_H;
+  off.width = spec.width;
+  off.height = spec.height;
   const oCtx = off.getContext('2d');
   if (!oCtx) return off;
 
@@ -2351,16 +2385,18 @@ export function sampleStoryPixelHex(
   story: StoryDoc,
   brand: BrandKit,
   canvasX: number,
-  canvasY: number
+  canvasY: number,
+  canvasFormat?: CanvasFormatId
 ): string {
+  const spec = getCanvasFormatSpec(canvasFormat);
   const off = document.createElement('canvas');
-  off.width = CANVAS_W;
-  off.height = CANVAS_H;
+  off.width = spec.width;
+  off.height = spec.height;
   const oCtx = off.getContext('2d');
   if (!oCtx) return '#FFFFFF';
-  renderStoryCanvas(oCtx, story, { isExport: true, brand });
-  const px = Math.max(0, Math.min(CANVAS_W - 1, Math.round(canvasX)));
-  const py = Math.max(0, Math.min(CANVAS_H - 1, Math.round(canvasY)));
+  renderStoryCanvas(oCtx, story, { isExport: true, brand, canvasFormat });
+  const px = Math.max(0, Math.min(spec.width - 1, Math.round(canvasX)));
+  const py = Math.max(0, Math.min(spec.height - 1, Math.round(canvasY)));
   const d = oCtx.getImageData(px, py, 1, 1).data;
   const toHex = (v: number) => v.toString(16).padStart(2, '0');
   return `#${toHex(d[0])}${toHex(d[1])}${toHex(d[2])}`.toUpperCase();
@@ -2432,16 +2468,16 @@ export function computeStoryDurationSec(story: StoryDoc): number {
 let cachedTransA: HTMLCanvasElement | null = null;
 let cachedTransB: HTMLCanvasElement | null = null;
 
-function getTransitionBuffers(): [HTMLCanvasElement, HTMLCanvasElement] {
-  if (!cachedTransA) {
-    cachedTransA = document.createElement('canvas');
-    cachedTransA.width = CANVAS_W;
-    cachedTransA.height = CANVAS_H;
+function getTransitionBuffers(cw: number, ch: number): [HTMLCanvasElement, HTMLCanvasElement] {
+  if (!cachedTransA) cachedTransA = document.createElement('canvas');
+  if (!cachedTransB) cachedTransB = document.createElement('canvas');
+  if (cachedTransA.width !== cw || cachedTransA.height !== ch) {
+    cachedTransA.width = cw;
+    cachedTransA.height = ch;
   }
-  if (!cachedTransB) {
-    cachedTransB = document.createElement('canvas');
-    cachedTransB.width = CANVAS_W;
-    cachedTransB.height = CANVAS_H;
+  if (cachedTransB.width !== cw || cachedTransB.height !== ch) {
+    cachedTransB.width = cw;
+    cachedTransB.height = ch;
   }
   return [cachedTransA, cachedTransB];
 }
@@ -2454,72 +2490,74 @@ export function renderStoryTransitionFrame(
   progress01: number,
   brand: BrandKit,
   fromTimeSec: number | null,
-  toTimeSec: number | null
+  toTimeSec: number | null,
+  canvasFormat?: CanvasFormatId
 ): void {
+  const cw = ctx.canvas.width || CANVAS_W;
+  const ch = ctx.canvas.height || CANVAS_H;
   const p = Math.max(0, Math.min(1, progress01));
   if (transition === 'none' || p >= 0.999) {
-    renderStoryCanvas(ctx, toStory, { isExport: true, brand, animTimeSec: toTimeSec });
+    renderStoryCanvas(ctx, toStory, { isExport: true, brand, animTimeSec: toTimeSec, canvasFormat });
     return;
   }
   if (p <= 0.001) {
-    renderStoryCanvas(ctx, fromStory, { isExport: true, brand, animTimeSec: fromTimeSec });
+    renderStoryCanvas(ctx, fromStory, { isExport: true, brand, animTimeSec: fromTimeSec, canvasFormat });
     return;
   }
 
-  const [bufA, bufB] = getTransitionBuffers();
+  const [bufA, bufB] = getTransitionBuffers(cw, ch);
   const ctxA = bufA.getContext('2d');
   const ctxB = bufB.getContext('2d');
   if (!ctxA || !ctxB) {
-    renderStoryCanvas(ctx, toStory, { isExport: true, brand, animTimeSec: toTimeSec });
+    renderStoryCanvas(ctx, toStory, { isExport: true, brand, animTimeSec: toTimeSec, canvasFormat });
     return;
   }
 
-  renderStoryCanvas(ctxA, fromStory, { isExport: true, brand, animTimeSec: fromTimeSec });
-  renderStoryCanvas(ctxB, toStory, { isExport: true, brand, animTimeSec: toTimeSec });
+  renderStoryCanvas(ctxA, fromStory, { isExport: true, brand, animTimeSec: fromTimeSec, canvasFormat });
+  renderStoryCanvas(ctxB, toStory, { isExport: true, brand, animTimeSec: toTimeSec, canvasFormat });
 
   const e = easeOutCubic(p);
 
   ctx.save();
-  ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.clearRect(0, 0, cw, ch);
 
   if (transition === 'fade') {
     ctx.drawImage(bufA, 0, 0);
     ctx.globalAlpha = e;
     ctx.drawImage(bufB, 0, 0);
   } else if (transition === 'slide-left') {
-    const offset = Math.round(e * CANVAS_W);
+    const offset = Math.round(e * cw);
     ctx.drawImage(bufA, -offset * 0.45, 0);
     ctx.fillStyle = `rgba(0,0,0,${e * 0.35})`;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    ctx.drawImage(bufB, CANVAS_W - offset, 0);
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.drawImage(bufB, cw - offset, 0);
   } else if (transition === 'zoom') {
     const scaleOut = 1 + e * 0.14;
     ctx.save();
-    ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+    ctx.translate(cw / 2, ch / 2);
     ctx.scale(scaleOut, scaleOut);
     ctx.globalAlpha = 1 - e;
-    ctx.drawImage(bufA, -CANVAS_W / 2, -CANVAS_H / 2);
+    ctx.drawImage(bufA, -cw / 2, -ch / 2);
     ctx.restore();
 
     const scaleIn = 0.9 + e * 0.1;
     ctx.save();
-    ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+    ctx.translate(cw / 2, ch / 2);
     ctx.scale(scaleIn, scaleIn);
     ctx.globalAlpha = e;
-    ctx.drawImage(bufB, -CANVAS_W / 2, -CANVAS_H / 2);
+    ctx.drawImage(bufB, -cw / 2, -ch / 2);
     ctx.restore();
   } else if (transition === 'wipe-up') {
     ctx.drawImage(bufA, 0, 0);
-    const revealY = Math.round(CANVAS_H * (1 - e));
+    const revealY = Math.round(ch * (1 - e));
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, revealY, CANVAS_W, CANVAS_H - revealY);
+    ctx.rect(0, revealY, cw, ch - revealY);
     ctx.clip();
     ctx.drawImage(bufB, 0, 0);
     ctx.restore();
-    // Subtle luminous seam line
     ctx.fillStyle = 'rgba(255,255,255,0.42)';
-    ctx.fillRect(0, revealY - 2, CANVAS_W, 4);
+    ctx.fillRect(0, revealY - 2, cw, 4);
   }
 
   ctx.restore();

@@ -10,15 +10,16 @@ import {
   Play,
   RotateCcw,
   Send,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
-  CANVAS_H,
-  CANVAS_W,
   computeStoryDurationSec,
   renderStoryCanvas,
   renderStoryTransitionFrame,
 } from '../canvasEngine/renderer';
+import { startAudioPreview, stopAudioPreview } from '../canvasEngine/audioEngine';
 import { useStudio } from '../store/useStudioStore';
 import { StoryDoc } from '../types/studio';
 
@@ -46,6 +47,9 @@ export const StoryPreviewModal: React.FC = () => {
     videoExportProgress,
     videoExportLabel,
     exportStoryVideo,
+    canvasFormat,
+    canvasFormatSpec,
+    projectAudio,
   } = useStudio();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -54,6 +58,7 @@ export const StoryPreviewModal: React.FC = () => {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [paused, setPaused] = useState(false);
   const [isHolding, setIsHolding] = useState(false);
+  const [audioMuted, setAudioMuted] = useState(false);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [heartBurstKey, setHeartBurstKey] = useState(0);
   const [replyDraft, setReplyDraft] = useState('');
@@ -181,7 +186,22 @@ export const StoryPreviewModal: React.FC = () => {
     return () => cancelAnimationFrame(rafId);
   }, [storyPreviewOpen, activeStory, isEffectivePaused, durationSec, stories.length, safeIdx]);
 
-  // Render active story frame (or cinematic transition) into 1080x1920 canvas
+  // Synced local soundtrack playback inside Fullscreen Preview
+  const totalSequenceSec = useMemo(
+    () => stories.reduce((acc, s) => acc + computeStoryDurationSec(s), 0),
+    [stories]
+  );
+
+  useEffect(() => {
+    if (!storyPreviewOpen || isEffectivePaused || audioMuted || !projectAudio || !projectAudio.enabled) {
+      stopAudioPreview();
+      return;
+    }
+    startAudioPreview(projectAudio, 0, Math.max(4, totalSequenceSec));
+    return () => stopAudioPreview();
+  }, [storyPreviewOpen, isEffectivePaused, audioMuted, projectAudio, totalSequenceSec]);
+
+  // Render active story frame (or cinematic transition) into dynamic format canvas
   useEffect(() => {
     if (!storyPreviewOpen || !activeStory) return;
     const canvas = canvasRef.current;
@@ -207,7 +227,8 @@ export const StoryPreviewModal: React.FC = () => {
         p,
         brand,
         hasAnyMotion(fromStory) ? fromEndT : null,
-        hasAnyMotion(activeStory) ? elapsedSec : null
+        hasAnyMotion(activeStory) ? elapsedSec : null,
+        canvasFormat
       );
       return;
     }
@@ -216,13 +237,15 @@ export const StoryPreviewModal: React.FC = () => {
       isExport: true,
       brand,
       animTimeSec: hasAnyMotion(activeStory) ? elapsedSec : null,
+      canvasFormat,
     });
-  }, [storyPreviewOpen, activeStory, fromStory, brand, assetRevision, elapsedSec]);
+  }, [storyPreviewOpen, activeStory, fromStory, brand, assetRevision, elapsedSec, canvasFormat]);
 
-  // Cleanup hold timer on unmount
+  // Cleanup hold timer & audio on unmount
   useEffect(() => {
     return () => {
       if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
+      stopAudioPreview();
     };
   }, []);
 
@@ -291,14 +314,15 @@ export const StoryPreviewModal: React.FC = () => {
     setExportingPng(true);
     try {
       const off = document.createElement('canvas');
-      off.width = CANVAS_W;
-      off.height = CANVAS_H;
+      off.width = canvasFormatSpec.width;
+      off.height = canvasFormatSpec.height;
       const octx = off.getContext('2d');
       if (!octx) return;
       renderStoryCanvas(octx, activeStory, {
         isExport: true,
         brand,
         animTimeSec: null,
+        canvasFormat,
       });
       const blob = await new Promise<Blob | null>((res) => off.toBlob(res, 'image/png', 1));
       if (!blob) return;
@@ -306,10 +330,12 @@ export const StoryPreviewModal: React.FC = () => {
       const a = document.createElement('a');
       a.href = url;
       const slug = activeStory.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'story';
-      a.download = `storylab-${slug}-1080x1920.png`;
+      a.download = `storylab-${slug}-${canvasFormatSpec.width}x${canvasFormatSpec.height}.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
-      showToast(`"${activeStory.name}" exportado em HD (1080×1920)`);
+      showToast(
+        `"${activeStory.name}" exportado em HD (${canvasFormatSpec.width}×${canvasFormatSpec.height})`
+      );
     } finally {
       setExportingPng(false);
     }
@@ -344,20 +370,20 @@ export const StoryPreviewModal: React.FC = () => {
           </button>
         )}
 
-        {/* Authentic 9:16 Instagram Story Viewport */}
+        {/* Authentic Multi-Format Instagram Viewport */}
         <div
           className="relative rounded-[28px] overflow-hidden bg-[#090D18] border border-white/15 shadow-[0_24px_80px_rgba(0,0,0,0.85)]"
           style={{
-            aspectRatio: '9 / 16',
-            height: 'min(90vh, calc(96vw * 16 / 9))',
-            maxWidth: '96vw',
+            aspectRatio: `${canvasFormatSpec.width} / ${canvasFormatSpec.height}`,
+            height: `min(88vh, calc(94vw * ${canvasFormatSpec.height} / ${canvasFormatSpec.width}))`,
+            maxWidth: '94vw',
           }}
         >
-          {/* Real 1080x1920 Canvas Render */}
+          {/* Real Multi-Format Canvas Render */}
           <canvas
             ref={canvasRef}
-            width={CANVAS_W}
-            height={CANVAS_H}
+            width={canvasFormatSpec.width}
+            height={canvasFormatSpec.height}
             className="w-full h-full block object-cover"
           />
 
@@ -458,6 +484,20 @@ export const StoryPreviewModal: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                {projectAudio && projectAudio.enabled && (
+                  <button
+                    type="button"
+                    onClick={() => setAudioMuted((m) => !m)}
+                    title={audioMuted ? 'Ativar áudio da trilha' : 'Silenciar áudio da trilha'}
+                    className="w-7 h-7 rounded-full bg-black/35 hover:bg-black/60 text-white/90 flex items-center justify-center transition"
+                  >
+                    {audioMuted ? (
+                      <VolumeX className="w-3.5 h-3.5 text-rose-300" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5 text-emerald-300" />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

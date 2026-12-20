@@ -1,12 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import {
-  CANVAS_H,
-  CANVAS_W,
   computeStoryDurationSec,
   renderIsolatedLayerCanvas,
   renderStoryCanvas,
 } from '../canvasEngine/renderer';
+import { adaptStoryToFormat } from '../canvasEngine/magicResize';
+import { probeAudioFileDuration, startAudioPreview, stopAudioPreview } from '../canvasEngine/audioEngine';
 import { exportStoriesToVideo } from '../canvasEngine/videoExporter';
 import {
   BuiltInTemplateId,
@@ -37,11 +37,17 @@ import {
 import {
   BrandKit,
   BrushConfig,
+  CanvasFormatId,
+  CanvasFormatSpec,
+  CopiedLayerStyle,
+  CopiedStoryStyle,
   DemoPhotoItem,
+  getCanvasFormatSpec,
   GridLayer,
   GridPreset,
   ImageLayer,
   InspectorTab,
+  ProjectAudioConfig,
   ProjectRecord,
   SavedSticker,
   StickerCategory,
@@ -138,6 +144,28 @@ interface StudioContextValue {
   stopAnimations: () => void;
   exportStoryVideo: (scope?: 'current' | 'all') => Promise<void>;
 
+  // Multi-Format Canvas & Audio Soundtrack
+  canvasFormat: CanvasFormatId;
+  canvasFormatSpec: CanvasFormatSpec;
+  changeCanvasFormat: (nextFormat: CanvasFormatId) => void;
+  projectAudio: ProjectAudioConfig | null;
+  uploadProjectAudio: (file: File) => Promise<void>;
+  updateProjectAudio: (patch: Partial<ProjectAudioConfig>) => void;
+  removeProjectAudio: () => void;
+
+  // Brand Kit Pro (Logo PNG + 1-Click Harmonize) & Style Copy/Paste
+  uploadBrandLogo: (file: File) => Promise<void>;
+  removeBrandLogo: () => void;
+  insertBrandWatermark: () => void;
+  applyBrandKitToCurrentStory: () => void;
+  copiedLayerStyle: CopiedLayerStyle | null;
+  copiedStoryStyle: CopiedStoryStyle | null;
+  copyLayerStyle: (layerId: string) => void;
+  pasteLayerStyle: (layerId: string) => void;
+  copyStoryStyle: () => void;
+  pasteStoryStyle: () => void;
+  applyStoryStyleToAll: () => void;
+
   // Multi-Project Library & Magic Cutout Modal
   projects: ProjectRecord[];
   activeProjectId: string;
@@ -206,6 +234,8 @@ interface StudioContextValue {
   saveNow: () => Promise<void>;
   exportStoryHD: () => void;
   exportAllStoriesZip: () => Promise<void>;
+  exportCarouselStripPng: () => void;
+  exportMultiFormatZip: () => Promise<void>;
   shareCurrentStory: () => Promise<void>;
   copyCurrentStoryPng: () => Promise<void>;
   exportIsolatedLayerPng: (layerId: string, mode: 'copy' | 'download') => Promise<void>;
@@ -220,7 +250,13 @@ function clone<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj)) as T;
 }
 
-function collectAssetIdsFromStories(stories: StoryDoc[], stickers: SavedSticker[], templates: UserTemplate[]): string[] {
+function collectAssetIdsFromStories(
+  stories: StoryDoc[],
+  stickers: SavedSticker[],
+  templates: UserTemplate[],
+  brand?: BrandKit,
+  audio?: ProjectAudioConfig | null
+): string[] {
   const ids = new Set<string>();
   const scanStory = (s: StoryDoc) => {
     for (const l of s.layers) {
@@ -237,6 +273,8 @@ function collectAssetIdsFromStories(stories: StoryDoc[], stickers: SavedSticker[
     ids.add(t.thumbnailAssetId);
     scanStory(t.storySnapshot);
   });
+  if (brand?.logoAssetId) ids.add(brand.logoAssetId);
+  if (audio?.assetId) ids.add(audio.assetId);
   return Array.from(ids);
 }
 
@@ -272,6 +310,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [magicCutoutLayerId, setMagicCutoutLayerId] = useState<string | null>(null);
+  const [canvasFormat, setCanvasFormat] = useState<CanvasFormatId>('story-9-16');
+  const [projectAudio, setProjectAudio] = useState<ProjectAudioConfig | null>(null);
+  const [copiedLayerStyle, setCopiedLayerStyle] = useState<CopiedLayerStyle | null>(null);
+  const [copiedStoryStyle, setCopiedStoryStyle] = useState<CopiedStoryStyle | null>(null);
+
+  const canvasFormatSpec = useMemo(() => getCanvasFormatSpec(canvasFormat), [canvasFormat]);
 
   const historyRef = useRef<string[]>([]);
   const historyIdxRef = useRef<number>(-1);
@@ -284,6 +328,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     currentStoryId,
     selectedLayerId,
     brand,
+    canvasFormat,
+    projectAudio,
     storyPreviewOpen,
     projectsModalOpen,
     magicCutoutLayerId,
@@ -295,6 +341,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     currentStoryId,
     selectedLayerId,
     brand,
+    canvasFormat,
+    projectAudio,
     storyPreviewOpen,
     projectsModalOpen,
     magicCutoutLayerId,
@@ -353,6 +401,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let initBrand = DEFAULT_BRAND;
       let initStories: StoryDoc[];
       let initCurrentId: string;
+      let initFormat: CanvasFormatId = 'story-9-16';
+      let initAudio: ProjectAudioConfig | null = null;
       let initProjects: ProjectRecord[] = [...savedProjects];
       let initProjectId = '';
 
@@ -362,6 +412,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         initCurrentId = savedWs.stories.some((s) => s.id === savedWs.currentStoryId)
           ? savedWs.currentStoryId
           : savedWs.stories[0].id;
+        initFormat = savedWs.canvasFormat || 'story-9-16';
+        initAudio = savedWs.audio || null;
       } else {
         const base = createDefaultStory('Story 1 · Rotina');
         const built = buildTemplateStory('rotina', base, demos, initBrand);
@@ -374,6 +426,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const firstProj: ProjectRecord = {
           id: `proj_${now}`,
           name: 'Campanha Principal',
+          canvasFormat: initFormat,
+          audio: initAudio ? clone(initAudio) : null,
           stories: clone(initStories),
           currentStoryId: initCurrentId,
           brand: clone(initBrand),
@@ -386,6 +440,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else {
         const matched = initProjects.find((p) => p.id === savedWs?.activeProjectId) || initProjects[0];
         initProjectId = matched.id;
+        if (matched.canvasFormat && !savedWs?.canvasFormat) initFormat = matched.canvasFormat;
+        if (matched.audio && !savedWs?.audio) initAudio = matched.audio;
         // Keep active workspace synced with active project
         if (!savedWs?.stories?.length && matched.stories?.length) {
           initStories = matched.stories;
@@ -393,6 +449,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? matched.currentStoryId
             : matched.stories[0].id;
           initBrand = { ...DEFAULT_BRAND, ...(matched.brand || {}) };
+          initFormat = matched.canvasFormat || 'story-9-16';
+          initAudio = matched.audio || null;
         }
       }
 
@@ -475,6 +533,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!alive) return;
       setProjects(initProjects);
       setActiveProjectId(initProjectId);
+      setCanvasFormat(initFormat);
+      setProjectAudio(initAudio);
       setBrand(initBrand);
       setStories(initStories);
       setCurrentStoryId(initCurrentId);
@@ -506,6 +566,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       saveWorkspaceDB({
         key: 'main',
         activeProjectId,
+        canvasFormat,
+        audio: projectAudio,
         stories,
         currentStoryId,
         brand,
@@ -517,6 +579,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           if (!existing) return prev;
           const updated: ProjectRecord = {
             ...existing,
+            canvasFormat,
+            audio: projectAudio ? clone(projectAudio) : null,
             stories: clone(stories),
             currentStoryId,
             brand: clone(brand),
@@ -530,7 +594,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     };
-  }, [ready, stories, currentStoryId, brand, activeProjectId]);
+  }, [ready, stories, currentStoryId, brand, activeProjectId, canvasFormat, projectAudio]);
 
   const currentStory = useMemo(
     () => stories.find((s) => s.id === currentStoryId) || stories[0],
@@ -560,11 +624,26 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setScrubTimeSec(null);
     setIsPlayingAnim(true);
     setAnimPlayNonce((n) => n + 1);
+    const audio = stateRef.current.projectAudio;
+    const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+    const dur = cur ? computeStoryDurationSec(cur) : 5.0;
+    if (audio && audio.enabled) {
+      startAudioPreview(audio, 0, dur);
+    }
   }, []);
 
   const stopAnimations = useCallback(() => {
     setIsPlayingAnim(false);
     setScrubTimeSec(null);
+    stopAudioPreview();
+  }, []);
+
+  useEffect(() => {
+    if (!isPlayingAnim) stopAudioPreview();
+  }, [isPlayingAnim]);
+
+  useEffect(() => {
+    return () => stopAudioPreview();
   }, []);
 
   const undo = useCallback(() => {
@@ -647,12 +726,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       if (mod && lower === 'd' && selLayer) {
         e.preventDefault();
+        const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
         const copy = {
           ...clone(selLayer),
           id: `dup_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
           name: `${selLayer.name} (cópia)`,
-          x: Math.min(CANVAS_W - 60, selLayer.x + 36),
-          y: Math.min(CANVAS_H - 60, selLayer.y + 36),
+          x: Math.min(spec.width - 60, selLayer.x + 36),
+          y: Math.min(spec.height - 60, selLayer.y + 36),
         };
         setStories((prev) => {
           const next = prev.map((st) =>
@@ -860,15 +940,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addImageLayer = useCallback(
     (assetId: string, name = 'Foto', opts: Partial<ImageLayer> = {}) => {
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
       const layer: ImageLayer = {
         id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         type: 'image',
         name,
         assetId,
-        x: CANVAS_W / 2,
-        y: CANVAS_H / 2,
+        x: spec.width / 2,
+        y: spec.height / 2,
         w: 840,
-        h: 1120,
+        h: Math.min(1120, Math.round(spec.height * 0.72)),
         scale: 100,
         rotation: 0,
         opacity: 100,
@@ -895,6 +976,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addGridLayer = useCallback(
     (preset: GridPreset) => {
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
       const count = preset === '4-quad' ? 4 : preset === '3-editorial' ? 3 : 2;
       const cells = Array.from({ length: count }, (_, idx) => ({
         id: `cell_${idx}_${Date.now()}`,
@@ -907,10 +989,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         id: `grid_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         type: 'grid',
         name: `Grade ${count} Fotos`,
-        x: CANVAS_W / 2,
-        y: CANVAS_H / 2,
-        w: 980,
-        h: 1720,
+        x: spec.width / 2,
+        y: spec.height / 2,
+        w: Math.round(spec.width * 0.91),
+        h: Math.round(spec.height * 0.88),
         scale: 100,
         rotation: 0,
         opacity: 100,
@@ -1025,14 +1107,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         },
       };
 
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
       const d = defaults[widgetType];
       const layer: WidgetLayer = {
         id: `wdg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         type: 'widget',
         widgetType,
         name: d.name || 'Widget',
-        x: CANVAS_W / 2,
-        y: 1220,
+        x: spec.width / 2,
+        y: Math.round(spec.height * 0.62),
         w: d.w || 600,
         h: d.h || 260,
         scale: 100,
@@ -1070,13 +1153,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addStickerTextLayer = useCallback(
     (opts: Partial<StickerTextLayer> & { text: string }) => {
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
       const effect = opts.effect || 'clean';
       const layer: StickerTextLayer = {
         id: `stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         type: 'sticker',
         name: opts.text.slice(0, 22) || 'Texto',
-        x: CANVAS_W / 2,
-        y: 480,
+        x: spec.width / 2,
+        y: Math.round(spec.height * 0.28),
         w: effect === 'curved' ? 620 : 760,
         h: effect === 'curved' ? 620 : 180,
         scale: 100,
@@ -1150,12 +1234,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
       const src = cur?.layers.find((l) => l.id === id);
       if (!src) return;
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
       const copy = {
         ...clone(src),
         id: `dup_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         name: `${src.name} (cópia)`,
-        x: Math.min(CANVAS_W - 60, src.x + 36),
-        y: Math.min(CANVAS_H - 60, src.y + 36),
+        x: Math.min(spec.width - 60, src.x + 36),
+        y: Math.min(spec.height - 60, src.y + 36),
       };
       setStories((prev) => {
         const next = prev.map((st) =>
@@ -1197,18 +1282,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Camada travada. Destrave para alinhar.');
         return;
       }
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
       const sc = (layer.scale ?? 100) / 100;
       const hw = (layer.w * sc) / 2;
       const hh = (layer.h * sc) / 2;
       let patch: { x?: number; y?: number; rotation?: number } = {};
 
-      if (align === 'left') patch = { x: Math.round(90 + hw) };
-      else if (align === 'center-h') patch = { x: CANVAS_W / 2 };
-      else if (align === 'right') patch = { x: Math.round(CANVAS_W - 90 - hw) };
-      else if (align === 'top') patch = { y: Math.round(250 + hh) };
-      else if (align === 'center-v') patch = { y: CANVAS_H / 2 };
-      else if (align === 'bottom') patch = { y: Math.round(1620 - hh) };
-      else if (align === 'center-both') patch = { x: CANVAS_W / 2, y: CANVAS_H / 2 };
+      if (align === 'left') patch = { x: Math.round(spec.safeSide + hw) };
+      else if (align === 'center-h') patch = { x: spec.width / 2 };
+      else if (align === 'right') patch = { x: Math.round(spec.width - spec.safeSide - hw) };
+      else if (align === 'top') patch = { y: Math.round(spec.safeTop + hh) };
+      else if (align === 'center-v') patch = { y: spec.height / 2 };
+      else if (align === 'bottom') patch = { y: Math.round(spec.height - spec.safeBottom - hh) };
+      else if (align === 'center-both') patch = { x: spec.width / 2, y: spec.height / 2 };
       else if (align === 'reset-rotation') patch = { rotation: 0 };
 
       setStories((prev) => {
@@ -1277,7 +1363,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     (tplId: BuiltInTemplateId) => {
       const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
       if (!cur) return;
-      const built = buildTemplateStory(tplId, cur, demoPhotos, stateRef.current.brand);
+      const rawBuilt = buildTemplateStory(tplId, cur, demoPhotos, stateRef.current.brand);
+      const fmt = stateRef.current.canvasFormat;
+      const built = fmt !== 'story-9-16' ? adaptStoryToFormat(rawBuilt, 'story-9-16', fmt) : rawBuilt;
       setStories((prev) => {
         const next = prev.map((s) => (s.id === cur.id ? built : s));
         pushSnapshot(next, cur.id, null);
@@ -1293,19 +1381,22 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (name: string) => {
       const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
       if (!cur) return;
+      const fmt = stateRef.current.canvasFormat;
+      const spec = getCanvasFormatSpec(fmt);
       const off = document.createElement('canvas');
-      off.width = CANVAS_W;
-      off.height = CANVAS_H;
+      off.width = spec.width;
+      off.height = spec.height;
       const oCtx = off.getContext('2d');
       if (oCtx) {
-        renderStoryCanvas(oCtx, cur, { isExport: true, brand: stateRef.current.brand });
+        renderStoryCanvas(oCtx, cur, { isExport: true, brand: stateRef.current.brand, canvasFormat: fmt });
       }
-      // Create compact thumbnail 270x480
+      const thumbW = 270;
+      const thumbH = Math.round((spec.height / spec.width) * thumbW);
       const thumb = document.createElement('canvas');
-      thumb.width = 270;
-      thumb.height = 480;
+      thumb.width = thumbW;
+      thumb.height = thumbH;
       const tCtx = thumb.getContext('2d');
-      if (tCtx) tCtx.drawImage(off, 0, 0, 270, 480);
+      if (tCtx) tCtx.drawImage(off, 0, 0, thumbW, thumbH);
       const thumbUrl = thumb.toDataURL('image/jpeg', 0.84);
       const thumbnailAssetId = await assetStore.registerAsset(thumbUrl, `Thumb ${name}`);
 
@@ -1434,6 +1525,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const saveNow = useCallback(async () => {
     await saveWorkspaceDB({
       key: 'main',
+      activeProjectId: stateRef.current.activeProjectId,
+      canvasFormat: stateRef.current.canvasFormat,
+      audio: stateRef.current.projectAudio,
       stories: stateRef.current.stories,
       currentStoryId: stateRef.current.currentStoryId,
       brand: stateRef.current.brand,
@@ -1442,48 +1536,114 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Projeto salvo offline no IndexedDB');
   }, [showToast]);
 
-  const renderCleanOffscreen = useCallback((story: StoryDoc): HTMLCanvasElement => {
-    const off = document.createElement('canvas');
-    off.width = CANVAS_W;
-    off.height = CANVAS_H;
-    const oCtx = off.getContext('2d');
-    if (oCtx) {
-      renderStoryCanvas(oCtx, story, { isExport: true, brand: stateRef.current.brand });
-    }
-    return off;
-  }, []);
+  const renderCleanOffscreen = useCallback(
+    (story: StoryDoc, formatOverride?: CanvasFormatId): HTMLCanvasElement => {
+      const fmt = formatOverride || stateRef.current.canvasFormat;
+      const spec = getCanvasFormatSpec(fmt);
+      const off = document.createElement('canvas');
+      off.width = spec.width;
+      off.height = spec.height;
+      const oCtx = off.getContext('2d');
+      if (oCtx) {
+        renderStoryCanvas(oCtx, story, { isExport: true, brand: stateRef.current.brand, canvasFormat: fmt });
+      }
+      return off;
+    },
+    []
+  );
 
   const exportStoryHD = useCallback(() => {
     const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
     if (!cur) return;
+    const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
     const off = renderCleanOffscreen(cur);
     const a = document.createElement('a');
     a.href = off.toDataURL('image/png', 1.0);
-    a.download = `${cur.name.replace(/[^a-zA-Z0-9_-]/g, '_')}-1080x1920.png`;
+    a.download = `${cur.name.replace(/[^a-zA-Z0-9_-]/g, '_')}-${spec.width}x${spec.height}.png`;
     a.click();
-    showToast('Story HD 1080×1920 exportado!');
+    showToast(`Arte HD ${spec.width}×${spec.height} (${spec.shortLabel}) exportada!`);
   }, [renderCleanOffscreen, showToast]);
 
   const exportAllStoriesZip = useCallback(async () => {
     const zip = new JSZip();
     const list = stateRef.current.stories;
+    const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
     for (let i = 0; i < list.length; i++) {
       const st = list[i];
       const off = renderCleanOffscreen(st);
       const blob = await new Promise<Blob | null>((res) => off.toBlob(res, 'image/png', 1.0));
       if (blob) {
         const safeName = st.name.replace(/[^a-zA-Z0-9_-]/g, '_');
-        zip.file(`${String(i + 1).padStart(2, '0')}_${safeName}.png`, blob);
+        zip.file(`${String(i + 1).padStart(2, '0')}_${safeName}_${spec.width}x${spec.height}.png`, blob);
       }
     }
     const zipBlob = await zip.generateAsync({ type: 'blob' });
     const url = URL.createObjectURL(zipBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `storylab-sequencia-${list.length}-stories.zip`;
+    a.download = `storylab-${spec.id}-${list.length}-slides.zip`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-    showToast(`Pacote .zip com ${list.length} Stories baixado!`);
+    showToast(`Pacote .zip com ${list.length} artes (${spec.shortLabel}) baixado!`);
+  }, [renderCleanOffscreen, showToast]);
+
+  const exportCarouselStripPng = useCallback(() => {
+    const list = stateRef.current.stories;
+    if (!list.length) return;
+    const fmt = stateRef.current.canvasFormat;
+    const spec = getCanvasFormatSpec(fmt);
+    const strip = document.createElement('canvas');
+    strip.width = spec.width * list.length;
+    strip.height = spec.height;
+    const sCtx = strip.getContext('2d');
+    if (!sCtx) return;
+
+    list.forEach((st, i) => {
+      const slideCanvas = renderCleanOffscreen(st, fmt);
+      sCtx.drawImage(slideCanvas, i * spec.width, 0);
+    });
+
+    const a = document.createElement('a');
+    a.href = strip.toDataURL('image/png', 1.0);
+    a.download = `storylab-carrossel-continuo-${list.length}-slides-${strip.width}x${strip.height}.png`;
+    a.click();
+    showToast(`Carrossel contínuo (${list.length} slides · ${strip.width}×${strip.height}px) exportado!`);
+  }, [renderCleanOffscreen, showToast]);
+
+  const exportMultiFormatZip = useCallback(async () => {
+    const list = stateRef.current.stories;
+    const curFmt = stateRef.current.canvasFormat;
+    if (!list.length) return;
+    const zip = new JSZip();
+    const storiesFolder = zip.folder('01_Stories_9x16');
+    const feedFolder = zip.folder('02_Feed_4x5');
+
+    for (let i = 0; i < list.length; i++) {
+      const base = list[i];
+      const safeName = base.name.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const idx = String(i + 1).padStart(2, '0');
+
+      const story916 = curFmt === 'story-9-16' ? base : adaptStoryToFormat(base, curFmt, 'story-9-16');
+      const off916 = renderCleanOffscreen(story916, 'story-9-16');
+      const blob916 = await new Promise<Blob | null>((res) => off916.toBlob(res, 'image/png', 1.0));
+      if (blob916 && storiesFolder) storiesFolder.file(`${idx}_${safeName}_1080x1920.png`, blob916);
+
+      const feed45 = curFmt === 'feed-4-5' || curFmt === 'carousel-4-5'
+        ? base
+        : adaptStoryToFormat(base, curFmt, 'feed-4-5');
+      const off45 = renderCleanOffscreen(feed45, 'feed-4-5');
+      const blob45 = await new Promise<Blob | null>((res) => off45.toBlob(res, 'image/png', 1.0));
+      if (blob45 && feedFolder) feedFolder.file(`${idx}_${safeName}_1080x1350.png`, blob45);
+    }
+
+    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(zipBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `storylab-pack-multiformato-${list.length}-slides.zip`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast(`Pack Multi-Formato (Stories 9:16 + Feed 4:5 · ${list.length * 2} arquivos) baixado!`);
   }, [renderCleanOffscreen, showToast]);
 
   const copyCurrentStoryPng = useCallback(async () => {
@@ -1560,12 +1720,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const exportFullBackupJson = useCallback(() => {
-    const ids = collectAssetIdsFromStories(stateRef.current.stories, stickers, userTemplates);
+    const ids = collectAssetIdsFromStories(
+      stateRef.current.stories,
+      stickers,
+      userTemplates,
+      stateRef.current.brand,
+      stateRef.current.projectAudio
+    );
     const assetsMap = assetStore.exportAssetsMap(ids);
     const payload = {
       app: 'StoryLab Studio Pro',
-      version: '3.0',
+      version: '3.1',
       exportedAt: new Date().toISOString(),
+      canvasFormat: stateRef.current.canvasFormat,
+      audio: stateRef.current.projectAudio,
       stories: stateRef.current.stories,
       brand: stateRef.current.brand,
       stickers,
@@ -1595,7 +1763,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           await assetStore.importAssetsMap(data.assets as Record<string, string>);
         }
         const restoredBrand: BrandKit = { ...DEFAULT_BRAND, ...(data.brand || {}) };
+        const restoredFormat: CanvasFormatId = data.canvasFormat || 'story-9-16';
+        const restoredAudio: ProjectAudioConfig | null = data.audio || null;
         setBrand(restoredBrand);
+        setCanvasFormat(restoredFormat);
+        setProjectAudio(restoredAudio);
         setStories(data.stories);
         setCurrentStoryId(data.stories[0].id);
         setSelectedLayerId(null);
@@ -1612,6 +1784,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushSnapshot(data.stories, data.stories[0].id, null);
         await saveWorkspaceDB({
           key: 'main',
+          activeProjectId: stateRef.current.activeProjectId,
+          canvasFormat: restoredFormat,
+          audio: restoredAudio,
           stories: data.stories,
           currentStoryId: data.stories[0].id,
           brand: restoredBrand,
@@ -1647,20 +1822,27 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
 
+      const fmt = stateRef.current.canvasFormat;
+      const spec = getCanvasFormatSpec(fmt);
+      const audio = stateRef.current.projectAudio;
+
       setIsExportingVideo(true);
       setIsPlayingAnim(false);
+      stopAudioPreview();
       setScrubTimeSec(null);
       setVideoExportProgress(2);
       setVideoExportLabel(
         scope === 'all' && curList.length > 1
-          ? `Preparando sequência (${curList.length} Stories)...`
-          : 'Preparando vídeo HD 1080×1920...'
+          ? `Preparando sequência (${curList.length} slides · ${spec.shortLabel})...`
+          : `Preparando vídeo HD ${spec.width}×${spec.height}...`
       );
 
       try {
         const result = await exportStoriesToVideo({
           stories: curList,
           brand: stateRef.current.brand,
+          canvasFormat: fmt,
+          audio: audio && audio.enabled ? audio : null,
           fps: 30,
           transitionSec: 0.55,
           onProgress: (pct, label) => {
@@ -1674,15 +1856,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         a.href = url;
         const baseName =
           scope === 'all' && curList.length > 1
-            ? `storylab-sequencia-${curList.length}-stories`
+            ? `storylab-sequencia-${curList.length}-${spec.id}`
             : curList[0].name.replace(/[^a-zA-Z0-9_-]/g, '_');
         a.download = `${baseName}-animado.${result.ext}`;
         a.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+        const audioTag = audio && audio.enabled ? ' com áudio' : '';
         showToast(
           scope === 'all' && curList.length > 1
-            ? `Sequência animada (${curList.length} Stories) exportada em .${result.ext}!`
-            : `Vídeo animado 1080×1920 exportado em .${result.ext}!`
+            ? `Sequência animada (${curList.length} slides${audioTag}) exportada em .${result.ext}!`
+            : `Vídeo ${spec.width}×${spec.height}${audioTag} exportado em .${result.ext}!`
         );
       } catch {
         showToast('Não foi possível exportar o vídeo neste navegador.');
@@ -1695,6 +1878,336 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast]
   );
 
+  // ==================== MULTI-FORMAT MAGIC RESIZE ====================
+  const changeCanvasFormat = useCallback(
+    (nextFormat: CanvasFormatId) => {
+      const prevFormat = stateRef.current.canvasFormat;
+      if (prevFormat === nextFormat) return;
+      const nextSpec = getCanvasFormatSpec(nextFormat);
+      const adapted = stateRef.current.stories.map((st) => adaptStoryToFormat(st, prevFormat, nextFormat));
+      setCanvasFormat(nextFormat);
+      setStories(adapted);
+      pushSnapshot(adapted, stateRef.current.currentStoryId, stateRef.current.selectedLayerId);
+      showToast(`Formato alterado para ${nextSpec.label} — camadas adaptadas!`);
+    },
+    [pushSnapshot, showToast]
+  );
+
+  // ==================== PROJECT AUDIO SOUNDTRACK ====================
+  const uploadProjectAudio = useCallback(
+    async (file: File) => {
+      try {
+        const durationSec = await probeAudioFileDuration(file);
+        const assetId = await assetStore.registerFile(file);
+        const cfg: ProjectAudioConfig = {
+          assetId,
+          name: file.name.replace(/\.[^.]+$/, '').slice(0, 34) || 'Trilha Local',
+          durationSec: Number(durationSec.toFixed(2)),
+          startSec: 0,
+          volume: 85,
+          fadeOutSec: 1.2,
+          enabled: true,
+        };
+        setProjectAudio(cfg);
+        showToast(`Áudio "${cfg.name}" carregado (${Math.round(cfg.durationSec)}s)!`);
+      } catch {
+        showToast('Não foi possível ler o arquivo de áudio (use MP3, WAV ou M4A).');
+      }
+    },
+    [showToast]
+  );
+
+  const updateProjectAudio = useCallback((patch: Partial<ProjectAudioConfig>) => {
+    setProjectAudio((prev) => (prev ? { ...prev, ...patch } : prev));
+  }, []);
+
+  const removeProjectAudio = useCallback(() => {
+    stopAudioPreview();
+    setProjectAudio(null);
+    showToast('Trilha sonora removida do projeto.');
+  }, [showToast]);
+
+  // ==================== BRAND KIT PRO (LOGO + 1-CLICK HARMONIZE) ====================
+  const uploadBrandLogo = useCallback(
+    async (file: File) => {
+      try {
+        const assetId = await assetStore.registerFile(file);
+        const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 26) || 'Logo Marca';
+        setBrand((prev) => ({ ...prev, logoAssetId: assetId, logoName: cleanName }));
+        setAssetRevision((v) => v + 1);
+        showToast(`Logo "${cleanName}" salva no Kit de Marca!`);
+      } catch {
+        showToast('Não foi possível carregar o arquivo da logo.');
+      }
+    },
+    [showToast]
+  );
+
+  const removeBrandLogo = useCallback(() => {
+    setBrand((prev) => ({ ...prev, logoAssetId: undefined, logoName: undefined }));
+    showToast('Logo removida do Kit de Marca.');
+  }, [showToast]);
+
+  const insertBrandWatermark = useCallback(() => {
+    const br = stateRef.current.brand;
+    if (!br.logoAssetId) {
+      showToast('Envie sua logo PNG no Kit de Marca primeiro.');
+      return;
+    }
+    const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
+    const img = assetStore.getImage(br.logoAssetId);
+    const natW = img?.naturalWidth || 320;
+    const natH = img?.naturalHeight || 160;
+    const aspect = natW / Math.max(1, natH);
+    const targetW = aspect >= 1 ? 220 : Math.round(160 * aspect);
+    const targetH = Math.round(targetW / Math.max(0.25, aspect));
+
+    addImageLayer(br.logoAssetId, br.logoName ? `Logo · ${br.logoName}` : 'Marca d’Água', {
+      x: Math.round(spec.width - spec.safeSide - targetW / 2 - 12),
+      y: Math.round(spec.height - spec.safeBottom - targetH / 2 - 12),
+      w: targetW,
+      h: targetH,
+      opacity: 85,
+      shape: 'none',
+      radius: 0,
+      shadowPreset: 'soft',
+      shadowBlur: 10,
+    });
+    showToast('Logo inserida como marca d’água na Zona Segura!');
+  }, [addImageLayer, showToast]);
+
+  const applyBrandKitToCurrentStory = useCallback(() => {
+    const br = stateRef.current.brand;
+    const curId = stateRef.current.currentStoryId;
+    const [primary, secondary, accent, light, dark] = br.colors;
+
+    setStories((prev) => {
+      const next = prev.map((st) => {
+        if (st.id !== curId) return st;
+        let textCount = 0;
+        const updatedLayers: StudioLayer[] = st.layers.map((l) => {
+          if (l.type === 'sticker') {
+            const isHeadline = textCount === 0 || l.fontSize >= 56;
+            textCount++;
+            return {
+              ...l,
+              fontFamily: isHeadline ? br.primaryFont : br.secondaryFont,
+              color: l.effect === 'highlight' || l.effect === 'pill' ? '#FFFFFF' : isHeadline ? light || '#FFFFFF' : '#FFFFFF',
+              color2: isHeadline ? primary : secondary,
+              shadowColor: primary,
+            };
+          }
+          if (l.type === 'widget') {
+            return {
+              ...l,
+              color: primary,
+            };
+          }
+          if (l.type === 'image' && (l.borderWidth ?? 0) > 0) {
+            return {
+              ...l,
+              borderColor: light || '#FFFFFF',
+            };
+          }
+          return l;
+        });
+
+        const nextBgConfig = st.bgConfig
+          ? {
+              ...st.bgConfig,
+              color1: dark || '#0F172A',
+              color2: primary || '#845EF7',
+              patternColor: accent || '#F59E0B',
+            }
+          : {
+              mode: 'gradient' as const,
+              color1: dark || '#0F172A',
+              color2: primary || '#845EF7',
+              angle: 145,
+              pattern: 'none' as const,
+              patternColor: light || '#FFFFFF',
+              patternOpacity: 16,
+              patternScale: 100,
+            };
+
+        return {
+          ...st,
+          bg: dark || st.bg,
+          bgConfig: nextBgConfig,
+          layers: updatedLayers,
+        };
+      });
+      pushSnapshot(next, curId, stateRef.current.selectedLayerId);
+      return next;
+    });
+    showToast('Kit de Marca aplicado ao Story atual (fontes, cores e fundo)!');
+  }, [pushSnapshot, showToast]);
+
+  // ==================== COPY & PASTE STYLES (LAYERS & STORIES) ====================
+  const copyLayerStyle = useCallback(
+    (layerId: string) => {
+      const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+      const layer = cur?.layers.find((l) => l.id === layerId);
+      if (!layer) return;
+      const style: CopiedLayerStyle = {
+        sourceType: layer.type,
+        opacity: layer.opacity,
+        blend: layer.blend,
+        shadowPreset: layer.shadowPreset,
+        shadowBlur: layer.shadowBlur,
+        shadowColor: layer.shadowColor,
+        animation: layer.animation ? clone(layer.animation) : undefined,
+      };
+      if (layer.type === 'sticker') {
+        style.fontFamily = layer.fontFamily;
+        style.fontSize = layer.fontSize;
+        style.fontWeight = layer.fontWeight;
+        style.italic = layer.italic;
+        style.align = layer.align;
+        style.letterSpacing = layer.letterSpacing;
+        style.lineHeight = layer.lineHeight;
+        style.color = layer.color;
+        style.color2 = layer.color2;
+        style.effect = layer.effect;
+        style.outlineColor = layer.outlineColor;
+        style.outlineWidth = layer.outlineWidth;
+      } else if (layer.type === 'widget') {
+        style.widgetTheme = layer.theme;
+        style.widgetColor = layer.color;
+      } else if (layer.type === 'image') {
+        style.imageShape = layer.shape;
+        style.imageRadius = layer.radius;
+        style.borderWidth = layer.borderWidth;
+        style.borderColor = layer.borderColor;
+      }
+      setCopiedLayerStyle(style);
+      showToast(`Estilo de "${layer.name}" copiado!`);
+    },
+    [showToast]
+  );
+
+  const pasteLayerStyle = useCallback(
+    (layerId: string) => {
+      if (!copiedLayerStyle) {
+        showToast('Copie o estilo de uma camada primeiro.');
+        return;
+      }
+      updateLayer(
+        layerId,
+        (l) => {
+          const common = {
+            opacity: copiedLayerStyle.opacity,
+            blend: copiedLayerStyle.blend,
+            shadowPreset: copiedLayerStyle.shadowPreset,
+            shadowBlur: copiedLayerStyle.shadowBlur,
+            shadowColor: copiedLayerStyle.shadowColor,
+            animation: copiedLayerStyle.animation ? clone(copiedLayerStyle.animation) : l.animation,
+          };
+          if (l.type === 'sticker' && copiedLayerStyle.sourceType === 'sticker') {
+            return {
+              ...l,
+              ...common,
+              fontFamily: copiedLayerStyle.fontFamily ?? l.fontFamily,
+              fontSize: copiedLayerStyle.fontSize ?? l.fontSize,
+              fontWeight: copiedLayerStyle.fontWeight ?? l.fontWeight,
+              italic: copiedLayerStyle.italic ?? l.italic,
+              align: copiedLayerStyle.align ?? l.align,
+              letterSpacing: copiedLayerStyle.letterSpacing ?? l.letterSpacing,
+              lineHeight: copiedLayerStyle.lineHeight ?? l.lineHeight,
+              color: copiedLayerStyle.color ?? l.color,
+              color2: copiedLayerStyle.color2 ?? l.color2,
+              effect: copiedLayerStyle.effect ?? l.effect,
+              outlineColor: copiedLayerStyle.outlineColor ?? l.outlineColor,
+              outlineWidth: copiedLayerStyle.outlineWidth ?? l.outlineWidth,
+            };
+          }
+          if (l.type === 'widget' && copiedLayerStyle.sourceType === 'widget') {
+            return {
+              ...l,
+              ...common,
+              theme: copiedLayerStyle.widgetTheme ?? l.theme,
+              color: copiedLayerStyle.widgetColor ?? l.color,
+            };
+          }
+          if (l.type === 'image' && copiedLayerStyle.sourceType === 'image') {
+            return {
+              ...l,
+              ...common,
+              shape: copiedLayerStyle.imageShape ?? l.shape,
+              radius: copiedLayerStyle.imageRadius ?? l.radius,
+              borderWidth: copiedLayerStyle.borderWidth ?? l.borderWidth,
+              borderColor: copiedLayerStyle.borderColor ?? l.borderColor,
+            };
+          }
+          return { ...l, ...common } as StudioLayer;
+        },
+        true
+      );
+      showToast('Estilo colado na camada selecionada!');
+    },
+    [copiedLayerStyle, updateLayer, showToast]
+  );
+
+  const copyStoryStyle = useCallback(() => {
+    const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+    if (!cur) return;
+    setCopiedStoryStyle({
+      bg: cur.bg,
+      bgConfig: cur.bgConfig ? clone(cur.bgConfig) : undefined,
+      frame: cur.frame,
+      transition: cur.transition,
+      filter: clone(cur.filter),
+      gobo: clone(cur.gobo),
+      effects: clone(cur.effects),
+    });
+    showToast(`Look do "${cur.name}" copiado (filtros, gobo, fundo e efeitos)!`);
+  }, [showToast]);
+
+  const pasteStoryStyle = useCallback(() => {
+    if (!copiedStoryStyle) {
+      showToast('Copie o look de um Story primeiro.');
+      return;
+    }
+    updateCurrentStory(
+      (s) => ({
+        ...s,
+        bg: copiedStoryStyle.bg,
+        bgConfig: copiedStoryStyle.bgConfig ? clone(copiedStoryStyle.bgConfig) : undefined,
+        frame: copiedStoryStyle.frame,
+        transition: copiedStoryStyle.transition,
+        filter: clone(copiedStoryStyle.filter),
+        gobo: clone(copiedStoryStyle.gobo),
+        effects: clone(copiedStoryStyle.effects),
+      }),
+      true
+    );
+    showToast('Look colado no Story atual!');
+  }, [copiedStoryStyle, updateCurrentStory, showToast]);
+
+  const applyStoryStyleToAll = useCallback(() => {
+    const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+    if (!cur) return;
+    setStories((prev) => {
+      const next = prev.map((st) =>
+        st.id === cur.id
+          ? st
+          : {
+              ...st,
+              bg: cur.bg,
+              bgConfig: cur.bgConfig ? clone(cur.bgConfig) : undefined,
+              frame: cur.frame,
+              transition: cur.transition,
+              filter: clone(cur.filter),
+              gobo: clone(cur.gobo),
+              effects: clone(cur.effects),
+            }
+      );
+      pushSnapshot(next, cur.id, stateRef.current.selectedLayerId);
+      return next;
+    });
+    showToast(`Look do "${cur.name}" aplicado em todos os ${stateRef.current.stories.length} slides!`);
+  }, [pushSnapshot, showToast]);
+
   // ==================== MULTI-PROJECT LIBRARY ACTIONS ====================
   const activeProjectName = useMemo(() => {
     const found = projects.find((p) => p.id === activeProjectId);
@@ -1702,13 +2215,22 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [projects, activeProjectId]);
 
   const flushActiveProjectSnapshot = useCallback(async () => {
-    const { activeProjectId: curPid, projects: list, stories: st, currentStoryId: curSid, brand: br } =
-      stateRef.current;
+    const {
+      activeProjectId: curPid,
+      projects: list,
+      stories: st,
+      currentStoryId: curSid,
+      brand: br,
+      canvasFormat: fmt,
+      projectAudio: aud,
+    } = stateRef.current;
     if (!curPid) return;
     const existing = list.find((p) => p.id === curPid);
     if (!existing) return;
     const updated: ProjectRecord = {
       ...existing,
+      canvasFormat: fmt,
+      audio: aud ? clone(aud) : null,
       stories: clone(st),
       currentStoryId: curSid,
       brand: clone(br),
@@ -1721,6 +2243,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const createNewProject = useCallback(
     async (customName?: string) => {
       await flushActiveProjectSnapshot();
+      stopAudioPreview();
       const now = Date.now();
       const name = (customName || '').trim() || `Projeto ${stateRef.current.projects.length + 1}`;
       const freshStory = createDefaultStory('Story 1');
@@ -1731,6 +2254,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const newProj: ProjectRecord = {
         id: `proj_${now}_${Math.random().toString(36).slice(2, 5)}`,
         name,
+        canvasFormat: 'story-9-16',
+        audio: null,
         stories: [built],
         currentStoryId: built.id,
         brand: clone(stateRef.current.brand),
@@ -1740,6 +2265,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await saveProjectDB(newProj);
       setProjects((prev) => [newProj, ...prev]);
       setActiveProjectId(newProj.id);
+      setCanvasFormat('story-9-16');
+      setProjectAudio(null);
       setStories(clone(newProj.stories));
       setCurrentStoryId(newProj.currentStoryId);
       setSelectedLayerId(null);
@@ -1757,6 +2284,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const target = stateRef.current.projects.find((p) => p.id === projectId);
       if (!target || projectId === stateRef.current.activeProjectId) return;
       flushActiveProjectSnapshot();
+      stopAudioPreview();
       const restoredStories = target.stories?.length ? clone(target.stories) : [createDefaultStory('Story 1')];
       const restoredCurrentId = restoredStories.some((s) => s.id === target.currentStoryId)
         ? target.currentStoryId
@@ -1764,6 +2292,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const restoredBrand = { ...DEFAULT_BRAND, ...(target.brand || {}) };
 
       setActiveProjectId(target.id);
+      setCanvasFormat(target.canvasFormat || 'story-9-16');
+      setProjectAudio(target.audio ? clone(target.audio) : null);
       setStories(restoredStories);
       setCurrentStoryId(restoredCurrentId);
       setBrand(restoredBrand);
@@ -1825,8 +2355,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const remaining = list.filter((p) => p.id !== projectId);
       setProjects(remaining);
       if (projectId === stateRef.current.activeProjectId && remaining[0]) {
+        stopAudioPreview();
         const next = remaining[0];
         setActiveProjectId(next.id);
+        setCanvasFormat(next.canvasFormat || 'story-9-16');
+        setProjectAudio(next.audio ? clone(next.audio) : null);
         setStories(clone(next.stories));
         setCurrentStoryId(next.currentStoryId);
         setBrand({ ...DEFAULT_BRAND, ...(next.brand || {}) });
@@ -1963,6 +2496,24 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     playAnimations,
     stopAnimations,
     exportStoryVideo,
+    canvasFormat,
+    canvasFormatSpec,
+    changeCanvasFormat,
+    projectAudio,
+    uploadProjectAudio,
+    updateProjectAudio,
+    removeProjectAudio,
+    uploadBrandLogo,
+    removeBrandLogo,
+    insertBrandWatermark,
+    applyBrandKitToCurrentStory,
+    copiedLayerStyle,
+    copiedStoryStyle,
+    copyLayerStyle,
+    pasteLayerStyle,
+    copyStoryStyle,
+    pasteStoryStyle,
+    applyStoryStyleToAll,
     projects,
     activeProjectId,
     activeProjectName,
@@ -2012,6 +2563,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     saveNow,
     exportStoryHD,
     exportAllStoriesZip,
+    exportCarouselStripPng,
+    exportMultiFormatZip,
     shareCurrentStory,
     copyCurrentStoryPng,
     exportIsolatedLayerPng,

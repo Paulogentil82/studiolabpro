@@ -1,7 +1,9 @@
 import {
   AssetRecord,
   BrandKit,
+  CanvasFormatId,
   DemoPhotoItem,
+  ProjectAudioConfig,
   ProjectRecord,
   SavedSticker,
   StoryDoc,
@@ -22,6 +24,8 @@ const STORES = {
 export interface WorkspacePayload {
   key: 'main';
   activeProjectId?: string;
+  canvasFormat?: CanvasFormatId;
+  audio?: ProjectAudioConfig | null;
   stories: StoryDoc[];
   currentStoryId: string;
   brand: BrandKit;
