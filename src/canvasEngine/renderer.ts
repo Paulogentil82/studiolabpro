@@ -2,9 +2,11 @@ import { assetStore } from '../storage/indexedDB';
 import {
   BrandKit,
   BrushLayer,
+  GrainStyle,
   GridLayer,
   GridPreset,
   ImageLayer,
+  LightLeakStyle,
   ShadowPreset,
   SnapGuides,
   StickerTextLayer,
@@ -40,32 +42,43 @@ export const FILTER_PRESETS: FilterPresetDef[] = [
   { id: 'cafe-latte', name: 'Café Latte', category: 'Aesthetic', dot: '#c89f7c', b: 105, c: 96, s: 88, sepia: 28, hue: -4, vig: 14, tint: '#d6b28f', tintBlend: 'soft-light', tintAlpha: 0.28 },
   { id: 'clean-girl', name: 'Clean Girl', category: 'Aesthetic', dot: '#f5efe6', b: 110, c: 98, s: 94, sepia: 6, hue: 0, vig: 4, tint: '#fffbeb', tintBlend: 'soft-light', tintAlpha: 0.2 },
   { id: 'creamy', name: 'Creamy', category: 'Aesthetic', dot: '#e7d5c0', b: 108, c: 92, s: 94, sepia: 20, hue: 0, vig: 10, tint: '#fef3c7', tintBlend: 'soft-light', tintAlpha: 0.25 },
+  { id: 'matte-editorial', name: 'Matte Fade', category: 'Aesthetic', dot: '#cbd5e1', b: 107, c: 86, s: 86, sepia: 12, hue: -2, vig: 10, tint: '#e2e8f0', tintBlend: 'screen', tintAlpha: 0.14 },
   { id: 'paris', name: 'Paris Chic', category: 'Aesthetic', dot: '#e2d9f3', b: 107, c: 102, s: 90, sepia: 8, hue: -6, vig: 10, tint: '#f3e8ff', tintBlend: 'soft-light', tintAlpha: 0.22 },
   { id: 'matcha', name: 'Matcha Clean', category: 'Aesthetic', dot: '#a3b18a', b: 106, c: 96, s: 92, sepia: 10, hue: 14, vig: 8, tint: '#d8f3dc', tintBlend: 'soft-light', tintAlpha: 0.2 },
   { id: 'soft', name: 'Soft Glow', category: 'Aesthetic', dot: '#f5d0fe', b: 112, c: 90, s: 96, sepia: 8, hue: 0, vig: 4, tint: '#fbcfe8', tintBlend: 'screen', tintAlpha: 0.14 },
   { id: 'pastel', name: 'Pastel Rosé', category: 'Aesthetic', dot: '#fda4af', b: 110, c: 92, s: 104, sepia: 10, hue: -8, vig: 6, tint: '#fda4af', tintBlend: 'screen', tintAlpha: 0.16 },
   { id: 'golden', name: 'Golden Hour', category: 'Quentes', dot: '#fbbf24', b: 108, c: 112, s: 132, sepia: 32, hue: -5, vig: 18, tint: '#f59e0b', tintBlend: 'overlay', tintAlpha: 0.2 },
+  { id: 'sunset-glow', name: 'Pôr do Sol', category: 'Quentes', dot: '#f43f5e', b: 105, c: 114, s: 134, sepia: 22, hue: -12, vig: 22, tint: '#fb7185', tintBlend: 'overlay', tintAlpha: 0.24 },
   { id: 'warm', name: 'Warm Sun', category: 'Quentes', dot: '#f97316', b: 106, c: 106, s: 124, sepia: 24, hue: -2, vig: 12, tint: '#fb923c', tintBlend: 'soft-light', tintAlpha: 0.24 },
   { id: 'rio-verao', name: 'Rio Verão', category: 'Quentes', dot: '#fb7185', b: 109, c: 114, s: 138, sepia: 14, hue: -6, vig: 10, tint: '#fb923c', tintBlend: 'soft-light', tintAlpha: 0.22 },
   { id: 'terracota', name: 'Terracota', category: 'Quentes', dot: '#c26d4a', b: 102, c: 108, s: 96, sepia: 34, hue: -10, vig: 20, tint: '#ea580c', tintBlend: 'multiply', tintAlpha: 0.14 },
   { id: 'portra', name: 'Kodak Portra', category: 'Filme', dot: '#f4a261', b: 106, c: 104, s: 114, sepia: 16, hue: -3, vig: 12, tint: '#fed7aa', tintBlend: 'multiply', tintAlpha: 0.14 },
+  { id: 'kodak-gold', name: 'Kodak Gold 200', category: 'Filme', dot: '#eab308', b: 107, c: 110, s: 126, sepia: 26, hue: -6, vig: 16, tint: '#facc15', tintBlend: 'soft-light', tintAlpha: 0.24 },
   { id: 'fuji-pro', name: 'Fuji 400H', category: 'Filme', dot: '#6ee7b7', b: 107, c: 98, s: 106, sepia: 6, hue: 10, vig: 10, tint: '#99f6e4', tintBlend: 'soft-light', tintAlpha: 0.22 },
+  { id: 'polaroid-600', name: 'Polaroid 600', category: 'Filme', dot: '#38bdf8', b: 105, c: 94, s: 90, sepia: 18, hue: 8, vig: 20, tint: '#bae6fd', tintBlend: 'soft-light', tintAlpha: 0.24 },
   { id: 'cinestill', name: 'CineStill 800T', category: 'Filme', dot: '#22d3ee', b: 96, c: 118, s: 116, sepia: 4, hue: -14, vig: 30, tint: '#0891b2', tintBlend: 'overlay', tintAlpha: 0.24 },
   { id: 'vintage', name: 'Vintage', category: 'Filme', dot: '#d97706', b: 104, c: 94, s: 82, sepia: 36, hue: -5, vig: 24, tint: '#f59e0b', tintBlend: 'soft-light', tintAlpha: 0.2 },
   { id: 'sepia-90s', name: 'Anos 90', category: 'Filme', dot: '#a16207', b: 102, c: 90, s: 78, sepia: 44, hue: -8, vig: 28, tint: '#fde68a', tintBlend: 'multiply', tintAlpha: 0.16 },
+  { id: 'studio-clean', name: 'Studio Pro', category: 'Editorial', dot: '#f8fafc', b: 105, c: 112, s: 104, sepia: 0, hue: 0, vig: 6, tint: '#ffffff', tintBlend: 'soft-light', tintAlpha: 0.12 },
+  { id: 'teal-orange', name: 'Teal & Orange', category: 'Editorial', dot: '#14b8a6', b: 100, c: 120, s: 128, sepia: 10, hue: -10, vig: 28, tint: '#0d9488', tintBlend: 'overlay', tintAlpha: 0.22 },
+  { id: 'emerald-luxe', name: 'Esmeralda Luxe', category: 'Editorial', dot: '#10b981', b: 96, c: 118, s: 94, sepia: 8, hue: 14, vig: 30, tint: '#065f46', tintBlend: 'soft-light', tintAlpha: 0.3 },
   { id: 'cinema', name: 'Cinema', category: 'Editorial', dot: '#0ea5e9', b: 96, c: 122, s: 110, sepia: 8, hue: 6, vig: 35, tint: '#0c4a6e', tintBlend: 'overlay', tintAlpha: 0.22 },
   { id: 'moody', name: 'Moody Dark', category: 'Editorial', dot: '#334155', b: 86, c: 128, s: 76, sepia: 12, hue: -6, vig: 44, tint: '#0f172a', tintBlend: 'multiply', tintAlpha: 0.25 },
   { id: 'nordic', name: 'Nordic', category: 'Editorial', dot: '#93c5fd', b: 104, c: 108, s: 70, sepia: 0, hue: -12, vig: 16, tint: '#60a5fa', tintBlend: 'soft-light', tintAlpha: 0.22 },
   { id: 'velvet', name: 'Velvet Rose', category: 'Editorial', dot: '#be185d', b: 96, c: 114, s: 94, sepia: 10, hue: -16, vig: 28, tint: '#9d174d', tintBlend: 'soft-light', tintAlpha: 0.28 },
   { id: 'cyber', name: 'Cyber', category: 'Editorial', dot: '#ec4899', b: 98, c: 124, s: 148, sepia: 0, hue: 18, vig: 26, tint: '#a855f7', tintBlend: 'overlay', tintAlpha: 0.22 },
   { id: 'noir', name: 'Classic P&B', category: 'P&B', dot: '#27272a', b: 100, c: 132, s: 0, sepia: 0, hue: 0, vig: 32 },
+  { id: 'ilford-hp5', name: 'Ilford HP5+', category: 'P&B', dot: '#52525b', b: 103, c: 124, s: 0, sepia: 4, hue: 0, vig: 24, tint: '#a1a1aa', tintBlend: 'soft-light', tintAlpha: 0.16 },
   { id: 'editorial-pb', name: 'Editorial P&B', category: 'P&B', dot: '#94a3b8', b: 108, c: 108, s: 0, sepia: 6, hue: 0, vig: 16, tint: '#e2e8f0', tintBlend: 'soft-light', tintAlpha: 0.14 },
 ];
 
-// ==================== PRE-GENERATED 256×256 FILM GRAIN TILE (60FPS CACHE) ====================
-let cachedGrainTile: HTMLCanvasElement | null = null;
-function getGrainTile(): HTMLCanvasElement {
-  if (cachedGrainTile) return cachedGrainTile;
+// ==================== PRE-GENERATED 256×256 FILM GRAIN TILES (60FPS CACHE) ====================
+const cachedGrainTiles: Partial<Record<GrainStyle, HTMLCanvasElement>> = {};
+
+function getGrainTile(style: GrainStyle = 'mono'): HTMLCanvasElement {
+  const existing = cachedGrainTiles[style];
+  if (existing) return existing;
+
   const tile = document.createElement('canvas');
   tile.width = 256;
   tile.height = 256;
@@ -73,16 +86,89 @@ function getGrainTile(): HTMLCanvasElement {
   if (g) {
     const imgData = g.createImageData(256, 256);
     const d = imgData.data;
+    // Deterministic seeded PRNG so grain texture feels organic & consistent across reloads
+    let seed = style === 'mono' ? 1337 : style === 'color' ? 7919 : 4201;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
     for (let i = 0; i < d.length; i += 4) {
-      const v = Math.floor(Math.random() * 255);
-      d[i] = v;
-      d[i + 1] = v;
-      d[i + 2] = v;
-      d[i + 3] = 255;
+      if (style === 'color') {
+        const base = 128 + (rand() - 0.5) * 180;
+        d[i] = Math.max(0, Math.min(255, Math.round(base + (rand() - 0.5) * 95)));
+        d[i + 1] = Math.max(0, Math.min(255, Math.round(base + (rand() - 0.5) * 75)));
+        d[i + 2] = Math.max(0, Math.min(255, Math.round(base + (rand() - 0.5) * 95)));
+        d[i + 3] = 255;
+      } else if (style === 'soft') {
+        // Gaussian-like centered fine film emulsion
+        const n = (rand() + rand() + rand()) / 3;
+        const v = Math.round(70 + n * 120);
+        d[i] = v;
+        d[i + 1] = v;
+        d[i + 2] = v;
+        d[i + 3] = 255;
+      } else {
+        // Classic 35mm monochrome contrasty grain
+        const n = (rand() + rand()) * 0.5;
+        const v = Math.max(0, Math.min(255, Math.round(n * 255)));
+        d[i] = v;
+        d[i + 1] = v;
+        d[i + 2] = v;
+        d[i + 3] = 255;
+      }
     }
     g.putImageData(imgData, 0, 0);
   }
-  cachedGrainTile = tile;
+  cachedGrainTiles[style] = tile;
+  return tile;
+}
+
+// ==================== PRE-GENERATED 512×512 ANALOG FILM DUST TILE (60FPS CACHE) ====================
+let cachedDustTile: HTMLCanvasElement | null = null;
+function getFilmDustTile(): HTMLCanvasElement {
+  if (cachedDustTile) return cachedDustTile;
+  const tile = document.createElement('canvas');
+  tile.width = 512;
+  tile.height = 512;
+  const g = tile.getContext('2d');
+  if (g) {
+    let seed = 90210;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    g.clearRect(0, 0, 512, 512);
+    // Subtle analog dust specks
+    for (let i = 0; i < 68; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const r = 0.7 + rand() * 1.9;
+      g.fillStyle = `rgba(255, 250, 240, ${(0.22 + rand() * 0.55).toFixed(2)})`;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+    // Fine hair / micro-scratches
+    g.strokeStyle = 'rgba(255, 248, 235, 0.36)';
+    for (let i = 0; i < 9; i++) {
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const len = 10 + rand() * 28;
+      const ang = rand() * Math.PI * 2;
+      g.lineWidth = 0.7 + rand() * 0.7;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.quadraticCurveTo(
+        x + Math.cos(ang + 0.5) * (len * 0.5),
+        y + Math.sin(ang + 0.5) * (len * 0.5),
+        x + Math.cos(ang) * len,
+        y + Math.sin(ang) * len
+      );
+      g.stroke();
+    }
+  }
+  cachedDustTile = tile;
   return tile;
 }
 
@@ -229,12 +315,31 @@ function drawFilteredImageIntoRect(
   dy: number,
   dw: number,
   dh: number,
-  story: StoryDoc
+  story: StoryDoc,
+  bypassFilters = false
 ): void {
+  if (bypassFilters) {
+    ctx.drawImage(img, dx, dy, dw, dh);
+    return;
+  }
+
   const f = story.filter;
+  const tintShift = f.tintShift ?? 0;
+  const fade = f.fade ?? 0;
+  const clarity = f.clarity ?? 0;
+  const splitTone = f.splitTone ?? 0;
+
   const preset = FILTER_PRESETS.find((p) => p.id === f.preset) || FILTER_PRESETS[0];
   const hasPreset = preset.id !== 'original' && f.intensity > 0;
-  const hasFine = f.brightness !== 100 || f.contrast !== 100 || f.saturation !== 100 || f.temperature !== 0;
+  const hasFine =
+    f.brightness !== 100 ||
+    f.contrast !== 100 ||
+    f.saturation !== 100 ||
+    f.temperature !== 0 ||
+    tintShift !== 0 ||
+    fade > 0 ||
+    clarity > 0 ||
+    splitTone !== 0;
 
   if (!hasPreset && !hasFine) {
     ctx.drawImage(img, dx, dy, dw, dh);
@@ -252,10 +357,12 @@ function drawFilteredImageIntoRect(
   const bw = bufBase.width;
   const bh = bufBase.height;
 
-  // 1. Base image with fine adjustments
+  // 1. Base image with fine adjustments (+ clarity micro-contrast boost)
+  const effectiveContrast = Math.round(f.contrast + clarity * 0.28);
+  const effectiveSat = Math.round(f.saturation + clarity * 0.1);
   bCtx.save();
   bCtx.clearRect(0, 0, bw, bh);
-  bCtx.filter = `brightness(${f.brightness}%) contrast(${f.contrast}%) saturate(${f.saturation}%)`;
+  bCtx.filter = `brightness(${f.brightness}%) contrast(${effectiveContrast}%) saturate(${effectiveSat}%)`;
   bCtx.drawImage(img, 0, 0, bw, bh);
   bCtx.filter = 'none';
 
@@ -266,6 +373,31 @@ function drawFilteredImageIntoRect(
     bCtx.fillStyle = f.temperature > 0 ? '#ff9f43' : '#38bdf8';
     bCtx.fillRect(0, 0, bw, bh);
   }
+
+  // Tint shift (Green <-> Magenta balance)
+  if (tintShift !== 0) {
+    bCtx.globalCompositeOperation = 'soft-light';
+    bCtx.globalAlpha = Math.min(0.55, Math.abs(tintShift) / 125);
+    bCtx.fillStyle = tintShift > 0 ? '#e879f9' : '#34d399';
+    bCtx.fillRect(0, 0, bw, bh);
+  }
+
+  // Split-Tone grading (Cool Teal/Cyan vs Warm Amber/Rose gradient cast)
+  if (splitTone !== 0) {
+    bCtx.globalCompositeOperation = 'overlay';
+    bCtx.globalAlpha = Math.min(0.42, Math.abs(splitTone) / 160);
+    const sg = bCtx.createLinearGradient(0, 0, 0, bh);
+    if (splitTone > 0) {
+      sg.addColorStop(0, '#fbbf24');
+      sg.addColorStop(1, '#f43f5e');
+    } else {
+      sg.addColorStop(0, '#38bdf8');
+      sg.addColorStop(1, '#6366f1');
+    }
+    bCtx.fillStyle = sg;
+    bCtx.fillRect(0, 0, bw, bh);
+  }
+
   bCtx.restore();
 
   // 2. Preset layer blended with REAL globalAlpha (0%..100%)
@@ -289,10 +421,25 @@ function drawFilteredImageIntoRect(
     bCtx.restore();
   }
 
+  // 3. Matte Fade (lifted blacks film look) applied on top of preset
+  if (fade > 0) {
+    bCtx.save();
+    bCtx.globalCompositeOperation = 'lighten';
+    const lift = Math.round((fade / 100) * 62);
+    bCtx.fillStyle = `rgb(${lift + 6}, ${lift + 4}, ${lift + 10})`;
+    bCtx.fillRect(0, 0, bw, bh);
+    bCtx.restore();
+  }
+
   ctx.drawImage(bufBase, dx, dy, dw, dh);
 }
 
-function drawImageLayer(ctx: CanvasRenderingContext2D, layer: ImageLayer, story: StoryDoc): void {
+function drawImageLayer(
+  ctx: CanvasRenderingContext2D,
+  layer: ImageLayer,
+  story: StoryDoc,
+  bypassFilters = false
+): void {
   const img = assetStore.getImage(layer.assetId);
   const w = layer.w;
   const h = layer.h;
@@ -386,7 +533,7 @@ function drawImageLayer(ctx: CanvasRenderingContext2D, layer: ImageLayer, story:
     const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
     const dw = img.naturalWidth * scale;
     const dh = img.naturalHeight * scale;
-    drawFilteredImageIntoRect(ctx, img, -dw / 2, -dh / 2, dw, dh, story);
+    drawFilteredImageIntoRect(ctx, img, -dw / 2, -dh / 2, dw, dh, story, bypassFilters);
   } else {
     ctx.fillStyle = '#1E293B';
     ctx.fillRect(-w / 2, -h / 2, w, h);
@@ -400,7 +547,8 @@ function drawGridLayer(
   story: StoryDoc,
   activeGridCellIdx: number | null,
   isSelected: boolean,
-  isExport: boolean
+  isExport: boolean,
+  bypassFilters = false
 ): void {
   const rects = getGridCellRects(layer.gridPreset, layer.w, layer.h, layer.gap);
 
@@ -422,7 +570,7 @@ function drawGridLayer(
       const panY = (cell?.offsetY || 0) * maxPanY;
       const cx = rect.x + rect.w / 2;
       const cy = rect.y + rect.h / 2;
-      drawFilteredImageIntoRect(ctx, img, cx - dw / 2 + panX, cy - dh / 2 + panY, dw, dh, story);
+      drawFilteredImageIntoRect(ctx, img, cx - dw / 2 + panX, cy - dh / 2 + panY, dw, dh, story, bypassFilters);
     } else {
       ctx.fillStyle = '#1A233D';
       ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
@@ -1201,32 +1349,41 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
   const { type, opacity, blur, rotation, color } = story.gobo;
   if (type === 'none' || opacity <= 0) return;
 
+  const goboScale = Math.max(0.4, Math.min(2.2, (story.gobo.scale ?? 100) / 100));
+  const offsetX = story.gobo.offsetX ?? 0;
+  const offsetY = story.gobo.offsetY ?? 0;
+  const blend = story.gobo.blend || 'multiply';
+
   ctx.save();
   ctx.globalAlpha = Math.min(1, opacity / 100);
+  ctx.globalCompositeOperation = blend;
   if (blur > 0) ctx.filter = `blur(${blur}px)`;
 
   if (type === 'spotlight') {
-    const cx = CANVAS_W / 2 + Math.sin((rotation * Math.PI) / 180) * 180;
-    const cy = CANVAS_H * 0.44 + Math.cos((rotation * Math.PI) / 180) * 120;
-    const g = ctx.createRadialGradient(cx, cy, 120, cx, cy, 780);
+    const cx = CANVAS_W / 2 + offsetX + Math.sin((rotation * Math.PI) / 180) * 180;
+    const cy = CANVAS_H * 0.44 + offsetY + Math.cos((rotation * Math.PI) / 180) * 120;
+    const rInner = Math.max(60, 120 * goboScale);
+    const rOuter = Math.max(320, 780 * goboScale);
+    const g = ctx.createRadialGradient(cx, cy, rInner, cx, cy, rOuter);
     g.addColorStop(0, hexToRgba(color, 0));
-    g.addColorStop(0.65, hexToRgba(color, 0.45));
-    g.addColorStop(1, hexToRgba(color, 0.88));
+    g.addColorStop(0.62, hexToRgba(color, 0.46));
+    g.addColorStop(1, hexToRgba(color, 0.9));
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
   } else {
-    ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+    ctx.translate(CANVAS_W / 2 + offsetX, CANVAS_H / 2 + offsetY);
     ctx.rotate((rotation * Math.PI) / 180);
-    ctx.fillStyle = hexToRgba(color, 0.74);
+    ctx.scale(goboScale, goboScale);
+    ctx.fillStyle = hexToRgba(color, 0.78);
 
     if (type === 'persiana') {
-      for (let y = -1500; y < 1500; y += 165) {
-        ctx.fillRect(-1500, y, 3000, 74);
+      for (let y = -1800; y < 1800; y += 165) {
+        ctx.fillRect(-1800, y, 3600, 74);
       }
     } else if (type === 'veneziana') {
       // Fine architectural slatted louvers
-      for (let y = -1500; y < 1500; y += 72) {
-        ctx.fillRect(-1500, y, 3000, 30);
+      for (let y = -1800; y < 1800; y += 72) {
+        ctx.fillRect(-1800, y, 3600, 30);
       }
     } else if (type === 'folhas') {
       for (let i = 0; i < 10; i++) {
@@ -1238,6 +1395,47 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
         ctx.fill();
         ctx.restore();
       }
+    } else if (type === 'eucalipto') {
+      // Delicate botanical eucalyptus stems & rounded paired leaves
+      const stems = [
+        { x: -380, y: -760, rot: 0.42, len: 1350 },
+        { x: 240, y: -840, rot: 1.05, len: 1200 },
+        { x: -520, y: 120, rot: -0.25, len: 1180 },
+      ];
+      ctx.strokeStyle = hexToRgba(color, 0.72);
+      stems.forEach((st) => {
+        ctx.save();
+        ctx.translate(st.x, st.y);
+        ctx.rotate(st.rot);
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(90, st.len * 0.5, -20, st.len);
+        ctx.stroke();
+        for (let i = 1; i <= 11; i++) {
+          const t = i / 12;
+          const cy = t * st.len;
+          const cx = Math.sin(t * Math.PI) * 45;
+          const sz = 52 + (1 - Math.abs(t - 0.5)) * 36;
+          // Left leaf
+          ctx.save();
+          ctx.translate(cx - 58, cy);
+          ctx.rotate(-0.65);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, sz, sz * 0.62, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          // Right leaf
+          ctx.save();
+          ctx.translate(cx + 58, cy + 28);
+          ctx.rotate(0.65);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, sz * 0.94, sz * 0.58, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore();
+      });
     } else if (type === 'palmeira') {
       // Sweeping tropical palm frond shadows from upper corner
       ctx.save();
@@ -1253,7 +1451,6 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
         const t = i / 13;
         const sx = -40 + t * 980;
         const sy = -40 + t * 880;
-        // Upper leaflet
         ctx.save();
         ctx.translate(sx, sy);
         ctx.rotate(-0.25 + t * 0.35);
@@ -1261,7 +1458,6 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
         ctx.ellipse(240, -10, 260, 26, 0.18, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
-        // Lower leaflet
         ctx.save();
         ctx.translate(sx, sy);
         ctx.rotate(1.15 - t * 0.25);
@@ -1283,7 +1479,6 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
         ctx.translate(p.x, p.y);
         ctx.rotate(p.r);
         ctx.scale(p.s, p.s);
-        // Heart-like leaf silhouette with finger cutouts via layered lobes
         for (let k = -3; k <= 3; k++) {
           ctx.save();
           ctx.rotate(k * 0.32);
@@ -1298,17 +1493,16 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
         ctx.restore();
       });
     } else if (type === 'janela') {
-      ctx.fillRect(-1200, -1400, 2400, 560);
-      ctx.fillRect(-1200, 840, 2400, 560);
-      ctx.fillRect(-1200, -1400, 680, 2800);
-      ctx.fillRect(520, -1400, 680, 2800);
-      ctx.fillRect(-32, -1400, 64, 2800);
-      ctx.fillRect(-1200, -32, 2400, 64);
+      ctx.fillRect(-1500, -1600, 3000, 760);
+      ctx.fillRect(-1500, 840, 3000, 760);
+      ctx.fillRect(-1500, -1600, 980, 3200);
+      ctx.fillRect(520, -1600, 980, 3200);
+      ctx.fillRect(-32, -1600, 64, 3200);
+      ctx.fillRect(-1500, -32, 3000, 64);
     } else if (type === 'arco') {
       // Mediterranean arched window light opening surrounded by soft shadow
       ctx.beginPath();
-      ctx.rect(-1500, -1500, 3000, 3000);
-      // Cutout arch (counter-clockwise via evenodd)
+      ctx.rect(-1800, -1800, 3600, 3600);
       const aw = 680;
       const ah = 1220;
       const ar = aw / 2;
@@ -1320,33 +1514,62 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
       ctx.fill('evenodd');
     } else if (type === 'grades') {
       // Industrial loft mullion grid
-      ctx.fillRect(-1500, -1500, 3000, 520);
-      ctx.fillRect(-1500, 980, 3000, 520);
-      ctx.fillRect(-1500, -1500, 980, 3000);
-      ctx.fillRect(520, -1500, 980, 3000);
+      ctx.fillRect(-1800, -1800, 3600, 820);
+      ctx.fillRect(-1800, 980, 3600, 820);
+      ctx.fillRect(-1800, -1800, 1280, 3600);
+      ctx.fillRect(520, -1800, 1280, 3600);
       for (const vx of [-210, 180]) {
-        ctx.fillRect(vx - 18, -1200, 36, 2400);
+        ctx.fillRect(vx - 18, -1400, 36, 2800);
       }
       for (const hy of [-560, -120, 320, 740]) {
-        ctx.fillRect(-1200, hy - 18, 2400, 36);
+        ctx.fillRect(-1400, hy - 18, 2800, 36);
       }
     } else if (type === 'diagonal') {
       // Dramatic architectural sunbeam slicing diagonally across room
       ctx.beginPath();
-      ctx.moveTo(-1600, -1600);
-      ctx.lineTo(1600, -1600);
-      ctx.lineTo(1600, -420);
-      ctx.lineTo(-1600, 180);
+      ctx.moveTo(-1800, -1800);
+      ctx.lineTo(1800, -1800);
+      ctx.lineTo(1800, -420);
+      ctx.lineTo(-1800, 180);
       ctx.closePath();
       ctx.fill();
 
       ctx.beginPath();
-      ctx.moveTo(-1600, 760);
-      ctx.lineTo(1600, 160);
-      ctx.lineTo(1600, 1600);
-      ctx.lineTo(-1600, 1600);
+      ctx.moveTo(-1800, 760);
+      ctx.lineTo(1800, 160);
+      ctx.lineTo(1800, 1800);
+      ctx.lineTo(-1800, 1800);
       ctx.closePath();
       ctx.fill();
+    } else if (type === 'prisma') {
+      // Architectural glass-block / geometric prism shadow facets
+      ctx.beginPath();
+      ctx.rect(-1800, -1800, 3600, 3600);
+      // Cutout diamond + geometric facets letting light through
+      const diamonds = [
+        { x: 0, y: -420, rx: 310, ry: 220 },
+        { x: -180, y: 120, rx: 280, ry: 240 },
+        { x: 240, y: 340, rx: 250, ry: 210 },
+      ];
+      diamonds.forEach((d) => {
+        ctx.moveTo(d.x, d.y - d.ry);
+        ctx.lineTo(d.x + d.rx, d.y);
+        ctx.lineTo(d.x, d.y + d.ry);
+        ctx.lineTo(d.x - d.rx, d.y);
+        ctx.closePath();
+      });
+      ctx.fill('evenodd');
+    } else if (type === 'cortina') {
+      // Soft sheer curtain vertical shadow folds
+      for (let x = -1600; x <= 1600; x += 220) {
+        const g = ctx.createLinearGradient(x, 0, x + 220, 0);
+        g.addColorStop(0, hexToRgba(color, 0.85));
+        g.addColorStop(0.38, hexToRgba(color, 0.12));
+        g.addColorStop(0.65, hexToRgba(color, 0.72));
+        g.addColorStop(1, hexToRgba(color, 0.05));
+        ctx.fillStyle = g;
+        ctx.fillRect(x, -1800, 220, 3600);
+      }
     }
   }
   ctx.restore();
@@ -1569,6 +1792,7 @@ export interface RenderOptions {
   activeBrushLayer?: BrushLayer | null;
   brand: BrandKit;
   animTimeSec?: number | null;
+  bypassFilters?: boolean;
 }
 
 export function renderStoryCanvas(
@@ -1577,6 +1801,7 @@ export function renderStoryCanvas(
   opts: RenderOptions
 ): void {
   const isExport = Boolean(opts.isExport);
+  const bypassFilters = !isExport && Boolean(opts.bypassFilters);
 
   ctx.save();
   ctx.filter = 'none';
@@ -1603,7 +1828,7 @@ export function renderStoryCanvas(
       ctx.scale(sc, sc);
 
       if (layer.type === 'image') {
-        drawImageLayer(ctx, layer, story);
+        drawImageLayer(ctx, layer, story, bypassFilters);
       } else if (layer.type === 'grid') {
         drawGridLayer(
           ctx,
@@ -1611,7 +1836,8 @@ export function renderStoryCanvas(
           story,
           opts.activeGridCellIdx ?? null,
           opts.selectedLayerId === layer.id,
-          isExport
+          isExport,
+          bypassFilters
         );
       } else if (layer.type === 'widget') {
         drawWidgetLayer(ctx, layer, opts.brand);
@@ -1622,96 +1848,150 @@ export function renderStoryCanvas(
     ctx.restore();
   }
 
-  // 2. Reading Scrims (Top & Bottom Gradients)
-  if (story.filter.scrimTop > 0) {
-    ctx.save();
-    const tg = ctx.createLinearGradient(0, 0, 0, CANVAS_H * 0.36);
-    tg.addColorStop(0, `rgba(0,0,0,${(story.filter.scrimTop / 100) * 0.82})`);
-    tg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = tg;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H * 0.36);
-    ctx.restore();
-  }
-  if (story.filter.scrimBottom > 0) {
-    ctx.save();
-    const bg = ctx.createLinearGradient(0, CANVAS_H * 0.64, 0, CANVAS_H);
-    bg.addColorStop(0, 'rgba(0,0,0,0)');
-    bg.addColorStop(1, `rgba(0,0,0,${(story.filter.scrimBottom / 100) * 0.85})`);
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, CANVAS_H * 0.64, CANVAS_W, CANVAS_H * 0.36);
-    ctx.restore();
-  }
-
-  // 3. Vignette (preset + manual)
-  const preset = FILTER_PRESETS.find((x) => x.id === story.filter.preset) || FILTER_PRESETS[0];
-  const totalVig = Math.min(100, story.filter.vignette + Math.round(preset.vig * (story.filter.intensity / 100)));
-  if (totalVig > 0) {
-    ctx.save();
-    const vg = ctx.createRadialGradient(
-      CANVAS_W / 2,
-      CANVAS_H / 2,
-      CANVAS_W * 0.28,
-      CANVAS_W / 2,
-      CANVAS_H / 2,
-      CANVAS_H * 0.68
-    );
-    vg.addColorStop(0, 'rgba(0,0,0,0)');
-    vg.addColorStop(1, `rgba(0,0,0,${(totalVig / 100) * 0.82})`);
-    ctx.fillStyle = vg;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    ctx.restore();
-  }
-
-  // 4. Gobo Shadows
-  drawGoboOverlay(ctx, story);
-
-  // 5. Analog Effects (60fps cached Film Grain + Light Leak + Soft Bloom)
-  if (story.effects.softBloom && story.effects.softBloomAmount > 0) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = (story.effects.softBloomAmount / 100) * 0.35;
-    const bloom = ctx.createRadialGradient(CANVAS_W * 0.5, CANVAS_H * 0.42, 40, CANVAS_W * 0.5, CANVAS_H * 0.42, 820);
-    bloom.addColorStop(0, 'rgba(255,244,230,0.85)');
-    bloom.addColorStop(0.55, 'rgba(244,180,210,0.35)');
-    bloom.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = bloom;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    ctx.restore();
-  }
-
-  if (story.effects.lightLeak && story.effects.lightLeakAmount > 0) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = story.effects.lightLeakAmount / 100;
-    const lg = ctx.createRadialGradient(CANVAS_W * 0.88, CANVAS_H * 0.14, 30, CANVAS_W * 0.82, CANVAS_H * 0.2, 900);
-    lg.addColorStop(0, 'rgba(255, 130, 75, 0.65)');
-    lg.addColorStop(0.45, 'rgba(236, 72, 153, 0.32)');
-    lg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = lg;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    const lg2 = ctx.createRadialGradient(CANVAS_W * 0.08, CANVAS_H * 0.88, 20, CANVAS_W * 0.12, CANVAS_H * 0.84, 640);
-    lg2.addColorStop(0, 'rgba(251, 191, 36, 0.45)');
-    lg2.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = lg2;
-    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-    ctx.restore();
-  }
-
-  if (story.effects.grain && story.effects.grainAmount > 0) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'overlay';
-    ctx.globalAlpha = (story.effects.grainAmount / 100) * 0.32;
-    const pat = ctx.createPattern(getGrainTile(), 'repeat');
-    if (pat) {
-      ctx.fillStyle = pat;
-      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  if (!bypassFilters) {
+    // 2. Reading Scrims (Top & Bottom Gradients)
+    if (story.filter.scrimTop > 0) {
+      ctx.save();
+      const tg = ctx.createLinearGradient(0, 0, 0, CANVAS_H * 0.36);
+      tg.addColorStop(0, `rgba(0,0,0,${(story.filter.scrimTop / 100) * 0.82})`);
+      tg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = tg;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H * 0.36);
+      ctx.restore();
     }
-    ctx.restore();
-  }
+    if (story.filter.scrimBottom > 0) {
+      ctx.save();
+      const bg = ctx.createLinearGradient(0, CANVAS_H * 0.64, 0, CANVAS_H);
+      bg.addColorStop(0, 'rgba(0,0,0,0)');
+      bg.addColorStop(1, `rgba(0,0,0,${(story.filter.scrimBottom / 100) * 0.85})`);
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, CANVAS_H * 0.64, CANVAS_W, CANVAS_H * 0.36);
+      ctx.restore();
+    }
 
-  // 5.5 Story Frame Overlay (Molduras StoryLabs)
-  if (story.frame && story.frame !== 'none') {
-    drawStoryFrameOverlay(ctx, story.frame, opts.brand.handle);
+    // 3. Vignette (preset + manual)
+    const preset = FILTER_PRESETS.find((x) => x.id === story.filter.preset) || FILTER_PRESETS[0];
+    const totalVig = Math.min(100, story.filter.vignette + Math.round(preset.vig * (story.filter.intensity / 100)));
+    if (totalVig > 0) {
+      ctx.save();
+      const vg = ctx.createRadialGradient(
+        CANVAS_W / 2,
+        CANVAS_H / 2,
+        CANVAS_W * 0.28,
+        CANVAS_W / 2,
+        CANVAS_H / 2,
+        CANVAS_H * 0.68
+      );
+      vg.addColorStop(0, 'rgba(0,0,0,0)');
+      vg.addColorStop(1, `rgba(0,0,0,${(totalVig / 100) * 0.82})`);
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      ctx.restore();
+    }
+
+    // 4. Gobo Shadows
+    drawGoboOverlay(ctx, story);
+
+    // 5. Analog Effects (60fps cached Film Grain + Film Dust + Light Leaks + Soft Bloom)
+    if (story.effects.softBloom && story.effects.softBloomAmount > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = (story.effects.softBloomAmount / 100) * 0.38;
+      const bloom = ctx.createRadialGradient(CANVAS_W * 0.5, CANVAS_H * 0.42, 40, CANVAS_W * 0.5, CANVAS_H * 0.42, 840);
+      bloom.addColorStop(0, 'rgba(255,244,230,0.88)');
+      bloom.addColorStop(0.55, 'rgba(244,180,210,0.35)');
+      bloom.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = bloom;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      ctx.restore();
+    }
+
+    if (story.effects.lightLeak && story.effects.lightLeakAmount > 0) {
+      const leakStyle: LightLeakStyle = story.effects.lightLeakStyle || 'warm';
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = story.effects.lightLeakAmount / 100;
+
+      if (leakStyle === 'prism') {
+        const lg = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H * 0.65);
+        lg.addColorStop(0, 'rgba(56, 189, 248, 0.52)');
+        lg.addColorStop(0.35, 'rgba(168, 85, 247, 0.42)');
+        lg.addColorStop(0.68, 'rgba(244, 63, 94, 0.32)');
+        lg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = lg;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      } else if (leakStyle === 'rose') {
+        const lg = ctx.createRadialGradient(CANVAS_W * 0.14, CANVAS_H * 0.18, 20, CANVAS_W * 0.2, CANVAS_H * 0.24, 880);
+        lg.addColorStop(0, 'rgba(255, 107, 139, 0.68)');
+        lg.addColorStop(0.5, 'rgba(192, 132, 252, 0.32)');
+        lg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = lg;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        const lg2 = ctx.createRadialGradient(CANVAS_W * 0.9, CANVAS_H * 0.85, 20, CANVAS_W * 0.84, CANVAS_H * 0.82, 620);
+        lg2.addColorStop(0, 'rgba(251, 113, 133, 0.45)');
+        lg2.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = lg2;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      } else if (leakStyle === 'vintage') {
+        const lg = ctx.createLinearGradient(0, 0, CANVAS_W * 0.45, 0);
+        lg.addColorStop(0, 'rgba(234, 88, 12, 0.65)');
+        lg.addColorStop(0.42, 'rgba(245, 158, 11, 0.35)');
+        lg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = lg;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      } else {
+        const lg = ctx.createRadialGradient(CANVAS_W * 0.88, CANVAS_H * 0.14, 30, CANVAS_W * 0.82, CANVAS_H * 0.2, 900);
+        lg.addColorStop(0, 'rgba(255, 130, 75, 0.65)');
+        lg.addColorStop(0.45, 'rgba(236, 72, 153, 0.32)');
+        lg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = lg;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        const lg2 = ctx.createRadialGradient(CANVAS_W * 0.08, CANVAS_H * 0.88, 20, CANVAS_W * 0.12, CANVAS_H * 0.84, 640);
+        lg2.addColorStop(0, 'rgba(251, 191, 36, 0.45)');
+        lg2.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = lg2;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      }
+      ctx.restore();
+    }
+
+    if (story.effects.grain && story.effects.grainAmount > 0) {
+      const grainType: GrainStyle = story.effects.grainType || 'mono';
+      const grainSize = Math.max(0.8, Math.min(3.0, story.effects.grainSize ?? 1.25));
+      ctx.save();
+      ctx.globalCompositeOperation = grainType === 'soft' ? 'soft-light' : 'overlay';
+      ctx.globalAlpha = (story.effects.grainAmount / 100) * (grainType === 'soft' ? 0.5 : 0.38);
+      const pat = ctx.createPattern(getGrainTile(grainType), 'repeat');
+      if (pat) {
+        if (typeof DOMMatrix !== 'undefined' && typeof pat.setTransform === 'function') {
+          // Subtle 18fps analog film jitter when Reels animation is playing
+          const frameStep = opts.animTimeSec != null ? Math.floor(opts.animTimeSec * 18) : 0;
+          const ox = frameStep ? ((frameStep * 97) % 256) : 0;
+          const oy = frameStep ? ((frameStep * 151) % 256) : 0;
+          pat.setTransform(new DOMMatrix().translate(ox, oy).scale(grainSize, grainSize));
+        }
+        ctx.fillStyle = pat;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      }
+      ctx.restore();
+    }
+
+    if (story.effects.filmDust && (story.effects.filmDustAmount ?? 50) > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = ((story.effects.filmDustAmount ?? 50) / 100) * 0.65;
+      const dustPat = ctx.createPattern(getFilmDustTile(), 'repeat');
+      if (dustPat) {
+        ctx.fillStyle = dustPat;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      }
+      ctx.restore();
+    }
+
+    // 5.5 Story Frame Overlay (Molduras StoryLabs)
+    if (story.frame && story.frame !== 'none') {
+      drawStoryFrameOverlay(ctx, story.frame, opts.brand.handle);
+    }
   }
 
   // 6. Active Brush stroke during drag

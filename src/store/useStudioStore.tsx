@@ -80,6 +80,8 @@ interface StudioContextValue {
   setToolMode: (m: ToolMode) => void;
   showSafeZone: boolean;
   setShowSafeZone: (v: boolean) => void;
+  bypassFilters: boolean;
+  setBypassFilters: (v: boolean) => void;
   zoom: number;
   setZoom: (z: number) => void;
   activeTab: InspectorTab;
@@ -196,6 +198,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeGridCellIdx, setActiveGridCellIdx] = useState<number | null>(null);
   const [toolMode, setToolMode] = useState<ToolMode>('select');
   const [showSafeZone, setShowSafeZone] = useState(false);
+  const [bypassFilters, setBypassFilters] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [activeTab, setActiveTab] = useState<InspectorTab>('modelos');
   const [brand, setBrand] = useState<BrandKit>(DEFAULT_BRAND);
@@ -1354,6 +1357,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setToolMode,
     showSafeZone,
     setShowSafeZone,
+    bypassFilters,
+    setBypassFilters,
     zoom,
     setZoom,
     activeTab,

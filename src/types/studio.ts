@@ -79,7 +79,16 @@ export type GoboType =
   | 'veneziana'
   | 'grades'
   | 'monstera'
-  | 'diagonal';
+  | 'diagonal'
+  | 'eucalipto'
+  | 'prisma'
+  | 'cortina';
+
+export type GoboBlendMode = 'source-over' | 'multiply' | 'soft-light' | 'overlay';
+
+export type GrainStyle = 'mono' | 'color' | 'soft';
+
+export type LightLeakStyle = 'warm' | 'prism' | 'rose' | 'vintage';
 
 export type GridPreset = '2-split-v' | '2-split-h' | '3-editorial' | '4-quad';
 
@@ -201,6 +210,10 @@ export interface StoryFilterConfig {
   contrast: number; // 50 to 150
   saturation: number; // 0 to 200
   temperature: number; // -100 to 100
+  tintShift?: number; // -100 (green) to 100 (magenta)
+  fade?: number; // 0 to 100 (matte lifted blacks)
+  clarity?: number; // 0 to 100 (micro-contrast boost)
+  splitTone?: number; // -100 (cool teal shadows) to 100 (warm amber tone)
   vignette: number; // 0 to 100
   scrimTop: number; // 0 to 100
   scrimBottom: number; // 0 to 100
@@ -212,15 +225,24 @@ export interface StoryGoboConfig {
   blur: number; // 0 to 50
   rotation: number; // -180 to 180
   color?: string;
+  scale?: number; // 50 to 180 (%)
+  offsetX?: number; // -400 to 400 (px)
+  offsetY?: number; // -400 to 400 (px)
+  blend?: GoboBlendMode;
 }
 
 export interface StoryEffectsConfig {
   grain: boolean;
   grainAmount: number; // 0 to 100
+  grainSize?: number; // 1.0 to 3.0
+  grainType?: GrainStyle;
   lightLeak: boolean;
   lightLeakAmount: number; // 0 to 100
+  lightLeakStyle?: LightLeakStyle;
   softBloom: boolean;
   softBloomAmount: number; // 0 to 100
+  filmDust?: boolean;
+  filmDustAmount?: number; // 0 to 100
 }
 
 export interface StoryDoc {

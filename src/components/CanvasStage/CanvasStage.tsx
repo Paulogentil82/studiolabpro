@@ -53,6 +53,7 @@ export const CanvasStage: React.FC = () => {
     setToolMode,
     showSafeZone,
     setShowSafeZone,
+    bypassFilters,
     zoom,
     setZoom,
     brand,
@@ -119,6 +120,7 @@ export const CanvasStage: React.FC = () => {
       activeBrushLayer: activeBrushRef.current,
       brand,
       animTimeSec,
+      bypassFilters,
     });
   };
 
@@ -154,7 +156,7 @@ export const CanvasStage: React.FC = () => {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlayingAnim, animPlayNonce, animTotalDuration, currentStory, brand, showSafeZone]);
+  }, [isPlayingAnim, animPlayNonce, animTotalDuration, currentStory, brand, showSafeZone, bypassFilters]);
 
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>): PointerCoord => {
     const canvas = canvasRef.current!;

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bell,
   BookmarkPlus,
@@ -7,8 +7,10 @@ import {
   Check,
   Clock,
   Eraser,
+  Eye,
   FileDown,
   FileUp,
+  Film,
   HelpCircle,
   LayoutGrid,
   Link2,
@@ -17,6 +19,7 @@ import {
   Palette,
   Plus,
   RotateCcw,
+  Sliders,
   Sparkles,
   SquareStack,
   Stamp,
@@ -34,9 +37,12 @@ import { assetStore } from '../../storage/indexedDB';
 import { useStudio } from '../../store/useStudioStore';
 import {
   BrushStyle,
+  GoboBlendMode,
   GoboType,
+  GrainStyle,
   GridPreset,
   ImageShape,
+  LightLeakStyle,
   StoryFrameType,
   WidgetTheme,
   WidgetType,
@@ -568,7 +574,7 @@ export const FotosGradesTab: React.FC = () => {
   );
 };
 
-// ==================== TAB 3: FILTROS PRO, GOBOS & EFEITOS 60FPS ====================
+// ==================== TAB 3: FILTROS PRO, GOBOS & GRANULADO 60FPS ====================
 const FILTER_CATEGORIES: Array<'Todos' | FilterCategory> = [
   'Todos',
   'Aesthetic',
@@ -585,10 +591,13 @@ const GOBO_OPTIONS: Array<{ id: GoboType; label: string }> = [
   { id: 'palmeira', label: 'Palmeira' },
   { id: 'folhas', label: 'Folhas' },
   { id: 'monstera', label: 'Monstera' },
+  { id: 'eucalipto', label: 'Eucalipto' },
   { id: 'janela', label: 'Janela' },
   { id: 'arco', label: 'Arco Solar' },
   { id: 'grades', label: 'Grade Loft' },
   { id: 'diagonal', label: 'Raio Solar' },
+  { id: 'prisma', label: 'Prisma' },
+  { id: 'cortina', label: 'Cortina' },
   { id: 'spotlight', label: 'Spotlight' },
 ];
 
@@ -600,17 +609,67 @@ const GOBO_TONES: Array<{ color: string; label: string }> = [
   { color: '#1B3A24', label: 'Botânico' },
 ];
 
+const GOBO_BLENDS: Array<{ id: GoboBlendMode; label: string }> = [
+  { id: 'multiply', label: 'Multiply' },
+  { id: 'source-over', label: 'Normal' },
+  { id: 'soft-light', label: 'Soft Light' },
+  { id: 'overlay', label: 'Overlay' },
+];
+
+const GRAIN_STYLES: Array<{ id: GrainStyle; label: string }> = [
+  { id: 'mono', label: 'Mono 35mm' },
+  { id: 'color', label: 'Colorido' },
+  { id: 'soft', label: 'Fino Suave' },
+];
+
+const LIGHT_LEAK_STYLES: Array<{ id: LightLeakStyle; label: string; dot: string }> = [
+  { id: 'warm', label: 'Quente', dot: '#FB923C' },
+  { id: 'prism', label: 'Prisma', dot: '#38BDF8' },
+  { id: 'rose', label: 'Rosé', dot: '#FF6B8B' },
+  { id: 'vintage', label: 'Vintage', dot: '#EA580C' },
+];
+
+type FiltrosSubTab = 'presets' | 'ajustes' | 'gobo' | 'filme';
+
 export const FiltrosTab: React.FC = () => {
-  const { currentStory, updateCurrentStory, commitHistory, showToast } = useStudio();
+  const { currentStory, updateCurrentStory, commitHistory, showToast, bypassFilters, setBypassFilters } = useStudio();
+  const [subTab, setSubTab] = useState<FiltrosSubTab>('presets');
   const [filterCat, setFilterCat] = useState<'Todos' | FilterCategory>('Todos');
+
   const f = currentStory.filter;
   const gobo = currentStory.gobo;
   const fx = currentStory.effects;
+
+  // Ensure bypass preview never stays stuck if user switches tabs or unmounts
+  useEffect(() => {
+    return () => setBypassFilters(false);
+  }, [setBypassFilters]);
 
   const visiblePresets =
     filterCat === 'Todos'
       ? FILTER_PRESETS
       : FILTER_PRESETS.filter((p) => p.id === 'original' || p.category === filterCat);
+
+  const hasFineMods =
+    f.brightness !== 100 ||
+    f.contrast !== 100 ||
+    f.saturation !== 100 ||
+    f.temperature !== 0 ||
+    (f.tintShift ?? 0) !== 0 ||
+    (f.fade ?? 0) > 0 ||
+    (f.clarity ?? 0) > 0 ||
+    (f.splitTone ?? 0) !== 0 ||
+    f.vignette > 0 ||
+    f.scrimTop > 0 ||
+    f.scrimBottom > 0;
+
+  const hasGoboActive = gobo.type !== 'none' && gobo.opacity > 0;
+  const hasFilmActive =
+    (fx.grain && fx.grainAmount > 0) ||
+    (fx.lightLeak && fx.lightLeakAmount > 0) ||
+    (fx.softBloom && fx.softBloomAmount > 0) ||
+    (Boolean(fx.filmDust) && (fx.filmDustAmount ?? 50) > 0) ||
+    Boolean(currentStory.frame && currentStory.frame !== 'none');
 
   const setFilter = (patch: Partial<typeof f>, commit = false) => {
     updateCurrentStory((s) => ({ ...s, filter: { ...s.filter, ...patch } }), commit);
@@ -622,6 +681,26 @@ export const FiltrosTab: React.FC = () => {
 
   const setFx = (patch: Partial<typeof fx>, commit = false) => {
     updateCurrentStory((s) => ({ ...s, effects: { ...s.effects, ...patch } }), commit);
+  };
+
+  const resetFineOnly = () => {
+    setFilter(
+      {
+        brightness: 100,
+        contrast: 100,
+        saturation: 100,
+        temperature: 0,
+        tintShift: 0,
+        fade: 0,
+        clarity: 0,
+        splitTone: 0,
+        vignette: 0,
+        scrimTop: 0,
+        scrimBottom: 0,
+      },
+      true
+    );
+    showToast('Ajustes finos zerados');
   };
 
   const resetAll = () => {
@@ -636,352 +715,783 @@ export const FiltrosTab: React.FC = () => {
           contrast: 100,
           saturation: 100,
           temperature: 0,
+          tintShift: 0,
+          fade: 0,
+          clarity: 0,
+          splitTone: 0,
           vignette: 0,
           scrimTop: 0,
           scrimBottom: 0,
         },
-        gobo: { type: 'none', opacity: 45, blur: 18, rotation: -14, color: '#000000' },
-        effects: { grain: false, grainAmount: 50, lightLeak: false, lightLeakAmount: 65, softBloom: false, softBloomAmount: 50 },
+        gobo: {
+          type: 'none',
+          opacity: 45,
+          blur: 18,
+          rotation: -14,
+          color: '#000000',
+          scale: 100,
+          offsetX: 0,
+          offsetY: 0,
+          blend: 'multiply',
+        },
+        effects: {
+          grain: false,
+          grainAmount: 45,
+          grainSize: 1.25,
+          grainType: 'mono',
+          lightLeak: false,
+          lightLeakAmount: 65,
+          lightLeakStyle: 'warm',
+          softBloom: false,
+          softBloomAmount: 50,
+          filmDust: false,
+          filmDustAmount: 45,
+        },
       }),
       true
     );
     showToast('Filtros, sombras e efeitos resetados');
   };
 
+  const applyQuickRecipe = (recipe: 'analog35' | 'sunsetGobo' | 'cleanEditorial' | 'cinemaNight') => {
+    if (recipe === 'analog35') {
+      updateCurrentStory(
+        (s) => ({
+          ...s,
+          filter: { ...s.filter, preset: 'kodak-gold', intensity: 88, fade: 22, temperature: 12, vignette: 18 },
+          gobo: { ...s.gobo, type: 'persiana', opacity: 32, blur: 22, rotation: -18, scale: 105, blend: 'multiply', color: '#3B2314' },
+          effects: { ...s.effects, grain: true, grainAmount: 55, grainSize: 1.4, grainType: 'color', filmDust: true, filmDustAmount: 38, lightLeak: true, lightLeakAmount: 42, lightLeakStyle: 'warm' },
+        }),
+        true
+      );
+      showToast('Look "Analógico 35mm" aplicado!');
+    } else if (recipe === 'sunsetGobo') {
+      updateCurrentStory(
+        (s) => ({
+          ...s,
+          filter: { ...s.filter, preset: 'golden', intensity: 82, temperature: 24, fade: 10, splitTone: 25 },
+          gobo: { ...s.gobo, type: 'palmeira', opacity: 44, blur: 18, rotation: -12, scale: 112, blend: 'multiply', color: '#3B2314' },
+          effects: { ...s.effects, grain: true, grainAmount: 28, grainSize: 1.1, grainType: 'soft', softBloom: true, softBloomAmount: 38, lightLeak: false },
+        }),
+        true
+      );
+      showToast('Look "Luz de Tarde" aplicado!');
+    } else if (recipe === 'cleanEditorial') {
+      updateCurrentStory(
+        (s) => ({
+          ...s,
+          filter: { ...s.filter, preset: 'studio-clean', intensity: 90, clarity: 24, fade: 8, temperature: 4, vignette: 8 },
+          gobo: { ...s.gobo, type: 'arco', opacity: 26, blur: 26, rotation: 0, scale: 108, blend: 'soft-light', color: '#0F172A' },
+          effects: { ...s.effects, grain: true, grainAmount: 20, grainSize: 1.0, grainType: 'soft', softBloom: false, lightLeak: false, filmDust: false },
+        }),
+        true
+      );
+      showToast('Look "Editorial Clean" aplicado!');
+    } else {
+      updateCurrentStory(
+        (s) => ({
+          ...s,
+          filter: { ...s.filter, preset: 'cinestill', intensity: 92, clarity: 28, splitTone: -26, vignette: 32, fade: 14 },
+          gobo: { ...s.gobo, type: 'veneziana', opacity: 40, blur: 14, rotation: -24, scale: 100, blend: 'multiply', color: '#0F172A' },
+          effects: { ...s.effects, grain: true, grainAmount: 50, grainSize: 1.35, grainType: 'mono', lightLeak: true, lightLeakAmount: 36, lightLeakStyle: 'prism', softBloom: true, softBloomAmount: 28 },
+        }),
+        true
+      );
+      showToast('Look "Noite Cinema" aplicado!');
+    }
+  };
+
   return (
-    <div className="space-y-4 text-xs">
-      <div className="flex items-center justify-between">
+    <div className="space-y-3.5 text-xs">
+      {/* Header + Before/After Hold Comparison + Reset */}
+      <div className="flex items-center justify-between gap-2">
         <span className="font-bold text-slate-200">{FILTER_PRESETS.length} Filtros Pro</span>
-        <button
-          type="button"
-          onClick={resetAll}
-          className="text-[11px] font-semibold text-[#FF6B8B] hover:underline flex items-center gap-1"
-        >
-          <RotateCcw className="w-3 h-3" /> Resetar
-        </button>
-      </div>
-
-      {/* Real 0-100% Preset Intensity */}
-      <div>
-        <div className="flex justify-between text-slate-400 mb-1">
-          <span>Intensidade Real do Preset</span>
-          <span className="font-mono tabular-nums text-white">{f.intensity}%</span>
-        </div>
-        <input
-          type="range"
-          min={0}
-          max={100}
-          value={f.intensity}
-          onChange={(e) => setFilter({ intensity: Number(e.target.value) })}
-          onMouseUp={commitHistory}
-          className="studio-slider"
-        />
-      </div>
-
-      {/* Filter Category Tabs */}
-      <div className="flex flex-wrap gap-1">
-        {FILTER_CATEGORIES.map((cat) => (
+        <div className="flex items-center gap-2">
           <button
-            key={cat}
             type="button"
-            onClick={() => setFilterCat(cat)}
-            className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition whitespace-nowrap ${
-              filterCat === cat
-                ? 'bg-[#845EF7] text-white'
-                : 'bg-[#0B1020] text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+            onPointerDown={() => setBypassFilters(true)}
+            onPointerUp={() => setBypassFilters(false)}
+            onPointerLeave={() => setBypassFilters(false)}
+            onPointerCancel={() => setBypassFilters(false)}
+            title="Segure para comparar com o original sem filtros"
+            className={`px-2 py-1 rounded-lg border text-[10.5px] font-semibold flex items-center gap-1 select-none transition ${
+              bypassFilters
+                ? 'bg-[#845EF7] border-[#845EF7] text-white'
+                : 'bg-[#0B1020] border-white/10 text-slate-300 hover:bg-slate-800'
             }`}
           >
-            {cat}
+            <Eye className="w-3 h-3" />
+            {bypassFilters ? 'Original' : 'Segurar: Antes'}
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={resetAll}
+            className="text-[11px] font-semibold text-[#FF6B8B] hover:underline flex items-center gap-1"
+          >
+            <RotateCcw className="w-3 h-3" /> Resetar
+          </button>
+        </div>
       </div>
 
-      {/* Presets Grid */}
-      <div className="grid grid-cols-2 gap-1.5">
-        {visiblePresets.map((p) => {
-          const active = f.preset === p.id;
+      {/* Segmented Sub-Tabs for Clean Pro Workflow */}
+      <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#0B1020] border border-white/10">
+        {(
+          [
+            { id: 'presets', label: 'Presets', icon: <Wand2 className="w-3 h-3" />, activeDot: f.preset !== 'original' },
+            { id: 'ajustes', label: 'Cor', icon: <Sliders className="w-3 h-3" />, activeDot: hasFineMods },
+            { id: 'gobo', label: 'Gobo', icon: <Sun className="w-3 h-3" />, activeDot: hasGoboActive },
+            { id: 'filme', label: 'Filme', icon: <Film className="w-3 h-3" />, activeDot: hasFilmActive },
+          ] as Array<{ id: FiltrosSubTab; label: string; icon: React.ReactNode; activeDot: boolean }>
+        ).map((tab) => {
+          const isCurrent = subTab === tab.id;
           return (
             <button
-              key={p.id}
+              key={tab.id}
               type="button"
-              onClick={() => setFilter({ preset: p.id }, true)}
-              className={`p-2 rounded-xl border text-left flex items-center gap-2 font-semibold transition ${
-                active
-                  ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
-                  : 'bg-[#0B1020] border-white/10 text-slate-300 hover:bg-slate-800'
+              onClick={() => setSubTab(tab.id)}
+              className={`relative py-1.5 px-1.5 rounded-lg text-[10.5px] font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                isCurrent ? 'bg-[#845EF7] text-white shadow' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/70'
               }`}
             >
-              <span
-                className="w-4 h-4 rounded-md shrink-0 border border-white/20"
-                style={{ backgroundColor: p.dot }}
-              />
-              <span className="truncate">{p.name}</span>
+              {tab.icon}
+              <span>{tab.label}</span>
+              {tab.activeDot && !isCurrent && (
+                <span className="w-1.5 h-1.5 rounded-full bg-[#FF6B8B] shrink-0" />
+              )}
             </button>
           );
         })}
       </div>
 
-      {/* Fine Adjustments + Temperature + Reading Scrims */}
-      <div className="border-t border-white/10 pt-3.5 space-y-2.5">
-        <span className="font-bold text-slate-200 block">Ajustes Finos & Scrims de Leitura</span>
-        {(
-          [
-            { key: 'brightness', label: 'Brilho', min: 50, max: 150, suf: '%' },
-            { key: 'contrast', label: 'Contraste', min: 50, max: 150, suf: '%' },
-            { key: 'saturation', label: 'Saturação', min: 0, max: 200, suf: '%' },
-            { key: 'temperature', label: 'Temperatura (Frio / Quente)', min: -100, max: 100, suf: '' },
-            { key: 'vignette', label: 'Vinheta', min: 0, max: 100, suf: '%' },
-            { key: 'scrimTop', label: 'Scrim Superior (Leitura)', min: 0, max: 100, suf: '%' },
-            { key: 'scrimBottom', label: 'Scrim Inferior (Leitura)', min: 0, max: 100, suf: '%' },
-          ] as const
-        ).map((sl) => (
-          <div key={sl.key}>
-            <div className="flex justify-between text-slate-400 mb-1">
-              <span>{sl.label}</span>
-              <span className="font-mono tabular-nums text-white">
-                {f[sl.key]}
-                {sl.suf}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={sl.min}
-              max={sl.max}
-              value={f[sl.key]}
-              onChange={(e) => setFilter({ [sl.key]: Number(e.target.value) })}
-              onMouseUp={commitHistory}
-              className="studio-slider"
-            />
-          </div>
-        ))}
-      </div>
-
-      {/* Sombras Gobo */}
-      <div className="border-t border-white/10 pt-3.5 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="font-bold text-slate-200">Sombras Gobo (Luz Natural)</span>
-          <span className="text-[10.5px] text-slate-400">{GOBO_OPTIONS.length - 1} estilos</span>
-        </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {GOBO_OPTIONS.map((gb) => (
-            <button
-              key={gb.id}
-              type="button"
-              onClick={() => setGobo({ type: gb.id }, true)}
-              className={`py-1.5 px-2 rounded-lg text-[10.5px] font-semibold transition truncate ${
-                gobo.type === gb.id ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              {gb.label}
-            </button>
-          ))}
-        </div>
-
-        {gobo.type !== 'none' && (
-          <div className="space-y-2.5 pt-1">
-            {/* Gobo Shadow Tone Swatches */}
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-400">Tom da Sombra</span>
-              <div className="flex items-center gap-1.5">
-                {GOBO_TONES.map((t) => {
-                  const active = (gobo.color || '#000000').toLowerCase() === t.color.toLowerCase();
-                  return (
-                    <button
-                      key={t.color}
-                      type="button"
-                      title={t.label}
-                      onClick={() => setGobo({ color: t.color }, true)}
-                      className={`w-5 h-5 rounded-md border transition ${
-                        active ? 'border-[#845EF7] scale-110 ring-1 ring-[#845EF7]' : 'border-white/25 hover:scale-105'
-                      }`}
-                      style={{ backgroundColor: t.color }}
-                    />
-                  );
-                })}
-                <input
-                  type="color"
-                  value={gobo.color || '#000000'}
-                  onChange={(e) => setGobo({ color: e.target.value })}
-                  onBlur={commitHistory}
-                  title="Cor personalizada da sombra"
-                  className="w-6 h-6 rounded-md bg-transparent border border-white/20 cursor-pointer"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <div className="flex justify-between text-slate-400 mb-1">
-                  <span>Opac.</span>
-                  <span className="font-mono tabular-nums text-white">{gobo.opacity}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={5}
-                  max={100}
-                  value={gobo.opacity}
-                  onChange={(e) => setGobo({ opacity: Number(e.target.value) })}
-                  onMouseUp={commitHistory}
-                  className="studio-slider"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-slate-400 mb-1">
-                  <span>Blur</span>
-                  <span className="font-mono tabular-nums text-white">{gobo.blur}px</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={50}
-                  value={gobo.blur}
-                  onChange={(e) => setGobo({ blur: Number(e.target.value) })}
-                  onMouseUp={commitHistory}
-                  className="studio-slider"
-                />
-              </div>
-              <div>
-                <div className="flex justify-between text-slate-400 mb-1">
-                  <span>Ângulo</span>
-                  <span className="font-mono tabular-nums text-white">{gobo.rotation}°</span>
-                </div>
-                <input
-                  type="range"
-                  min={-180}
-                  max={180}
-                  value={gobo.rotation}
-                  onChange={(e) => setGobo({ rotation: Number(e.target.value) })}
-                  onMouseUp={commitHistory}
-                  className="studio-slider"
-                />
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Analog Effects: 60fps Film Grain, Light Leaks, Soft Bloom */}
-      <div className="border-t border-white/10 pt-3.5 space-y-2.5">
-        <span className="font-bold text-slate-200 block">Efeitos Analógicos (60fps)</span>
-        <div className="grid grid-cols-3 gap-1.5">
-          <button
-            type="button"
-            onClick={() => setFx({ grain: !fx.grain }, true)}
-            className={`py-2 px-2 rounded-xl border font-semibold text-[11px] flex items-center justify-center gap-1 transition ${
-              fx.grain ? 'bg-[#845EF7]/25 border-[#845EF7] text-white' : 'bg-slate-800 border-white/10 text-slate-300'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-purple-300" />
-            Film Grain
-          </button>
-          <button
-            type="button"
-            onClick={() => setFx({ lightLeak: !fx.lightLeak }, true)}
-            className={`py-2 px-2 rounded-xl border font-semibold text-[11px] flex items-center justify-center gap-1 transition ${
-              fx.lightLeak
-                ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
-                : 'bg-slate-800 border-white/10 text-slate-300'
-            }`}
-          >
-            <Sun className="w-3.5 h-3.5 text-amber-400" />
-            Light Leak
-          </button>
-          <button
-            type="button"
-            onClick={() => setFx({ softBloom: !fx.softBloom }, true)}
-            className={`py-2 px-2 rounded-xl border font-semibold text-[11px] flex items-center justify-center gap-1 transition ${
-              fx.softBloom
-                ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
-                : 'bg-slate-800 border-white/10 text-slate-300'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[#FF6B8B]" />
-            Soft Bloom
-          </button>
-        </div>
-
-        {fx.grain && (
+      {/* ==================== SUB-TAB 1: PRESETS PRO (32) ==================== */}
+      {subTab === 'presets' && (
+        <div className="space-y-3.5">
+          {/* Real 0-100% Preset Intensity */}
           <div>
             <div className="flex justify-between text-slate-400 mb-1">
-              <span>Intensidade do Grão</span>
-              <span className="font-mono tabular-nums text-white">{fx.grainAmount}%</span>
+              <span>Intensidade Real do Preset</span>
+              <span className="font-mono tabular-nums text-white">{f.intensity}%</span>
             </div>
             <input
               type="range"
-              min={10}
+              min={0}
               max={100}
-              value={fx.grainAmount}
-              onChange={(e) => setFx({ grainAmount: Number(e.target.value) })}
+              value={f.intensity}
+              onChange={(e) => setFilter({ intensity: Number(e.target.value) })}
               onMouseUp={commitHistory}
+              onTouchEnd={commitHistory}
               className="studio-slider"
             />
           </div>
-        )}
-        {fx.lightLeak && (
-          <div>
-            <div className="flex justify-between text-slate-400 mb-1">
-              <span>Intensidade Light Leak</span>
-              <span className="font-mono tabular-nums text-white">{fx.lightLeakAmount}%</span>
-            </div>
-            <input
-              type="range"
-              min={10}
-              max={100}
-              value={fx.lightLeakAmount}
-              onChange={(e) => setFx({ lightLeakAmount: Number(e.target.value) })}
-              onMouseUp={commitHistory}
-              className="studio-slider"
-            />
-          </div>
-        )}
-        {fx.softBloom && (
-          <div>
-            <div className="flex justify-between text-slate-400 mb-1">
-              <span>Intensidade Soft Bloom</span>
-              <span className="font-mono tabular-nums text-white">{fx.softBloomAmount}%</span>
-            </div>
-            <input
-              type="range"
-              min={10}
-              max={100}
-              value={fx.softBloomAmount}
-              onChange={(e) => setFx({ softBloomAmount: Number(e.target.value) })}
-              onMouseUp={commitHistory}
-              className="studio-slider"
-            />
-          </div>
-        )}
-      </div>
 
-      {/* Molduras de Story (Story Frames) */}
-      <div className="border-t border-white/10 pt-3.5 space-y-2">
-        <span className="font-bold text-slate-200 block">Molduras de Story (1-Clique)</span>
-        <div className="grid grid-cols-5 gap-1">
-          {(
-            [
-              { id: 'none', label: 'Sem' },
-              { id: 'viewfinder', label: 'REC' },
-              { id: 'film35mm', label: '35mm' },
-              { id: 'editorial', label: 'Editorial' },
-              { id: 'polaroid-frame', label: 'Polaroid' },
-            ] as Array<{ id: StoryFrameType; label: string }>
-          ).map((fr) => {
-            const active = (currentStory.frame || 'none') === fr.id;
-            return (
+          {/* Filter Category Tabs */}
+          <div className="flex flex-wrap gap-1">
+            {FILTER_CATEGORIES.map((cat) => (
               <button
-                key={fr.id}
+                key={cat}
                 type="button"
-                onClick={() => updateCurrentStory((s) => ({ ...s, frame: fr.id }), true)}
-                className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition ${
-                  active ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                onClick={() => setFilterCat(cat)}
+                className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition whitespace-nowrap ${
+                  filterCat === cat
+                    ? 'bg-[#845EF7] text-white'
+                    : 'bg-[#0B1020] text-slate-400 hover:text-slate-200 hover:bg-slate-800'
                 }`}
               >
-                {fr.label}
+                {cat}
               </button>
-            );
-          })}
+            ))}
+          </div>
+
+          {/* Presets Grid */}
+          <div className="grid grid-cols-2 gap-1.5">
+            {visiblePresets.map((p) => {
+              const active = f.preset === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setFilter({ preset: p.id }, true)}
+                  className={`p-2 rounded-xl border text-left flex items-center gap-2 font-semibold transition ${
+                    active
+                      ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
+                      : 'bg-[#0B1020] border-white/10 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <span
+                    className="w-4 h-4 rounded-md shrink-0 border border-white/20"
+                    style={{ backgroundColor: p.dot }}
+                  />
+                  <span className="truncate">{p.name}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* One-Click Pro Recipes (Preset + Gobo + Grain Combo) */}
+          <div className="border-t border-white/10 pt-3 space-y-2">
+            <span className="font-bold text-slate-200 block">Combos Pro (Filtro + Gobo + Filme)</span>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyQuickRecipe('analog35')}
+                className="p-2 rounded-xl bg-[#0B1020] border border-white/10 hover:border-amber-400/50 text-left transition"
+              >
+                <span className="block font-bold text-amber-300 text-[11px]">Analógico 35mm</span>
+                <span className="block text-[10px] text-slate-400 truncate">Kodak Gold · Persiana · Grão</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickRecipe('sunsetGobo')}
+                className="p-2 rounded-xl bg-[#0B1020] border border-white/10 hover:border-orange-400/50 text-left transition"
+              >
+                <span className="block font-bold text-orange-300 text-[11px]">Luz de Tarde</span>
+                <span className="block text-[10px] text-slate-400 truncate">Golden · Palmeira · Bloom</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickRecipe('cleanEditorial')}
+                className="p-2 rounded-xl bg-[#0B1020] border border-white/10 hover:border-slate-300/50 text-left transition"
+              >
+                <span className="block font-bold text-slate-100 text-[11px]">Editorial Clean</span>
+                <span className="block text-[10px] text-slate-400 truncate">Studio Pro · Arco · Fino</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickRecipe('cinemaNight')}
+                className="p-2 rounded-xl bg-[#0B1020] border border-white/10 hover:border-cyan-400/50 text-left transition"
+              >
+                <span className="block font-bold text-cyan-300 text-[11px]">Noite Cinema</span>
+                <span className="block text-[10px] text-slate-400 truncate">CineStill · Veneziana · Prisma</span>
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* ==================== SUB-TAB 2: AJUSTES FINOS PRO & SCRIMS ==================== */}
+      {subTab === 'ajustes' && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-slate-200">Color Grading & Leitura</span>
+            {hasFineMods && (
+              <button
+                type="button"
+                onClick={resetFineOnly}
+                className="text-[10.5px] font-semibold text-slate-400 hover:text-white"
+              >
+                Zerar cor
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            {(
+              [
+                { key: 'brightness', label: 'Brilho', min: 50, max: 150, def: 100, suf: '%' },
+                { key: 'contrast', label: 'Contraste', min: 50, max: 150, def: 100, suf: '%' },
+                { key: 'saturation', label: 'Saturação', min: 0, max: 200, def: 100, suf: '%' },
+                { key: 'clarity', label: 'Claridade (Presença)', min: 0, max: 100, def: 0, suf: '%' },
+                { key: 'temperature', label: 'Temperatura (Frio / Quente)', min: -100, max: 100, def: 0, suf: '' },
+                { key: 'tintShift', label: 'Matiz (Verde / Magenta)', min: -100, max: 100, def: 0, suf: '' },
+                { key: 'fade', label: 'Matte Fade (Pretos Lavados)', min: 0, max: 100, def: 0, suf: '%' },
+                { key: 'splitTone', label: 'Split-Tone (Ciano / Âmbar)', min: -100, max: 100, def: 0, suf: '' },
+              ] as const
+            ).map((sl) => {
+              const val = f[sl.key] ?? sl.def;
+              return (
+                <div key={sl.key}>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>{sl.label}</span>
+                    <button
+                      type="button"
+                      title="Clique para resetar este controle"
+                      onClick={() => setFilter({ [sl.key]: sl.def }, true)}
+                      className={`font-mono tabular-nums transition ${
+                        val !== sl.def ? 'text-[#A78BFA] hover:text-white' : 'text-slate-400'
+                      }`}
+                    >
+                      {val > 0 && sl.min < 0 ? `+${val}` : val}
+                      {sl.suf}
+                    </button>
+                  </div>
+                  <input
+                    type="range"
+                    min={sl.min}
+                    max={sl.max}
+                    value={val}
+                    onChange={(e) => setFilter({ [sl.key]: Number(e.target.value) })}
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="border-t border-white/10 pt-3 space-y-2.5">
+            <span className="font-bold text-slate-200 block">Vinheta & Scrims de Leitura</span>
+            {(
+              [
+                { key: 'vignette', label: 'Vinheta Cinematográfica', min: 0, max: 100, def: 0, suf: '%' },
+                { key: 'scrimTop', label: 'Scrim Superior (Texto Topo)', min: 0, max: 100, def: 0, suf: '%' },
+                { key: 'scrimBottom', label: 'Scrim Inferior (Texto Base)', min: 0, max: 100, def: 0, suf: '%' },
+              ] as const
+            ).map((sl) => {
+              const val = f[sl.key] ?? sl.def;
+              return (
+                <div key={sl.key}>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>{sl.label}</span>
+                    <span className="font-mono tabular-nums text-white">
+                      {val}
+                      {sl.suf}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={sl.min}
+                    max={sl.max}
+                    value={val}
+                    onChange={(e) => setFilter({ [sl.key]: Number(e.target.value) })}
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== SUB-TAB 3: SOMBRAS GOBO EM TEMPO REAL ==================== */}
+      {subTab === 'gobo' && (
+        <div className="space-y-3.5">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-slate-200">Sombras Gobo (Luz Natural)</span>
+            <span className="text-[10.5px] font-mono tabular-nums text-slate-400">{GOBO_OPTIONS.length - 1} padrões</span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5">
+            {GOBO_OPTIONS.map((gb) => (
+              <button
+                key={gb.id}
+                type="button"
+                onClick={() => setGobo({ type: gb.id }, true)}
+                className={`py-1.5 px-2 rounded-lg text-[10.5px] font-semibold transition truncate ${
+                  gobo.type === gb.id ? 'bg-[#845EF7] text-white' : 'bg-[#0B1020] border border-white/10 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                {gb.label}
+              </button>
+            ))}
+          </div>
+
+          {gobo.type === 'none' ? (
+            <div className="p-3 rounded-xl bg-[#0B1020] border border-white/10 text-slate-400 text-[11px] leading-relaxed">
+              Escolha um padrão de sombra acima (como <span className="text-slate-200 font-semibold">Persiana</span>, <span className="text-slate-200 font-semibold">Eucalipto</span> ou <span className="text-slate-200 font-semibold">Prisma</span>) para ajustar opacidade, blur, ângulo, escala, posição e mesclagem em tempo real.
+            </div>
+          ) : (
+            <div className="space-y-3 pt-1 border-t border-white/10">
+              {/* Shadow Tone Swatches + Custom Color */}
+              <div className="flex items-center justify-between gap-2 pt-2">
+                <span className="text-slate-400">Tom da Sombra</span>
+                <div className="flex items-center gap-1.5">
+                  {GOBO_TONES.map((t) => {
+                    const active = (gobo.color || '#000000').toLowerCase() === t.color.toLowerCase();
+                    return (
+                      <button
+                        key={t.color}
+                        type="button"
+                        title={t.label}
+                        onClick={() => setGobo({ color: t.color }, true)}
+                        className={`w-5 h-5 rounded-md border transition ${
+                          active ? 'border-[#845EF7] scale-110 ring-1 ring-[#845EF7]' : 'border-white/25 hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: t.color }}
+                      />
+                    );
+                  })}
+                  <input
+                    type="color"
+                    value={gobo.color || '#000000'}
+                    onChange={(e) => setGobo({ color: e.target.value })}
+                    onBlur={commitHistory}
+                    title="Cor personalizada da sombra"
+                    className="w-6 h-6 rounded-md bg-transparent border border-white/20 cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {/* Gobo Blend Mode */}
+              <div>
+                <span className="text-slate-400 block mb-1.5">Modo de Mesclagem</span>
+                <div className="grid grid-cols-4 gap-1">
+                  {GOBO_BLENDS.map((bm) => {
+                    const active = (gobo.blend || 'multiply') === bm.id;
+                    return (
+                      <button
+                        key={bm.id}
+                        type="button"
+                        onClick={() => setGobo({ blend: bm.id }, true)}
+                        className={`py-1.5 rounded-lg text-[10px] font-semibold transition ${
+                          active ? 'bg-[#845EF7] text-white' : 'bg-[#0B1020] text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        {bm.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Opacity / Blur / Angle */}
+              <div className="space-y-2.5">
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>Intensidade / Opacidade</span>
+                    <span className="font-mono tabular-nums text-white">{gobo.opacity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={100}
+                    value={gobo.opacity}
+                    onChange={(e) => setGobo({ opacity: Number(e.target.value) })}
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>Suavidade (Blur)</span>
+                    <span className="font-mono tabular-nums text-white">{gobo.blur}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={50}
+                    value={gobo.blur}
+                    onChange={(e) => setGobo({ blur: Number(e.target.value) })}
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-1">
+                      <span>Ângulo</span>
+                      <span className="font-mono tabular-nums text-white">{gobo.rotation}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-180}
+                      max={180}
+                      value={gobo.rotation}
+                      onChange={(e) => setGobo({ rotation: Number(e.target.value) })}
+                      onMouseUp={commitHistory}
+                      onTouchEnd={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-1">
+                      <span>Escala</span>
+                      <span className="font-mono tabular-nums text-white">{gobo.scale ?? 100}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={50}
+                      max={180}
+                      value={gobo.scale ?? 100}
+                      onChange={(e) => setGobo({ scale: Number(e.target.value) })}
+                      onMouseUp={commitHistory}
+                      onTouchEnd={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                </div>
+
+                {/* X / Y Positioning */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-1">
+                      <span>Posição X</span>
+                      <span className="font-mono tabular-nums text-white">{gobo.offsetX ?? 0}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-400}
+                      max={400}
+                      value={gobo.offsetX ?? 0}
+                      onChange={(e) => setGobo({ offsetX: Number(e.target.value) })}
+                      onMouseUp={commitHistory}
+                      onTouchEnd={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-1">
+                      <span>Posição Y</span>
+                      <span className="font-mono tabular-nums text-white">{gobo.offsetY ?? 0}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-400}
+                      max={400}
+                      value={gobo.offsetY ?? 0}
+                      onChange={(e) => setGobo({ offsetY: Number(e.target.value) })}
+                      onMouseUp={commitHistory}
+                      onTouchEnd={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                </div>
+
+                {((gobo.offsetX ?? 0) !== 0 || (gobo.offsetY ?? 0) !== 0 || (gobo.scale ?? 100) !== 100) && (
+                  <button
+                    type="button"
+                    onClick={() => setGobo({ offsetX: 0, offsetY: 0, scale: 100 }, true)}
+                    className="w-full py-1.5 rounded-lg bg-[#0B1020] border border-white/10 text-slate-300 hover:text-white text-[10.5px] font-semibold"
+                  >
+                    Centralizar Posição e Escala
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== SUB-TAB 4: GRANULADO DE FILME (60FPS), LUZES & MOLDURAS ==================== */}
+      {subTab === 'filme' && (
+        <div className="space-y-3.5">
+          {/* Real-Time Film Grain Card */}
+          <div className="p-3 rounded-xl bg-[#0B1020] border border-white/10 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Film className="w-3.5 h-3.5 text-[#845EF7]" />
+                <span className="font-bold text-slate-100">Granulado de Filme (60fps)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFx({ grain: !fx.grain, grainAmount: fx.grain ? fx.grainAmount : Math.max(35, fx.grainAmount) }, true)}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition ${
+                  fx.grain ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                {fx.grain ? 'Ativo' : 'Desativado'}
+              </button>
+            </div>
+
+            {/* Grain Emulsion Type */}
+            <div className="grid grid-cols-3 gap-1">
+              {GRAIN_STYLES.map((gs) => {
+                const active = (fx.grainType || 'mono') === gs.id;
+                return (
+                  <button
+                    key={gs.id}
+                    type="button"
+                    onClick={() => setFx({ grain: true, grainType: gs.id, grainAmount: fx.grainAmount || 45 }, true)}
+                    className={`py-1.5 rounded-lg text-[10px] font-semibold transition ${
+                      active && fx.grain
+                        ? 'bg-[#845EF7] text-white'
+                        : active
+                          ? 'bg-slate-800 border border-[#845EF7]/50 text-slate-200'
+                          : 'bg-[#131A2E] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {gs.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Real-Time Grain Intensity (auto-activates on drag) */}
+            <div>
+              <div className="flex justify-between text-slate-400 mb-1">
+                <span>Intensidade do Grão</span>
+                <span className="font-mono tabular-nums text-white">{fx.grain ? fx.grainAmount : 0}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={fx.grain ? fx.grainAmount : 0}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setFx({ grain: val > 0, grainAmount: val });
+                }}
+                onMouseUp={commitHistory}
+                onTouchEnd={commitHistory}
+                className="studio-slider"
+              />
+            </div>
+
+            {/* Real-Time Grain Size */}
+            <div>
+              <div className="flex justify-between text-slate-400 mb-1">
+                <span>Tamanho do Grão</span>
+                <span className="font-mono tabular-nums text-white">{(fx.grainSize ?? 1.25).toFixed(2)}×</span>
+              </div>
+              <input
+                type="range"
+                min={80}
+                max={300}
+                step={5}
+                value={Math.round((fx.grainSize ?? 1.25) * 100)}
+                onChange={(e) => {
+                  const sz = Number(e.target.value) / 100;
+                  setFx({ grain: true, grainAmount: fx.grain ? fx.grainAmount : 45, grainSize: sz });
+                }}
+                onMouseUp={commitHistory}
+                onTouchEnd={commitHistory}
+                className="studio-slider"
+              />
+            </div>
+          </div>
+
+          {/* Light Leak Studio */}
+          <div className="p-3 rounded-xl bg-[#0B1020] border border-white/10 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+                <span className="font-bold text-slate-100">Light Leak (Vazamento)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFx({ lightLeak: !fx.lightLeak, lightLeakAmount: fx.lightLeak ? fx.lightLeakAmount : Math.max(45, fx.lightLeakAmount) }, true)}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition ${
+                  fx.lightLeak ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                {fx.lightLeak ? 'Ativo' : 'Desativado'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1">
+              {LIGHT_LEAK_STYLES.map((ls) => {
+                const active = (fx.lightLeakStyle || 'warm') === ls.id;
+                return (
+                  <button
+                    key={ls.id}
+                    type="button"
+                    onClick={() => setFx({ lightLeak: true, lightLeakStyle: ls.id, lightLeakAmount: fx.lightLeakAmount || 60 }, true)}
+                    className={`py-1.5 px-1 rounded-lg text-[10px] font-semibold flex items-center justify-center gap-1 transition ${
+                      active && fx.lightLeak
+                        ? 'bg-[#845EF7] text-white'
+                        : 'bg-[#131A2E] text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: ls.dot }} />
+                    <span className="truncate">{ls.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <div className="flex justify-between text-slate-400 mb-1">
+                <span>Intensidade Light Leak</span>
+                <span className="font-mono tabular-nums text-white">{fx.lightLeak ? fx.lightLeakAmount : 0}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={fx.lightLeak ? fx.lightLeakAmount : 0}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setFx({ lightLeak: val > 0, lightLeakAmount: val });
+                }}
+                onMouseUp={commitHistory}
+                onTouchEnd={commitHistory}
+                className="studio-slider"
+              />
+            </div>
+          </div>
+
+          {/* Soft Bloom + Analog Film Dust */}
+          <div className="p-3 rounded-xl bg-[#0B1020] border border-white/10 space-y-2.5">
+            <div>
+              <div className="flex justify-between text-slate-400 mb-1">
+                <span className="flex items-center gap-1 text-slate-200 font-semibold">
+                  <Sparkles className="w-3 h-3 text-[#FF6B8B]" /> Soft Bloom (Halo Suave)
+                </span>
+                <span className="font-mono tabular-nums text-white">{fx.softBloom ? fx.softBloomAmount : 0}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={fx.softBloom ? fx.softBloomAmount : 0}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setFx({ softBloom: val > 0, softBloomAmount: val });
+                }}
+                onMouseUp={commitHistory}
+                onTouchEnd={commitHistory}
+                className="studio-slider"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-slate-400 mb-1">
+                <span className="flex items-center gap-1 text-slate-200 font-semibold">
+                  <Sparkles className="w-3 h-3 text-amber-300" /> Poeira Analógica (Dust)
+                </span>
+                <span className="font-mono tabular-nums text-white">{fx.filmDust ? (fx.filmDustAmount ?? 45) : 0}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={fx.filmDust ? (fx.filmDustAmount ?? 45) : 0}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  setFx({ filmDust: val > 0, filmDustAmount: val });
+                }}
+                onMouseUp={commitHistory}
+                onTouchEnd={commitHistory}
+                className="studio-slider"
+              />
+            </div>
+          </div>
+
+          {/* Molduras de Story (Story Frames) */}
+          <div className="border-t border-white/10 pt-3 space-y-2">
+            <span className="font-bold text-slate-200 block">Molduras de Story (1-Clique)</span>
+            <div className="grid grid-cols-5 gap-1">
+              {(
+                [
+                  { id: 'none', label: 'Sem' },
+                  { id: 'viewfinder', label: 'REC' },
+                  { id: 'film35mm', label: '35mm' },
+                  { id: 'editorial', label: 'Editorial' },
+                  { id: 'polaroid-frame', label: 'Polaroid' },
+                ] as Array<{ id: StoryFrameType; label: string }>
+              ).map((fr) => {
+                const active = (currentStory.frame || 'none') === fr.id;
+                return (
+                  <button
+                    key={fr.id}
+                    type="button"
+                    onClick={() => updateCurrentStory((s) => ({ ...s, frame: fr.id }), true)}
+                    className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition ${
+                      active ? 'bg-[#845EF7] text-white' : 'bg-[#0B1020] border border-white/10 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {fr.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
