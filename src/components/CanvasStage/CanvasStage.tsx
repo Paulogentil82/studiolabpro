@@ -1,0 +1,608 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ClipboardCopy,
+  Download,
+  Magnet,
+  Maximize2,
+  MousePointer2,
+  Paintbrush,
+  Pencil,
+  Pipette,
+  Shield,
+  Signature,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import {
+  CANVAS_H,
+  CANVAS_W,
+  getGridCellRects,
+  renderStoryCanvas,
+  sampleStoryPixelHex,
+} from '../../canvasEngine/renderer';
+import { useStudio } from '../../store/useStudioStore';
+import { BrushLayer, SnapGuides, StudioLayer, ToolMode } from '../../types/studio';
+
+const EMPTY_GUIDES: SnapGuides = {
+  vCenter: false,
+  hCenter: false,
+  safeLeft: false,
+  safeRight: false,
+  safeTop: false,
+  safeBottom: false,
+  label: '',
+};
+
+interface PointerCoord {
+  x: number;
+  y: number;
+}
+
+export const CanvasStage: React.FC = () => {
+  const {
+    currentStory,
+    selectedLayerId,
+    selectedLayer,
+    selectLayer,
+    activeGridCellIdx,
+    setActiveGridCellIdx,
+    toolMode,
+    setToolMode,
+    showSafeZone,
+    setShowSafeZone,
+    zoom,
+    setZoom,
+    brand,
+    brush,
+    assetRevision,
+    updateLayer,
+    addBrushLayer,
+    commitHistory,
+    setQuickEditLayerId,
+    applySampledColor,
+    setActiveTab,
+    exportIsolatedLayerPng,
+  } = useStudio();
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const activeBrushRef = useRef<BrushLayer | null>(null);
+  const brushCursorRef = useRef<{ lastPt: PointerCoord | null; dist: number; charIdx: number }>({
+    lastPt: null,
+    dist: 0,
+    charIdx: 0,
+  });
+
+  const [guides, setGuides] = useState<SnapGuides>(EMPTY_GUIDES);
+  const guidesRef = useRef<SnapGuides>(EMPTY_GUIDES);
+
+  // Pointer & Multitouch state
+  const activePointersRef = useRef<Map<number, PointerCoord>>(new Map());
+  const pinchInitRef = useRef<{
+    dist: number;
+    angle: number;
+    origScale: number;
+    origRot: number;
+    layerId: string;
+  } | null>(null);
+
+  const actionRef = useRef<{
+    type: 'drag' | 'resize' | 'rotate' | 'brush' | null;
+    startPt: PointerCoord;
+    origLayer: StudioLayer | null;
+  }>({ type: null, startPt: { x: 0, y: 0 }, origLayer: null });
+
+  const lastTapRef = useRef<{ time: number; layerId: string | null }>({ time: 0, layerId: null });
+
+  const drawNow = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !currentStory) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    renderStoryCanvas(ctx, currentStory, {
+      isExport: false,
+      selectedLayerId: toolMode === 'select' ? selectedLayerId : null,
+      activeGridCellIdx,
+      showSafeZone,
+      guides: guidesRef.current,
+      activeBrushLayer: activeBrushRef.current,
+      brand,
+    });
+  };
+
+  useEffect(() => {
+    drawNow();
+  });
+
+  // Also re-render on asset hydration revision
+  useEffect(() => {
+    drawNow();
+  }, [assetRevision]);
+
+  const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>): PointerCoord => {
+    const canvas = canvasRef.current!;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) * CANVAS_W) / rect.width,
+      y: ((e.clientY - rect.top) * CANVAS_H) / rect.height,
+    };
+  };
+
+  const toLocal = (pt: PointerCoord, layer: StudioLayer): PointerCoord => {
+    const dx = pt.x - layer.x;
+    const dy = pt.y - layer.y;
+    const rad = -((layer.rotation || 0) * Math.PI) / 180;
+    return {
+      x: dx * Math.cos(rad) - dy * Math.sin(rad),
+      y: dx * Math.sin(rad) + dy * Math.cos(rad),
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const canvas = canvasRef.current;
+    if (!canvas || !currentStory) return;
+    canvas.setPointerCapture(e.pointerId);
+    const pt = getCanvasPoint(e);
+    activePointersRef.current.set(e.pointerId, pt);
+
+    // 2-Finger Pinch-to-Zoom & Rotation on selected layer
+    if (activePointersRef.current.size === 2 && toolMode === 'select' && selectedLayer && !selectedLayer.locked && selectedLayer.type !== 'brush') {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const angle = (Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) * 180) / Math.PI;
+      pinchInitRef.current = {
+        dist,
+        angle,
+        origScale: selectedLayer.scale,
+        origRot: selectedLayer.rotation,
+        layerId: selectedLayer.id,
+      };
+      actionRef.current.type = null;
+      return;
+    }
+
+    // Eyedropper mode
+    if (toolMode === 'eyedropper') {
+      const hex = sampleStoryPixelHex(currentStory, brand, pt.x, pt.y);
+      applySampledColor(hex);
+      return;
+    }
+
+    // Brush draw or curved text brush mode
+    if (toolMode === 'brush-draw' || toolMode === 'brush-text') {
+      actionRef.current = { type: 'brush', startPt: pt, origLayer: null };
+      activeBrushRef.current = {
+        id: `br_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        type: 'brush',
+        name: toolMode === 'brush-text' ? 'Texto Curvo' : 'Traço Pincel',
+        x: 0,
+        y: 0,
+        w: CANVAS_W,
+        h: CANVAS_H,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        mode: toolMode,
+        style: brush.style,
+        color: brush.color,
+        size: brush.size,
+        points: [pt],
+        glyphs: [],
+      };
+      brushCursorRef.current = { lastPt: pt, dist: 0, charIdx: 0 };
+      drawNow();
+      return;
+    }
+
+    // 1. Check handles of currently selected layer first
+    if (selectedLayer && selectedLayer.visible && !selectedLayer.locked && selectedLayer.type !== 'brush') {
+      const loc = toLocal(pt, selectedLayer);
+      const sc = (selectedLayer.scale ?? 100) / 100;
+      const hw = (selectedLayer.w * sc) / 2;
+      const hh = (selectedLayer.h * sc) / 2;
+
+      // Top rotation handle
+      if (Math.hypot(loc.x, loc.y - (-hh - 62)) < 42) {
+        actionRef.current = { type: 'rotate', startPt: pt, origLayer: { ...selectedLayer } };
+        return;
+      }
+
+      // 4 Corner proportional resize handles
+      const corners: Array<[number, number]> = [
+        [-hw, -hh],
+        [hw, -hh],
+        [hw, hh],
+        [-hw, hh],
+      ];
+      if (corners.some(([cx, cy]) => Math.hypot(loc.x - cx, loc.y - cy) < 42)) {
+        actionRef.current = { type: 'resize', startPt: pt, origLayer: { ...selectedLayer } };
+        return;
+      }
+    }
+
+    // 2. Hit-test layers top-to-bottom
+    let hit: StudioLayer | null = null;
+    for (let i = currentStory.layers.length - 1; i >= 0; i--) {
+      const l = currentStory.layers[i];
+      if (!l.visible || l.type === 'brush') continue;
+      const loc = toLocal(pt, l);
+      const sc = (l.scale ?? 100) / 100;
+      if (Math.abs(loc.x) <= (l.w * sc) / 2 + 18 && Math.abs(loc.y) <= (l.h * sc) / 2 + 18) {
+        hit = l;
+        break;
+      }
+    }
+
+    if (hit) {
+      selectLayer(hit.id);
+
+      // If hitting a Grid layer, detect which cell was clicked
+      if (hit.type === 'grid') {
+        const loc = toLocal(pt, hit);
+        const sc = (hit.scale ?? 100) / 100;
+        const unscaledX = loc.x / sc;
+        const unscaledY = loc.y / sc;
+        const rects = getGridCellRects(hit.gridPreset, hit.w, hit.h, hit.gap);
+        const found = rects.find(
+          (r) =>
+            unscaledX >= r.x &&
+            unscaledX <= r.x + r.w &&
+            unscaledY >= r.y &&
+            unscaledY <= r.y + r.h
+        );
+        if (found) setActiveGridCellIdx(found.index);
+      } else {
+        setActiveGridCellIdx(null);
+      }
+
+      // Double-tap / double-click detection -> Quick Edit
+      const now = Date.now();
+      if (lastTapRef.current.layerId === hit.id && now - lastTapRef.current.time < 340) {
+        lastTapRef.current = { time: 0, layerId: null };
+        if (hit.type === 'sticker' || hit.type === 'widget' || (hit.type === 'image' && hit.shape === 'polaroid')) {
+          setQuickEditLayerId(hit.id);
+          return;
+        }
+        if (hit.type === 'grid') {
+          setActiveTab('fotos');
+          return;
+        }
+      } else {
+        lastTapRef.current = { time: now, layerId: hit.id };
+      }
+
+      if (!hit.locked) {
+        actionRef.current = { type: 'drag', startPt: pt, origLayer: { ...hit } };
+      }
+    } else {
+      selectLayer(null);
+      setActiveGridCellIdx(null);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const pt = getCanvasPoint(e);
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, pt);
+    }
+
+    // Handle 2-finger pinch & rotate
+    if (activePointersRef.current.size === 2 && pinchInitRef.current) {
+      e.preventDefault();
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.max(20, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+      const angle = (Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) * 180) / Math.PI;
+      const init = pinchInitRef.current;
+      const nextScale = Math.round(Math.min(250, Math.max(20, init.origScale * (dist / init.dist))));
+      let nextRot = Math.round(init.origRot + (angle - init.angle));
+      nextRot = ((nextRot + 540) % 360) - 180;
+      updateLayer(init.layerId, (l) => ({ ...l, scale: nextScale, rotation: nextRot }));
+      return;
+    }
+
+    const act = actionRef.current;
+    if (!act.type) return;
+    e.preventDefault();
+
+    if (act.type === 'brush' && activeBrushRef.current) {
+      const bLayer = activeBrushRef.current;
+      if (bLayer.mode === 'brush-draw') {
+        bLayer.points.push(pt);
+      } else {
+        const cur = brushCursorRef.current;
+        if (cur.lastPt) {
+          const dx = pt.x - cur.lastPt.x;
+          const dy = pt.y - cur.lastPt.y;
+          const seg = Math.hypot(dx, dy);
+          if (seg >= 2) {
+            const phrase = `${brush.text || 'STORYLAB'}${brush.separator ?? ' • '}`;
+            const ctx = canvasRef.current?.getContext('2d');
+            if (ctx) ctx.font = `700 ${bLayer.size}px "Montserrat", sans-serif`;
+            const angle = Math.atan2(dy, dx);
+            let rem = seg;
+            let cx = cur.lastPt.x;
+            let cy = cur.lastPt.y;
+            const ux = dx / seg;
+            const uy = dy / seg;
+            while (rem > 0) {
+              const ch = phrase[cur.charIdx % phrase.length];
+              const step = Math.max(14, (ctx ? ctx.measureText(ch).width : bLayer.size * 0.65) + 6);
+              if (cur.dist + rem >= step) {
+                const adv = step - cur.dist;
+                cx += ux * adv;
+                cy += uy * adv;
+                rem -= adv;
+                cur.dist = 0;
+                if (ch !== ' ') bLayer.glyphs.push({ ch, x: cx, y: cy, a: angle });
+                cur.charIdx++;
+              } else {
+                cur.dist += rem;
+                rem = 0;
+              }
+            }
+            cur.lastPt = pt;
+          }
+        }
+      }
+      drawNow();
+      return;
+    }
+
+    const orig = act.origLayer;
+    if (!orig) return;
+
+    if (act.type === 'drag') {
+      let nx = orig.x + (pt.x - act.startPt.x);
+      let ny = orig.y + (pt.y - act.startPt.y);
+      const sc = (orig.scale ?? 100) / 100;
+      const hw = (orig.w * sc) / 2;
+      const hh = (orig.h * sc) / 2;
+
+      const snap: SnapGuides = { ...EMPTY_GUIDES };
+      const labels: string[] = [];
+
+      if (Math.abs(nx - CANVAS_W / 2) < 22) {
+        nx = CANVAS_W / 2;
+        snap.vCenter = true;
+        labels.push('540px Centro H');
+      } else if (Math.abs(nx - hw - 90) < 18) {
+        nx = 90 + hw;
+        snap.safeLeft = true;
+        labels.push('Margem Esq.');
+      } else if (Math.abs(nx + hw - (CANVAS_W - 90)) < 18) {
+        nx = CANVAS_W - 90 - hw;
+        snap.safeRight = true;
+        labels.push('Margem Dir.');
+      }
+
+      if (Math.abs(ny - CANVAS_H / 2) < 22) {
+        ny = CANVAS_H / 2;
+        snap.hCenter = true;
+        labels.push('960px Centro V');
+      } else if (Math.abs(ny - hh - 250) < 18) {
+        ny = 250 + hh;
+        snap.safeTop = true;
+        labels.push('Zona Segura Topo');
+      } else if (Math.abs(ny + hh - 1620) < 18) {
+        ny = 1620 - hh;
+        snap.safeBottom = true;
+        labels.push('Zona Segura Base');
+      }
+
+      snap.label = labels.join(' · ');
+      guidesRef.current = snap;
+      setGuides(snap);
+      updateLayer(orig.id, (l) => ({ ...l, x: Math.round(nx), y: Math.round(ny) }));
+    } else if (act.type === 'resize') {
+      const d0 = Math.max(20, Math.hypot(act.startPt.x - orig.x, act.startPt.y - orig.y));
+      const d1 = Math.max(20, Math.hypot(pt.x - orig.x, pt.y - orig.y));
+      const nextScale = Math.round(Math.min(250, Math.max(20, (orig.scale ?? 100) * (d1 / d0))));
+      updateLayer(orig.id, (l) => ({ ...l, scale: nextScale }));
+    } else if (act.type === 'rotate') {
+      let ang = (Math.atan2(pt.y - orig.y, pt.x - orig.x) * 180) / Math.PI + 90;
+      ang = ((ang + 540) % 360) - 180;
+      // Magnetic snap every 45 degrees
+      const snapAngles = [-180, -135, -90, -45, 0, 45, 90, 135, 180];
+      for (const sa of snapAngles) {
+        if (Math.abs(ang - sa) < 4) {
+          ang = sa;
+          break;
+        }
+      }
+      updateLayer(orig.id, (l) => ({ ...l, rotation: Math.round(ang) }));
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+
+    if (pinchInitRef.current && activePointersRef.current.size < 2) {
+      pinchInitRef.current = null;
+      commitHistory();
+    }
+
+    const act = actionRef.current;
+    if (act.type === 'brush' && activeBrushRef.current) {
+      const b = activeBrushRef.current;
+      if (b.points.length > 2 || b.glyphs.length > 0) {
+        addBrushLayer(b);
+      }
+      activeBrushRef.current = null;
+    } else if (act.type === 'drag' || act.type === 'resize' || act.type === 'rotate') {
+      commitHistory();
+    }
+
+    actionRef.current = { type: null, startPt: { x: 0, y: 0 }, origLayer: null };
+    guidesRef.current = EMPTY_GUIDES;
+    setGuides(EMPTY_GUIDES);
+    drawNow();
+  };
+
+  const modes: Array<{ id: ToolMode; label: string; icon: React.ReactNode }> = [
+    { id: 'select', label: 'Selecionar', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
+    { id: 'eyedropper', label: 'Conta-Gotas', icon: <Pipette className="w-3.5 h-3.5" /> },
+    { id: 'brush-draw', label: 'Pincel Traço', icon: <Paintbrush className="w-3.5 h-3.5" /> },
+    { id: 'brush-text', label: 'Texto Curvo', icon: <Signature className="w-3.5 h-3.5" /> },
+  ];
+
+  const cursorClass =
+    toolMode === 'select'
+      ? 'cursor-default'
+      : toolMode === 'eyedropper'
+      ? 'cursor-crosshair'
+      : 'cursor-crosshair';
+
+  return (
+    <section className="flex-1 flex flex-col items-center justify-between gap-2 min-w-0 min-h-0 relative py-1">
+      {/* Top Canvas Mode Toolbar */}
+      <div className="studio-panel rounded-full px-1.5 py-1 flex items-center gap-1 shadow-xl max-w-full overflow-x-auto shrink-0">
+        {modes.map((m) => {
+          const active = toolMode === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setToolMode(m.id)}
+              className={`px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
+                active
+                  ? 'accent-grad text-white shadow'
+                  : 'text-slate-300 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {m.icon}
+              <span className="hidden sm:inline">{m.label}</span>
+            </button>
+          );
+        })}
+
+        <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
+
+        <button
+          type="button"
+          onClick={() => setShowSafeZone(!showSafeZone)}
+          className={`px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
+            showSafeZone
+              ? 'bg-[#FF6B8B]/25 text-[#FF6B8B] border border-[#FF6B8B]/50'
+              : 'text-slate-300 hover:text-white hover:bg-white/10'
+          }`}
+          title="Alternar sobreposição da Zona Segura do Instagram"
+        >
+          <Shield className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Zona Segura IG</span>
+        </button>
+      </div>
+
+      {/* Snap Magnetic Feedback */}
+      {guides.label && (
+        <div className="absolute top-14 z-30 px-3 py-1 rounded-full bg-[#845EF7] text-white text-[11px] font-bold shadow-lg flex items-center gap-1.5 pointer-events-none">
+          <Magnet className="w-3 h-3" />
+          <span>{guides.label}</span>
+        </div>
+      )}
+
+      {/* Eyedropper Helper Banner */}
+      {toolMode === 'eyedropper' && (
+        <div className="absolute top-14 z-30 px-3.5 py-1.5 rounded-full bg-[#131A2E] border border-[#845EF7]/60 text-white text-xs font-semibold shadow-xl flex items-center gap-2 pointer-events-none">
+          <Pipette className="w-3.5 h-3.5 text-[#FF6B8B]" />
+          <span>Toque em qualquer ponto da imagem para capturar a cor exata</span>
+        </div>
+      )}
+
+      {/* Responsive 9:16 Stage */}
+      <div className="flex-1 w-full min-h-0 flex items-center justify-center px-2 overflow-hidden relative">
+        <div
+          className="relative rounded-2xl shadow-2xl border border-white/15 bg-[#0C101C] transition-transform duration-150"
+          style={{
+            aspectRatio: '9 / 16',
+            height: 'min(100%, calc(100vh - 196px))',
+            maxWidth: '100%',
+            transform: `scale(${zoom})`,
+          }}
+        >
+          <canvas
+            ref={canvasRef}
+            width={CANVAS_W}
+            height={CANVAS_H}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            className={`w-full h-full block rounded-2xl touch-none ${cursorClass}`}
+          />
+        </div>
+      </div>
+
+      {/* Bottom Floating Bar: Zoom + Selected Layer Quick Isolated PNG Export */}
+      <div className="flex items-center justify-center gap-2 flex-wrap shrink-0">
+        <div className="studio-panel rounded-full px-3 py-1 flex items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setZoom(Math.max(0.5, Number((zoom - 0.1).toFixed(2))))}
+            className="text-slate-300 hover:text-white p-1"
+            title="Diminuir zoom"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          <span className="font-mono tabular-nums font-semibold text-slate-200 w-10 text-center">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setZoom(Math.min(1.6, Number((zoom + 0.1).toFixed(2))))}
+            className="text-slate-300 hover:text-white p-1"
+            title="Aumentar zoom"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+          <div className="w-px h-3.5 bg-white/15" />
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            className="text-[11px] font-bold text-[#845EF7] hover:text-purple-300 flex items-center gap-1"
+          >
+            <Maximize2 className="w-3 h-3" /> Enquadrar
+          </button>
+        </div>
+
+        {selectedLayer && (
+          <div className="studio-panel rounded-full px-2 py-1 flex items-center gap-1 text-xs">
+            {(selectedLayer.type === 'sticker' ||
+              selectedLayer.type === 'widget' ||
+              (selectedLayer.type === 'image' && selectedLayer.shape === 'polaroid')) && (
+              <button
+                type="button"
+                onClick={() => setQuickEditLayerId(selectedLayer.id)}
+                className="px-2.5 py-1 rounded-full bg-[#845EF7]/25 hover:bg-[#845EF7]/40 text-white font-semibold flex items-center gap-1 transition whitespace-nowrap"
+              >
+                <Pencil className="w-3 h-3" /> Editar
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => exportIsolatedLayerPng(selectedLayer.id, 'copy')}
+              className="px-2.5 py-1 rounded-full hover:bg-white/10 text-slate-200 font-semibold flex items-center gap-1 transition whitespace-nowrap"
+              title="Copiar apenas esta camada como PNG transparente recortado"
+            >
+              <ClipboardCopy className="w-3 h-3 text-[#845EF7]" />
+              <span className="hidden md:inline">Copiar Camada PNG</span>
+              <span className="md:hidden">PNG</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportIsolatedLayerPng(selectedLayer.id, 'download')}
+              className="p-1.5 rounded-full hover:bg-white/10 text-slate-300 hover:text-white transition"
+              title="Baixar camada isolada como PNG transparente"
+            >
+              <Download className="w-3.5 h-3.5 text-[#FF6B8B]" />
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+};

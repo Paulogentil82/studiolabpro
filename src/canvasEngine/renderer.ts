@@ -1,0 +1,1585 @@
+import { assetStore } from '../storage/indexedDB';
+import {
+  BrandKit,
+  BrushLayer,
+  GridLayer,
+  GridPreset,
+  ImageLayer,
+  ShadowPreset,
+  SnapGuides,
+  StickerTextLayer,
+  StoryDoc,
+  StoryFrameType,
+  StudioLayer,
+  WidgetLayer,
+} from '../types/studio';
+
+export const CANVAS_W = 1080;
+export const CANVAS_H = 1920;
+
+export interface FilterPresetDef {
+  id: string;
+  name: string;
+  dot: string;
+  b: number;
+  c: number;
+  s: number;
+  sepia: number;
+  hue: number;
+  vig: number;
+  tint?: string;
+  tintBlend?: GlobalCompositeOperation;
+  tintAlpha?: number;
+}
+
+export const FILTER_PRESETS: FilterPresetDef[] = [
+  { id: 'original', name: 'Original', dot: '#64748b', b: 100, c: 100, s: 100, sepia: 0, hue: 0, vig: 0 },
+  { id: 'vintage', name: 'Vintage', dot: '#d97706', b: 104, c: 94, s: 82, sepia: 36, hue: -5, vig: 24, tint: '#f59e0b', tintBlend: 'soft-light', tintAlpha: 0.2 },
+  { id: 'creamy', name: 'Creamy', dot: '#e7d5c0', b: 108, c: 92, s: 94, sepia: 20, hue: 0, vig: 10, tint: '#fef3c7', tintBlend: 'soft-light', tintAlpha: 0.25 },
+  { id: 'soft', name: 'Soft Glow', dot: '#f5d0fe', b: 112, c: 90, s: 96, sepia: 8, hue: 0, vig: 4, tint: '#fbcfe8', tintBlend: 'screen', tintAlpha: 0.14 },
+  { id: 'cinema', name: 'Cinema', dot: '#0ea5e9', b: 96, c: 122, s: 110, sepia: 8, hue: 6, vig: 35, tint: '#0c4a6e', tintBlend: 'overlay', tintAlpha: 0.22 },
+  { id: 'warm', name: 'Warm Sun', dot: '#f97316', b: 106, c: 106, s: 124, sepia: 24, hue: -2, vig: 12, tint: '#fb923c', tintBlend: 'soft-light', tintAlpha: 0.24 },
+  { id: 'noir', name: 'Classic P&B', dot: '#27272a', b: 100, c: 132, s: 0, sepia: 0, hue: 0, vig: 32 },
+  { id: 'cyber', name: 'Cyber', dot: '#ec4899', b: 98, c: 124, s: 148, sepia: 0, hue: 18, vig: 26, tint: '#a855f7', tintBlend: 'overlay', tintAlpha: 0.22 },
+  { id: 'nordic', name: 'Nordic', dot: '#93c5fd', b: 104, c: 108, s: 70, sepia: 0, hue: -12, vig: 16, tint: '#60a5fa', tintBlend: 'soft-light', tintAlpha: 0.22 },
+  { id: 'golden', name: 'Golden Hour', dot: '#fbbf24', b: 108, c: 112, s: 132, sepia: 32, hue: -5, vig: 18, tint: '#f59e0b', tintBlend: 'overlay', tintAlpha: 0.2 },
+  { id: 'portra', name: 'Kodak Portra', dot: '#f4a261', b: 106, c: 104, s: 114, sepia: 16, hue: -3, vig: 12, tint: '#fed7aa', tintBlend: 'multiply', tintAlpha: 0.14 },
+  { id: 'moody', name: 'Moody Dark', dot: '#334155', b: 86, c: 128, s: 76, sepia: 12, hue: -6, vig: 44, tint: '#0f172a', tintBlend: 'multiply', tintAlpha: 0.25 },
+  { id: 'pastel', name: 'Pastel Rosé', dot: '#fda4af', b: 110, c: 92, s: 104, sepia: 10, hue: -8, vig: 6, tint: '#fda4af', tintBlend: 'screen', tintAlpha: 0.16 },
+];
+
+// ==================== PRE-GENERATED 256×256 FILM GRAIN TILE (60FPS CACHE) ====================
+let cachedGrainTile: HTMLCanvasElement | null = null;
+function getGrainTile(): HTMLCanvasElement {
+  if (cachedGrainTile) return cachedGrainTile;
+  const tile = document.createElement('canvas');
+  tile.width = 256;
+  tile.height = 256;
+  const g = tile.getContext('2d');
+  if (g) {
+    const imgData = g.createImageData(256, 256);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = Math.floor(Math.random() * 255);
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+    g.putImageData(imgData, 0, 0);
+  }
+  cachedGrainTile = tile;
+  return tile;
+}
+
+// Reusable offscreen buffer for real 0-100% filter intensity compositing
+let filterScratchA: HTMLCanvasElement | null = null;
+let filterScratchB: HTMLCanvasElement | null = null;
+
+function ensureScratchCanvases(w: number, h: number): [HTMLCanvasElement, HTMLCanvasElement] {
+  const tw = Math.max(1, Math.min(2048, Math.ceil(w)));
+  const th = Math.max(1, Math.min(2048, Math.ceil(h)));
+  if (!filterScratchA) filterScratchA = document.createElement('canvas');
+  if (!filterScratchB) filterScratchB = document.createElement('canvas');
+  if (filterScratchA.width !== tw || filterScratchA.height !== th) {
+    filterScratchA.width = tw;
+    filterScratchA.height = th;
+  }
+  if (filterScratchB.width !== tw || filterScratchB.height !== th) {
+    filterScratchB.width = tw;
+    filterScratchB.height = th;
+  }
+  return [filterScratchA, filterScratchB];
+}
+
+export function roundRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+export interface GridCellRect {
+  index: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export function getGridCellRects(preset: GridPreset, totalW: number, totalH: number, gap: number): GridCellRect[] {
+  const halfW = (totalW - gap) / 2;
+  const halfH = (totalH - gap) / 2;
+  const x0 = -totalW / 2;
+  const y0 = -totalH / 2;
+
+  if (preset === '2-split-v') {
+    return [
+      { index: 0, x: x0, y: y0, w: totalW, h: halfH },
+      { index: 1, x: x0, y: y0 + halfH + gap, w: totalW, h: halfH },
+    ];
+  }
+  if (preset === '2-split-h') {
+    return [
+      { index: 0, x: x0, y: y0, w: halfW, h: totalH },
+      { index: 1, x: x0 + halfW + gap, y: y0, w: halfW, h: totalH },
+    ];
+  }
+  if (preset === '3-editorial') {
+    const topH = (totalH - gap) * 0.56;
+    const botH = totalH - gap - topH;
+    return [
+      { index: 0, x: x0, y: y0, w: totalW, h: topH },
+      { index: 1, x: x0, y: y0 + topH + gap, w: halfW, h: botH },
+      { index: 2, x: x0 + halfW + gap, y: y0 + topH + gap, w: halfW, h: botH },
+    ];
+  }
+  // 4-quad
+  return [
+    { index: 0, x: x0, y: y0, w: halfW, h: halfH },
+    { index: 1, x: x0 + halfW + gap, y: y0, w: halfW, h: halfH },
+    { index: 2, x: x0, y: y0 + halfH + gap, w: halfW, h: halfH },
+    { index: 3, x: x0 + halfW + gap, y: y0 + halfH + gap, w: halfW, h: halfH },
+  ];
+}
+
+function applyShadowPreset(ctx: CanvasRenderingContext2D, layer: StudioLayer): void {
+  const preset: ShadowPreset = layer.shadowPreset || 'none';
+  if (preset === 'none' && (!layer.shadowBlur || layer.shadowBlur <= 0)) return;
+
+  if (preset === 'soft') {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+    ctx.shadowBlur = Math.max(18, layer.shadowBlur);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 10;
+  } else if (preset === 'strong') {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+    ctx.shadowBlur = Math.max(24, layer.shadowBlur);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 14;
+  } else if (preset === 'float') {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.52)';
+    ctx.shadowBlur = Math.max(46, layer.shadowBlur);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 28;
+  } else if (preset === 'neon') {
+    ctx.shadowColor = layer.shadowColor || '#845EF7';
+    ctx.shadowBlur = Math.max(36, layer.shadowBlur);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+  } else if (layer.shadowBlur > 0) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+    ctx.shadowBlur = layer.shadowBlur * 1.4;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = Math.round(layer.shadowBlur * 0.35);
+  }
+}
+
+// Composite an image with real 0-100% preset intensity + fine adjustments via offscreen layer
+function drawFilteredImageIntoRect(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  story: StoryDoc
+): void {
+  const f = story.filter;
+  const preset = FILTER_PRESETS.find((p) => p.id === f.preset) || FILTER_PRESETS[0];
+  const hasPreset = preset.id !== 'original' && f.intensity > 0;
+  const hasFine = f.brightness !== 100 || f.contrast !== 100 || f.saturation !== 100 || f.temperature !== 0;
+
+  if (!hasPreset && !hasFine) {
+    ctx.drawImage(img, dx, dy, dw, dh);
+    return;
+  }
+
+  const [bufBase, bufFiltered] = ensureScratchCanvases(dw, dh);
+  const bCtx = bufBase.getContext('2d');
+  const fCtx = bufFiltered.getContext('2d');
+  if (!bCtx || !fCtx) {
+    ctx.drawImage(img, dx, dy, dw, dh);
+    return;
+  }
+
+  const bw = bufBase.width;
+  const bh = bufBase.height;
+
+  // 1. Base image with fine adjustments
+  bCtx.save();
+  bCtx.clearRect(0, 0, bw, bh);
+  bCtx.filter = `brightness(${f.brightness}%) contrast(${f.contrast}%) saturate(${f.saturation}%)`;
+  bCtx.drawImage(img, 0, 0, bw, bh);
+  bCtx.filter = 'none';
+
+  // Temperature shift (warm/cool overlay)
+  if (f.temperature !== 0) {
+    bCtx.globalCompositeOperation = 'soft-light';
+    bCtx.globalAlpha = Math.min(0.65, Math.abs(f.temperature) / 110);
+    bCtx.fillStyle = f.temperature > 0 ? '#ff9f43' : '#38bdf8';
+    bCtx.fillRect(0, 0, bw, bh);
+  }
+  bCtx.restore();
+
+  // 2. Preset layer blended with REAL globalAlpha (0%..100%)
+  if (hasPreset) {
+    fCtx.save();
+    fCtx.clearRect(0, 0, bw, bh);
+    fCtx.filter = `brightness(${preset.b}%) contrast(${preset.c}%) saturate(${preset.s}%) sepia(${preset.sepia}%) hue-rotate(${preset.hue}deg)`;
+    fCtx.drawImage(bufBase, 0, 0, bw, bh);
+    fCtx.filter = 'none';
+    if (preset.tint && preset.tintAlpha) {
+      fCtx.globalCompositeOperation = preset.tintBlend || 'soft-light';
+      fCtx.globalAlpha = preset.tintAlpha;
+      fCtx.fillStyle = preset.tint;
+      fCtx.fillRect(0, 0, bw, bh);
+    }
+    fCtx.restore();
+
+    bCtx.save();
+    bCtx.globalAlpha = Math.max(0, Math.min(1, f.intensity / 100));
+    bCtx.drawImage(bufFiltered, 0, 0, bw, bh);
+    bCtx.restore();
+  }
+
+  ctx.drawImage(bufBase, dx, dy, dw, dh);
+}
+
+function drawImageLayer(ctx: CanvasRenderingContext2D, layer: ImageLayer, story: StoryDoc): void {
+  const img = assetStore.getImage(layer.assetId);
+  const w = layer.w;
+  const h = layer.h;
+
+  ctx.save();
+  if (layer.shape === 'polaroid') {
+    ctx.fillStyle = '#FFFFFF';
+    roundRectPath(ctx, -w / 2 - 24, -h / 2 - 24, w + 48, h + 132, 10);
+    ctx.fill();
+    ctx.fillStyle = '#334155';
+    ctx.font = '700 40px "Caveat", cursive';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(layer.caption || layer.name || 'Momento especial', 0, h / 2 + 56, w);
+    ctx.beginPath();
+    ctx.rect(-w / 2, -h / 2, w, h);
+    ctx.clip();
+  } else if (layer.shape === 'circle') {
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.min(w, h) / 2, 0, Math.PI * 2);
+    ctx.clip();
+  } else if (layer.shape === 'arch') {
+    const r = w / 2;
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, h / 2);
+    ctx.lineTo(-w / 2, -h / 2 + r);
+    ctx.arc(0, -h / 2 + r, r, Math.PI, 0);
+    ctx.lineTo(w / 2, h / 2);
+    ctx.closePath();
+    ctx.clip();
+  } else if (layer.shape === 'star') {
+    const rOut = Math.min(w, h) / 2;
+    const rIn = rOut * 0.45;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? rOut : rIn;
+      const a = (i * Math.PI) / 5 - Math.PI / 2;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.clip();
+  } else if (layer.shape === 'heart') {
+    const s = Math.min(w, h) / 2;
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.88);
+    ctx.bezierCurveTo(-s * 1.28, s * 0.1, -s * 0.92, -s * 0.96, 0, -s * 0.34);
+    ctx.bezierCurveTo(s * 0.92, -s * 0.96, s * 1.28, s * 0.1, 0, s * 0.88);
+    ctx.closePath();
+    ctx.clip();
+  } else if (layer.shape === 'torn') {
+    ctx.beginPath();
+    const steps = 18;
+    ctx.moveTo(-w / 2, -h / 2);
+    for (let i = 0; i <= steps; i++) {
+      const jitter = ((i * 7) % 3) * 7;
+      ctx.lineTo(-w / 2 + (w / steps) * i, -h / 2 + jitter);
+    }
+    ctx.lineTo(w / 2, h / 2);
+    for (let i = steps; i >= 0; i--) {
+      const jitter = ((i * 5) % 3) * 8;
+      ctx.lineTo(-w / 2 + (w / steps) * i, h / 2 - jitter);
+    }
+    ctx.closePath();
+    ctx.clip();
+  } else if (layer.shape === 'wave') {
+    ctx.beginPath();
+    const waveAmp = 26;
+    ctx.moveTo(-w / 2, -h / 2 + waveAmp);
+    for (let x = -w / 2; x <= w / 2; x += 20) {
+      const t = (x + w / 2) / w;
+      ctx.lineTo(x, -h / 2 + waveAmp + Math.sin(t * Math.PI * 4) * waveAmp);
+    }
+    ctx.lineTo(w / 2, h / 2 - waveAmp);
+    for (let x = w / 2; x >= -w / 2; x -= 20) {
+      const t = (x + w / 2) / w;
+      ctx.lineTo(x, h / 2 - waveAmp + Math.sin(t * Math.PI * 4) * waveAmp);
+    }
+    ctx.closePath();
+    ctx.clip();
+  } else if (layer.radius > 0) {
+    roundRectPath(ctx, -w / 2, -h / 2, w, h, layer.radius);
+    ctx.clip();
+  } else {
+    ctx.beginPath();
+    ctx.rect(-w / 2, -h / 2, w, h);
+    ctx.clip();
+  }
+
+  if (img && img.complete && img.naturalWidth > 0) {
+    const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    const dw = img.naturalWidth * scale;
+    const dh = img.naturalHeight * scale;
+    drawFilteredImageIntoRect(ctx, img, -dw / 2, -dh / 2, dw, dh, story);
+  } else {
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+  }
+  ctx.restore();
+}
+
+function drawGridLayer(
+  ctx: CanvasRenderingContext2D,
+  layer: GridLayer,
+  story: StoryDoc,
+  activeGridCellIdx: number | null,
+  isSelected: boolean,
+  isExport: boolean
+): void {
+  const rects = getGridCellRects(layer.gridPreset, layer.w, layer.h, layer.gap);
+
+  rects.forEach((rect) => {
+    const cell = layer.cells[rect.index];
+    ctx.save();
+    roundRectPath(ctx, rect.x, rect.y, rect.w, rect.h, layer.radius);
+    ctx.clip();
+
+    const img = cell ? assetStore.getImage(cell.assetId) : null;
+    if (img && img.complete && img.naturalWidth > 0) {
+      const baseScale = Math.max(rect.w / img.naturalWidth, rect.h / img.naturalHeight);
+      const zoom = cell?.zoom || 1;
+      const dw = img.naturalWidth * baseScale * zoom;
+      const dh = img.naturalHeight * baseScale * zoom;
+      const maxPanX = Math.max(0, (dw - rect.w) / 2);
+      const maxPanY = Math.max(0, (dh - rect.h) / 2);
+      const panX = (cell?.offsetX || 0) * maxPanX;
+      const panY = (cell?.offsetY || 0) * maxPanY;
+      const cx = rect.x + rect.w / 2;
+      const cy = rect.y + rect.h / 2;
+      drawFilteredImageIntoRect(ctx, img, cx - dw / 2 + panX, cy - dh / 2 + panY, dw, dh, story);
+    } else {
+      ctx.fillStyle = '#1A233D';
+      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = '600 28px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`Foto ${rect.index + 1}`, rect.x + rect.w / 2, rect.y + rect.h / 2);
+    }
+    ctx.restore();
+
+    if (!isExport && isSelected && activeGridCellIdx === rect.index) {
+      ctx.save();
+      ctx.strokeStyle = '#FF6B8B';
+      ctx.lineWidth = 6;
+      roundRectPath(ctx, rect.x + 3, rect.y + 3, rect.w - 6, rect.h - 6, Math.max(0, layer.radius - 2));
+      ctx.stroke();
+      ctx.restore();
+    }
+  });
+}
+
+function drawWidgetLayer(ctx: CanvasRenderingContext2D, layer: WidgetLayer, brand: BrandKit): void {
+  const w = layer.w;
+  const h = layer.h;
+  const theme = layer.theme || 'glass';
+
+  let bg = 'rgba(255,255,255,0.16)';
+  let border = 'rgba(255,255,255,0.28)';
+  let txt = '#FFFFFF';
+  let muted = 'rgba(255,255,255,0.74)';
+  let slotBg = 'rgba(255,255,255,0.14)';
+  let accent = layer.color || brand.colors[0] || '#845EF7';
+
+  if (theme === 'light') {
+    bg = 'rgba(255,255,255,0.95)';
+    border = 'rgba(15,23,42,0.1)';
+    txt = '#0F172A';
+    muted = '#475569';
+    slotBg = '#E2E8F0';
+  } else if (theme === 'dark') {
+    bg = 'rgba(13,19,35,0.94)';
+    border = 'rgba(255,255,255,0.14)';
+    txt = '#F8FAFC';
+    muted = '#94A3B8';
+    slotBg = 'rgba(255,255,255,0.08)';
+  } else if (theme === 'brand') {
+    bg = brand.colors[0] || '#845EF7';
+    border = 'rgba(255,255,255,0.3)';
+    txt = '#FFFFFF';
+    muted = 'rgba(255,255,255,0.82)';
+    slotBg = 'rgba(0,0,0,0.22)';
+    accent = brand.colors[1] || '#FF6B8B';
+  }
+
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 3;
+  roundRectPath(ctx, -w / 2, -h / 2, w, h, 34);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.textBaseline = 'middle';
+
+  if (layer.widgetType === 'enquete') {
+    ctx.fillStyle = txt;
+    ctx.font = '700 32px "Montserrat", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(layer.title || 'Qual a sua escolha?', 0, -h / 2 + 54, w - 54);
+    const votes = layer.pollVotes || [68, 32];
+    const opts = (layer.options?.length ? layer.options : ['Com certeza', 'Talvez depois']).slice(0, 2);
+
+    opts.forEach((opt, i) => {
+      const y = -h / 2 + 102 + i * 78;
+      const pct = votes[i] ?? 50;
+      const barW = w - 60;
+      ctx.fillStyle = slotBg;
+      roundRectPath(ctx, -w / 2 + 30, y, barW, 60, 18);
+      ctx.fill();
+
+      ctx.save();
+      roundRectPath(ctx, -w / 2 + 30, y, barW, 60, 18);
+      ctx.clip();
+      ctx.fillStyle = i === 0 ? accent : 'rgba(255,107,139,0.55)';
+      ctx.fillRect(-w / 2 + 30, y, (barW * Math.max(8, pct)) / 100, 60);
+      ctx.restore();
+
+      ctx.fillStyle = i === 0 ? '#FFFFFF' : txt;
+      ctx.font = '700 24px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(opt, -w / 2 + 52, y + 31, barW - 104);
+
+      ctx.textAlign = 'right';
+      ctx.fillText(`${pct}%`, w / 2 - 48, y + 31);
+    });
+  } else if (layer.widgetType === 'checklist') {
+    const items = layer.checklistItems?.length
+      ? layer.checklistItems
+      : (layer.options || ['Café da manhã', 'Treino concluído', 'Planejar metas']).map((t, idx) => ({
+          text: t,
+          checked: idx < 2,
+        }));
+    const doneCount = items.filter((it) => it.checked).length;
+    const pct = items.length > 0 ? Math.round((doneCount / items.length) * 100) : 0;
+
+    ctx.fillStyle = theme === 'brand' ? '#FFFFFF' : accent;
+    ctx.font = '800 24px "Montserrat", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(layer.title || 'CHECKLIST DIÁRIO', -w / 2 + 36, -h / 2 + 44, w - 140);
+
+    ctx.fillStyle = muted;
+    ctx.font = '700 22px "JetBrains Mono", monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${pct}%`, w / 2 - 36, -h / 2 + 44);
+
+    items.slice(0, 4).forEach((item, i) => {
+      const y = -h / 2 + 102 + i * 54;
+      ctx.fillStyle = item.checked ? accent : slotBg;
+      ctx.beginPath();
+      ctx.arc(-w / 2 + 50, y, 15, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = item.checked ? '#FFFFFF' : muted;
+      ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(item.checked ? '✓' : '·', -w / 2 + 50, y + 1);
+
+      ctx.fillStyle = item.checked ? txt : muted;
+      ctx.font = `${item.checked ? '600' : '500'} 24px "Plus Jakarta Sans", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(item.text, -w / 2 + 80, y + 1, w - 116);
+    });
+
+    const barY = h / 2 - 42;
+    const barW = w - 72;
+    ctx.fillStyle = slotBg;
+    roundRectPath(ctx, -w / 2 + 36, barY, barW, 14, 7);
+    ctx.fill();
+    if (pct > 0) {
+      ctx.fillStyle = accent;
+      roundRectPath(ctx, -w / 2 + 36, barY, Math.max(16, (barW * pct) / 100), 14, 7);
+      ctx.fill();
+    }
+  } else if (layer.widgetType === 'music') {
+    const coverX = -w / 2 + 28;
+    const coverY = -h / 2 + 28;
+    const coverSize = h - 56;
+    ctx.save();
+    roundRectPath(ctx, coverX, coverY, coverSize, coverSize, 22);
+    ctx.clip();
+    const coverImg = layer.coverAssetId ? assetStore.getImage(layer.coverAssetId) : null;
+    if (coverImg && coverImg.complete && coverImg.naturalWidth > 0) {
+      const sc = Math.max(coverSize / coverImg.naturalWidth, coverSize / coverImg.naturalHeight);
+      const dw = coverImg.naturalWidth * sc;
+      const dh = coverImg.naturalHeight * sc;
+      ctx.drawImage(coverImg, coverX + coverSize / 2 - dw / 2, coverY + coverSize / 2 - dh / 2, dw, dh);
+    } else {
+      const mg = ctx.createLinearGradient(coverX, coverY, coverX + coverSize, coverY + coverSize);
+      mg.addColorStop(0, accent);
+      mg.addColorStop(1, brand.colors[1] || '#FF6B8B');
+      ctx.fillStyle = mg;
+      ctx.fillRect(coverX, coverY, coverSize, coverSize);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 48px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('♫', coverX + coverSize / 2, coverY + coverSize / 2 + 2);
+    }
+    ctx.restore();
+
+    const textX = coverX + coverSize + 24;
+    const availW = w - coverSize - 80;
+    ctx.fillStyle = txt;
+    ctx.font = '700 28px "Montserrat", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(layer.title || 'Midnight Lo-Fi', textX, -h / 2 + 54, availW);
+
+    ctx.fillStyle = muted;
+    ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(layer.subtitle || layer.options?.[0] || 'Studio Beats • Chill', textX, -h / 2 + 90, availW);
+
+    // Waveform bars
+    const bars = Math.max(12, Math.floor(availW / 14));
+    for (let i = 0; i < bars; i++) {
+      const bh = 12 + Math.abs(Math.sin(i * 0.65 + 0.4)) * 30;
+      ctx.fillStyle = i < bars * 0.62 ? accent : slotBg;
+      roundRectPath(ctx, textX + i * 14, h / 2 - 44 - bh / 2, 7, bh, 4);
+      ctx.fill();
+    }
+  } else if (layer.widgetType === 'pergunta') {
+    ctx.fillStyle = txt;
+    ctx.font = '700 30px "Montserrat", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(layer.title || 'Faça uma pergunta', 0, -28, w - 56);
+
+    ctx.fillStyle = slotBg;
+    roundRectPath(ctx, -w / 2 + 30, 12, w - 60, 62, 18);
+    ctx.fill();
+
+    ctx.fillStyle = muted;
+    ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(layer.subtitle || layer.options?.[0] || 'Escreva sua mensagem aqui...', 0, 44, w - 90);
+  } else if (layer.widgetType === 'clock') {
+    ctx.fillStyle = txt;
+    ctx.font = '800 66px "Montserrat", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(layer.title || '08:30', 0, -18, w - 48);
+
+    ctx.fillStyle = theme === 'brand' ? '#FFFFFF' : accent;
+    ctx.font = '600 24px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(layer.subtitle || layer.options?.[0] || '24°C · São Paulo · Ensolarado', 0, 44, w - 48);
+  } else if (layer.widgetType === 'notification') {
+    // Estilo Notificação iOS / Lembrete de tela bloqueada
+    const badge = layer.badgeText || 'LEMBRETE';
+    const iconBox = 72;
+    const ix = -w / 2 + 28;
+    const iy = -iconBox / 2;
+    ctx.fillStyle = accent;
+    roundRectPath(ctx, ix, iy, iconBox, iconBox, 18);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 34px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('✦', ix + iconBox / 2, iy + iconBox / 2 + 2);
+
+    const tx = ix + iconBox + 22;
+    const maxW = w - iconBox - 80;
+    ctx.fillStyle = theme === 'brand' ? '#FFFFFF' : accent;
+    ctx.font = '800 18px "Montserrat", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(badge.toUpperCase(), tx, -h / 2 + 40, maxW - 80);
+
+    ctx.fillStyle = muted;
+    ctx.font = '500 18px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(layer.options?.[0] || 'agora', w / 2 - 32, -h / 2 + 40);
+
+    ctx.fillStyle = txt;
+    ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(layer.title || 'Não esqueça hoje:', tx, -h / 2 + 78, maxW);
+
+    ctx.fillStyle = muted;
+    ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(
+      layer.subtitle || 'Você está evoluindo mais do que imagina.',
+      tx,
+      -h / 2 + 114,
+      maxW
+    );
+  } else if (layer.widgetType === 'rating') {
+    // Avaliação 5 Estrelas
+    const rating = Math.max(1, Math.min(5, layer.ratingValue ?? 5));
+    ctx.fillStyle = theme === 'brand' ? '#FFFFFF' : accent;
+    ctx.font = '800 19px "Montserrat", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText((layer.badgeText || 'MINHA NOTA').toUpperCase(), 0, -h / 2 + 40, w - 56);
+
+    ctx.fillStyle = txt;
+    ctx.font = '700 32px "Playfair Display", serif';
+    ctx.fillText(layer.title || 'Café Especial da Semana', 0, -h / 2 + 86, w - 56);
+
+    // 5 stars row
+    const starGap = 54;
+    const startX = -starGap * 2;
+    ctx.font = '700 44px "Plus Jakarta Sans", sans-serif';
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = i < rating ? '#FBBF24' : slotBg;
+      ctx.fillText('★', startX + i * starGap, 10);
+    }
+
+    ctx.fillStyle = muted;
+    ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(layer.subtitle || `${rating}.0 / 5.0 · Vale muito a pena!`, 0, h / 2 - 42, w - 56);
+  } else if (layer.widgetType === 'calendar') {
+    // Calendário Editorial (Mês + Dia + Evento)
+    const headerH = 62;
+    ctx.save();
+    roundRectPath(ctx, -w / 2, -h / 2, w, h, 34);
+    ctx.clip();
+    ctx.fillStyle = accent;
+    ctx.fillRect(-w / 2, -h / 2, w, headerH);
+    ctx.restore();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 22px "Montserrat", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText((layer.badgeText || 'DEZEMBRO').toUpperCase(), 0, -h / 2 + headerH / 2 + 1);
+
+    ctx.fillStyle = txt;
+    ctx.font = '800 84px "Montserrat", sans-serif';
+    ctx.fillText(layer.title || '20', 0, 6);
+
+    ctx.fillStyle = muted;
+    ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(layer.subtitle || 'Lançamento Especial', 0, h / 2 - 38, w - 48);
+  } else if (layer.widgetType === 'linkcta') {
+    // Botão Link / CTA Estilizado (estilo sticker de link do Instagram)
+    const iconR = 32;
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(-w / 2 + 54, 0, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('↗', -w / 2 + 54, 2);
+
+    ctx.fillStyle = txt;
+    ctx.font = '800 30px "Montserrat", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText((layer.title || 'CONFIRA NO LINK').toUpperCase(), -w / 2 + 104, -10, w - 134);
+
+    ctx.fillStyle = muted;
+    ctx.font = '500 20px "JetBrains Mono", monospace';
+    ctx.fillText(layer.subtitle || 'toque aqui para acessar', -w / 2 + 104, 24, w - 134);
+  } else {
+    // glasscard (Card Glassmorphism)
+    const badge = layer.badgeText || 'DESTAQUE DO DIA';
+    ctx.fillStyle = theme === 'brand' ? '#FFFFFF' : accent;
+    ctx.font = '800 20px "Montserrat", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(badge.toUpperCase(), -w / 2 + 38, -h / 2 + 44, w - 76);
+
+    ctx.fillStyle = txt;
+    ctx.font = '700 34px "Playfair Display", serif';
+    ctx.fillText(layer.title || 'Pequenos passos diários', -w / 2 + 38, -h / 2 + 94, w - 76);
+
+    // Subtle divider
+    ctx.fillStyle = border;
+    ctx.fillRect(-w / 2 + 38, -h / 2 + 126, w - 76, 2);
+
+    // Wrapped body lines
+    const bodyText = layer.subtitle || layer.options?.join(' ') || 'Consistência constrói resultados extraordinários ao longo do tempo.';
+    ctx.fillStyle = muted;
+    ctx.font = '500 24px "Plus Jakarta Sans", sans-serif';
+    const lines = wrapLines(ctx, bodyText, w - 76, 0);
+    lines.slice(0, 4).forEach((ln, idx) => {
+      ctx.fillText(ln, -w / 2 + 38, -h / 2 + 162 + idx * 34);
+    });
+  }
+}
+
+// ==================== ADVANCED MULTILINE TEXT & STICKERS ====================
+function measureTextSpaced(ctx: CanvasRenderingContext2D, text: string, letterSpacing: number): number {
+  if (!text) return 0;
+  if (!letterSpacing) return ctx.measureText(text).width;
+  const chars = Array.from(text);
+  let total = 0;
+  for (let i = 0; i < chars.length; i++) {
+    total += ctx.measureText(chars[i]).width;
+    if (i < chars.length - 1) total += letterSpacing;
+  }
+  return total;
+}
+
+function drawTextSpaced(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  align: CanvasTextAlign,
+  letterSpacing: number,
+  mode: 'fill' | 'stroke'
+): void {
+  if (!letterSpacing) {
+    ctx.textAlign = align;
+    if (mode === 'stroke') ctx.strokeText(text, x, y);
+    else ctx.fillText(text, x, y);
+    return;
+  }
+  const chars = Array.from(text);
+  const totalW = measureTextSpaced(ctx, text, letterSpacing);
+  let curX = align === 'center' ? x - totalW / 2 : align === 'right' ? x - totalW : x;
+  ctx.textAlign = 'left';
+  for (const ch of chars) {
+    if (mode === 'stroke') ctx.strokeText(ch, curX, y);
+    else ctx.fillText(ch, curX, y);
+    curX += ctx.measureText(ch).width + letterSpacing;
+  }
+}
+
+export function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  letterSpacing: number
+): string[] {
+  const paragraphs = (text || '').split('\n');
+  const lines: string[] = [];
+  for (const para of paragraphs) {
+    if (!para.trim()) {
+      lines.push('');
+      continue;
+    }
+    const words = para.split(' ');
+    let current = '';
+    for (const word of words) {
+      const test = current ? `${current} ${word}` : word;
+      if (measureTextSpaced(ctx, test, letterSpacing) <= maxWidth || !current) {
+        current = test;
+      } else {
+        lines.push(current);
+        current = word;
+      }
+    }
+    if (current) lines.push(current);
+  }
+  return lines.length ? lines : [''];
+}
+
+function drawStickerTextLayer(ctx: CanvasRenderingContext2D, layer: StickerTextLayer): void {
+  const text = layer.text || 'TEXTO';
+  const fontSize = layer.fontSize || 64;
+  const fontWeight = layer.fontWeight || 700;
+  const fontStyle = layer.italic ? 'italic ' : '';
+  const fontFamily = layer.fontFamily || 'Playfair Display';
+  ctx.font = `${fontStyle}${fontWeight} ${fontSize}px "${fontFamily}", sans-serif`;
+  ctx.textBaseline = 'middle';
+
+  const spacing = layer.letterSpacing || 0;
+  const lineHeightPx = fontSize * (layer.lineHeight || 1.24);
+  const maxWidth = layer.maxWidth || Math.max(300, layer.w - 40);
+
+  if (layer.effect === 'curved') {
+    const flat = text.replace(/\n/g, ' ');
+    const chars = Array.from(flat);
+    const radius = layer.curveRadius || 250;
+    const totalAngle = Math.min(Math.PI * 1.55, Math.max(0.4, chars.length * (fontSize * 0.0022 + spacing * 0.002)));
+    let curAngle = -totalAngle / 2;
+    const step = chars.length > 1 ? totalAngle / (chars.length - 1) : 0;
+
+    ctx.textAlign = 'center';
+    chars.forEach((ch) => {
+      ctx.save();
+      ctx.rotate(curAngle);
+      ctx.translate(0, -radius);
+      if (layer.outlineWidth > 0) {
+        ctx.strokeStyle = layer.outlineColor || '#FFFFFF';
+        ctx.lineWidth = layer.outlineWidth;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(ch, 0, 0);
+      }
+      ctx.fillStyle = layer.color || '#FFFFFF';
+      ctx.fillText(ch, 0, 0);
+      ctx.restore();
+      curAngle += step;
+    });
+    return;
+  }
+
+  const lines = wrapLines(ctx, text, maxWidth, spacing);
+  const totalHeight = lines.length * lineHeightPx;
+  const startY = -totalHeight / 2 + lineHeightPx / 2;
+  const align = layer.align || 'center';
+  const anchorX = align === 'left' ? -maxWidth / 2 : align === 'right' ? maxWidth / 2 : 0;
+
+  // Prepare fill style (solid or 2-color gradient)
+  let fillStyle: string | CanvasGradient = layer.color || '#FFFFFF';
+  if (layer.effect === 'gradient') {
+    const grad = ctx.createLinearGradient(-maxWidth / 2, -totalHeight / 2, maxWidth / 2, totalHeight / 2);
+    grad.addColorStop(0, layer.color || '#845EF7');
+    grad.addColorStop(1, layer.color2 || '#FF6B8B');
+    fillStyle = grad;
+  }
+
+  // Pill badge enclosure
+  if (layer.effect === 'pill') {
+    const maxLineW = Math.max(...lines.map((ln) => measureTextSpaced(ctx, ln, spacing)), 80);
+    const padX = 46;
+    const padY = 26;
+    ctx.fillStyle = layer.color2 || '#FFFFFF';
+    roundRectPath(ctx, -maxLineW / 2 - padX, -totalHeight / 2 - padY, maxLineW + padX * 2, totalHeight + padY * 2, 999);
+    ctx.fill();
+  }
+
+  // Per-line Instagram rounded highlighter background
+  if (layer.effect === 'highlight') {
+    ctx.save();
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = layer.color2 || '#845EF7';
+    lines.forEach((ln, idx) => {
+      if (!ln.trim()) return;
+      const lw = measureTextSpaced(ctx, ln, spacing);
+      const y = startY + idx * lineHeightPx;
+      const padX = 24;
+      const padY = Math.round(fontSize * 0.18);
+      const bx = align === 'left' ? anchorX - padX : align === 'right' ? anchorX - lw - padX : -lw / 2 - padX;
+      roundRectPath(ctx, bx, y - fontSize / 2 - padY, lw + padX * 2, fontSize + padY * 2, 18);
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+
+  // Render each line according to effect
+  lines.forEach((ln, idx) => {
+    const y = startY + idx * lineHeightPx;
+
+    if (layer.effect === 'extrude') {
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = layer.color2 || '#1E1B4B';
+      for (let d = 10; d >= 1; d--) {
+        drawTextSpaced(ctx, ln, anchorX + d * 1.6, y + d * 1.6, align, spacing, 'fill');
+      }
+      ctx.restore();
+    }
+
+    if (layer.effect === 'diecut') {
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = layer.outlineColor || '#FFFFFF';
+      ctx.lineWidth = Math.max(18, layer.outlineWidth || 22);
+      drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'stroke');
+      ctx.restore();
+    } else if (layer.outlineWidth > 0) {
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = layer.outlineColor || '#0F172A';
+      ctx.lineWidth = layer.outlineWidth;
+      drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'stroke');
+      ctx.restore();
+    }
+
+    if (layer.effect === 'neon') {
+      ctx.save();
+      ctx.shadowColor = layer.color || '#FF6B8B';
+      ctx.shadowBlur = 32;
+      ctx.strokeStyle = layer.color || '#FF6B8B';
+      ctx.lineWidth = 4;
+      drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'stroke');
+      ctx.fillStyle = '#FFFFFF';
+      drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'fill');
+      ctx.restore();
+      return;
+    }
+
+    ctx.fillStyle = layer.effect === 'pill' ? (layer.color || '#0F172A') : fillStyle;
+    drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'fill');
+  });
+}
+
+// ==================== BRUSHES ====================
+function drawSparkleStar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const rad = i % 2 === 0 ? r : r * 0.28;
+    const a = (i * Math.PI) / 4;
+    if (i === 0) ctx.moveTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad);
+    else ctx.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+export function drawBrushLayer(ctx: CanvasRenderingContext2D, layer: BrushLayer): void {
+  if (layer.mode === 'brush-text' && layer.glyphs?.length) {
+    ctx.save();
+    ctx.font = `700 ${layer.size}px "Montserrat", sans-serif`;
+    ctx.fillStyle = layer.color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (layer.style === 'neon') {
+      ctx.shadowColor = layer.color;
+      ctx.shadowBlur = 26;
+    } else {
+      ctx.shadowColor = 'rgba(0,0,0,0.55)';
+      ctx.shadowBlur = 10;
+    }
+    for (const g of layer.glyphs) {
+      ctx.save();
+      ctx.translate(g.x, g.y);
+      ctx.rotate(g.a);
+      ctx.fillText(g.ch, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (!layer.points || layer.points.length < 2) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (layer.style === 'sparkles') {
+    ctx.fillStyle = layer.color;
+    ctx.shadowColor = layer.color;
+    ctx.shadowBlur = 18;
+    for (let i = 0; i < layer.points.length; i += 4) {
+      const p = layer.points[i];
+      const r = layer.size * (0.28 + ((i * 7) % 5) * 0.09);
+      drawSparkleStar(ctx, p.x, p.y, r);
+    }
+    ctx.restore();
+    return;
+  }
+
+  ctx.strokeStyle = layer.color;
+  ctx.lineWidth = layer.size * 0.45;
+  if (layer.style === 'neon') {
+    ctx.shadowColor = layer.color;
+    ctx.shadowBlur = 28;
+  } else if (layer.style === 'marker') {
+    ctx.globalAlpha = 0.42;
+    ctx.lineWidth = layer.size * 0.9;
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(layer.points[0].x, layer.points[0].y);
+  for (let i = 1; i < layer.points.length - 1; i++) {
+    const midX = (layer.points[i].x + layer.points[i + 1].x) / 2;
+    const midY = (layer.points[i].y + layer.points[i + 1].y) / 2;
+    ctx.quadraticCurveTo(layer.points[i].x, layer.points[i].y, midX, midY);
+  }
+  const last = layer.points[layer.points.length - 1];
+  ctx.lineTo(last.x, last.y);
+  ctx.stroke();
+
+  if (layer.style === 'neon') {
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(3, layer.size * 0.14);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ==================== GOBO SHADOWS ====================
+function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
+  const { type, opacity, blur, rotation } = story.gobo;
+  if (type === 'none' || opacity <= 0) return;
+
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, opacity / 100);
+  if (blur > 0) ctx.filter = `blur(${blur}px)`;
+
+  if (type === 'spotlight') {
+    const cx = CANVAS_W / 2 + Math.sin((rotation * Math.PI) / 180) * 180;
+    const cy = CANVAS_H * 0.44 + Math.cos((rotation * Math.PI) / 180) * 120;
+    const g = ctx.createRadialGradient(cx, cy, 120, cx, cy, 780);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(0.65, 'rgba(0,0,0,0.45)');
+    g.addColorStop(1, 'rgba(0,0,0,0.88)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  } else {
+    ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+
+    if (type === 'persiana') {
+      for (let y = -1500; y < 1500; y += 165) {
+        ctx.fillRect(-1500, y, 3000, 74);
+      }
+    } else if (type === 'folhas') {
+      for (let i = 0; i < 10; i++) {
+        ctx.save();
+        ctx.translate(-420 + i * 110, -760 + (i % 4) * 440);
+        ctx.rotate(-0.45 + i * 0.14);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 340, 72, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (type === 'janela') {
+      ctx.fillRect(-1200, -1400, 2400, 560);
+      ctx.fillRect(-1200, 840, 2400, 560);
+      ctx.fillRect(-1200, -1400, 680, 2800);
+      ctx.fillRect(520, -1400, 680, 2800);
+      ctx.fillRect(-32, -1400, 64, 2800);
+      ctx.fillRect(-1200, -32, 2400, 64);
+    }
+  }
+  ctx.restore();
+}
+
+// ==================== STORY FRAMES / MOLDURAS STORYLABS ====================
+function drawStoryFrameOverlay(
+  ctx: CanvasRenderingContext2D,
+  frame: StoryFrameType,
+  handle: string
+): void {
+  ctx.save();
+  if (frame === 'viewfinder') {
+    const pad = 64;
+    const len = 76;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    // 4 L-brackets
+    ctx.moveTo(pad, pad + len); ctx.lineTo(pad, pad); ctx.lineTo(pad + len, pad);
+    ctx.moveTo(CANVAS_W - pad - len, pad); ctx.lineTo(CANVAS_W - pad, pad); ctx.lineTo(CANVAS_W - pad, pad + len);
+    ctx.moveTo(CANVAS_W - pad, CANVAS_H - pad - len); ctx.lineTo(CANVAS_W - pad, CANVAS_H - pad); ctx.lineTo(CANVAS_W - pad - len, CANVAS_H - pad);
+    ctx.moveTo(pad + len, CANVAS_H - pad); ctx.lineTo(pad, CANVAS_H - pad); ctx.lineTo(pad, CANVAS_H - pad - len);
+    ctx.stroke();
+
+    // REC dot & label
+    ctx.fillStyle = '#EF4444';
+    ctx.beginPath();
+    ctx.arc(116, 118, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.font = '700 28px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('REC  00:14:28', 142, 119);
+
+    ctx.textAlign = 'right';
+    ctx.fillText('HD 60FPS · RAW', CANVAS_W - 96, 119);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.font = '600 24px "JetBrains Mono", monospace';
+    ctx.fillText(`ISO 400   ·   F/1.8   ·   ${handle || '@STORYLAB'}`, CANVAS_W / 2, CANVAS_H - 108);
+  } else if (frame === 'film35mm') {
+    // 35mm Film strips left & right
+    ctx.fillStyle = '#0A0A0C';
+    ctx.fillRect(0, 0, 76, CANVAS_H);
+    ctx.fillRect(CANVAS_W - 76, 0, 76, CANVAS_H);
+    ctx.fillRect(0, 0, CANVAS_W, 44);
+    ctx.fillRect(0, CANVAS_H - 44, CANVAS_W, 44);
+
+    // Sprocket holes
+    ctx.fillStyle = 'rgba(255,255,255,0.82)';
+    for (let y = 76; y < CANVAS_H - 76; y += 92) {
+      roundRectPath(ctx, 22, y, 32, 48, 8);
+      ctx.fill();
+      roundRectPath(ctx, CANVAS_W - 54, y, 32, 48, 8);
+      ctx.fill();
+    }
+
+    // Film markings
+    ctx.fillStyle = '#F59E0B';
+    ctx.font = '700 20px "JetBrains Mono", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('KODAK PORTRA 400  ·  35MM', 96, 23);
+    ctx.textAlign = 'right';
+    ctx.fillText('FRAME 24A', CANVAS_W - 96, CANVAS_H - 22);
+  } else if (frame === 'editorial') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.68)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(48, 48, CANVAS_W - 96, CANVAS_H - 96);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(64, 64, CANVAS_W - 128, CANVAS_H - 128);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.font = '600 22px "Montserrat", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('EDIÇÃO ESPECIAL', 86, 102);
+    ctx.textAlign = 'right';
+    ctx.fillText((handle || '@STORYLAB').toUpperCase(), CANVAS_W - 86, CANVAS_H - 96);
+  } else if (frame === 'polaroid-frame') {
+    // Full Story Polaroid border
+    ctx.fillStyle = '#FAF8F5';
+    ctx.fillRect(0, 0, CANVAS_W, 88);
+    ctx.fillRect(0, 0, 68, CANVAS_H);
+    ctx.fillRect(CANVAS_W - 68, 0, 68, CANVAS_H);
+    ctx.fillRect(0, CANVAS_H - 250, CANVAS_W, 250);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = '700 58px "Caveat", cursive';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${handle || '@storylab'} · memórias`, CANVAS_W / 2, CANVAS_H - 125);
+  }
+  ctx.restore();
+}
+
+// ==================== INSTAGRAM SAFE ZONE & SELECTION HANDLES ====================
+function drawInstagramSafeZone(ctx: CanvasRenderingContext2D, handle: string): void {
+  ctx.save();
+  // Top bar mask (0..250px)
+  ctx.fillStyle = 'rgba(255, 107, 139, 0.14)';
+  ctx.fillRect(0, 0, CANVAS_W, 250);
+  // Bottom bar mask (1620..1920px)
+  ctx.fillRect(0, 1620, CANVAS_W, 300);
+
+  // Dashed safe zone boundary
+  ctx.strokeStyle = 'rgba(255, 107, 139, 0.75)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([14, 10]);
+  ctx.strokeRect(90, 250, CANVAS_W - 180, 1370);
+  ctx.setLineDash([]);
+
+  // Simulated IG Story progress bars
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  for (let i = 0; i < 3; i++) {
+    roundRectPath(ctx, 36 + i * 340, 48, 326, 7, 4);
+    ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  roundRectPath(ctx, 36, 48, 220, 7, 4);
+  ctx.fill();
+
+  // Simulated IG Avatar & @handle
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  ctx.beginPath();
+  ctx.arc(84, 128, 36, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.88)';
+  ctx.font = '700 30px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(handle || '@seu.usuario', 138, 124);
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.font = '500 24px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('2h', 138 + ctx.measureText(handle || '@seu.usuario').width + 26, 124);
+
+  // Simulated IG Bottom Message Input + Heart + Share
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 3;
+  roundRectPath(ctx, 48, 1742, 740, 96, 48);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.font = '500 28px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('Enviar mensagem...', 92, 1791);
+
+  ctx.font = '600 44px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('♡', 862, 1792);
+  ctx.fillText('➤', 968, 1792);
+
+  // Safe Zone label
+  ctx.fillStyle = 'rgba(255, 107, 139, 0.92)';
+  ctx.font = '700 22px "JetBrains Mono", monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText('ZONA SEGURA IG (NÃO EXPORTADA)', CANVAS_W - 96, 286);
+  ctx.restore();
+}
+
+function drawSelectionHandles(ctx: CanvasRenderingContext2D, layer: StudioLayer): void {
+  const sc = (layer.scale ?? 100) / 100;
+  const hw = (layer.w * sc) / 2;
+  const hh = (layer.h * sc) / 2;
+
+  ctx.save();
+  ctx.translate(layer.x, layer.y);
+  ctx.rotate(((layer.rotation || 0) * Math.PI) / 180);
+
+  // Bounding box
+  ctx.strokeStyle = '#845EF7';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(-hw, -hh, hw * 2, hh * 2);
+
+  // Top rotation stem + handle
+  ctx.beginPath();
+  ctx.moveTo(0, -hh);
+  ctx.lineTo(0, -hh - 54);
+  ctx.stroke();
+
+  ctx.fillStyle = '#845EF7';
+  ctx.beginPath();
+  ctx.arc(0, -hh - 62, 20, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('↻', 0, -hh - 61);
+
+  // 4 corner resize handles
+  const corners: Array<[number, number]> = [
+    [-hw, -hh],
+    [hw, -hh],
+    [hw, hh],
+    [-hw, hh],
+  ];
+  corners.forEach(([cx, cy]) => {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#845EF7';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+
+  ctx.restore();
+}
+
+// ==================== MAIN RENDER ENTRYPOINT ====================
+export interface RenderOptions {
+  isExport?: boolean;
+  selectedLayerId?: string | null;
+  activeGridCellIdx?: number | null;
+  showSafeZone?: boolean;
+  guides?: SnapGuides;
+  activeBrushLayer?: BrushLayer | null;
+  brand: BrandKit;
+}
+
+export function renderStoryCanvas(
+  ctx: CanvasRenderingContext2D,
+  story: StoryDoc,
+  opts: RenderOptions
+): void {
+  const isExport = Boolean(opts.isExport);
+
+  ctx.save();
+  ctx.filter = 'none';
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = story.bg || '#0E1322';
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.restore();
+
+  // 1. Layers
+  for (const layer of story.layers) {
+    if (!layer.visible) continue;
+    ctx.save();
+    ctx.globalAlpha = (layer.opacity ?? 100) / 100;
+    ctx.globalCompositeOperation = layer.blend || 'source-over';
+    applyShadowPreset(ctx, layer);
+
+    if (layer.type === 'brush') {
+      drawBrushLayer(ctx, layer);
+    } else {
+      ctx.translate(layer.x, layer.y);
+      ctx.rotate(((layer.rotation || 0) * Math.PI) / 180);
+      const sc = (layer.scale ?? 100) / 100;
+      ctx.scale(sc, sc);
+
+      if (layer.type === 'image') {
+        drawImageLayer(ctx, layer, story);
+      } else if (layer.type === 'grid') {
+        drawGridLayer(
+          ctx,
+          layer,
+          story,
+          opts.activeGridCellIdx ?? null,
+          opts.selectedLayerId === layer.id,
+          isExport
+        );
+      } else if (layer.type === 'widget') {
+        drawWidgetLayer(ctx, layer, opts.brand);
+      } else if (layer.type === 'sticker') {
+        drawStickerTextLayer(ctx, layer);
+      }
+    }
+    ctx.restore();
+  }
+
+  // 2. Reading Scrims (Top & Bottom Gradients)
+  if (story.filter.scrimTop > 0) {
+    ctx.save();
+    const tg = ctx.createLinearGradient(0, 0, 0, CANVAS_H * 0.36);
+    tg.addColorStop(0, `rgba(0,0,0,${(story.filter.scrimTop / 100) * 0.82})`);
+    tg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = tg;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H * 0.36);
+    ctx.restore();
+  }
+  if (story.filter.scrimBottom > 0) {
+    ctx.save();
+    const bg = ctx.createLinearGradient(0, CANVAS_H * 0.64, 0, CANVAS_H);
+    bg.addColorStop(0, 'rgba(0,0,0,0)');
+    bg.addColorStop(1, `rgba(0,0,0,${(story.filter.scrimBottom / 100) * 0.85})`);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, CANVAS_H * 0.64, CANVAS_W, CANVAS_H * 0.36);
+    ctx.restore();
+  }
+
+  // 3. Vignette (preset + manual)
+  const preset = FILTER_PRESETS.find((x) => x.id === story.filter.preset) || FILTER_PRESETS[0];
+  const totalVig = Math.min(100, story.filter.vignette + Math.round(preset.vig * (story.filter.intensity / 100)));
+  if (totalVig > 0) {
+    ctx.save();
+    const vg = ctx.createRadialGradient(
+      CANVAS_W / 2,
+      CANVAS_H / 2,
+      CANVAS_W * 0.28,
+      CANVAS_W / 2,
+      CANVAS_H / 2,
+      CANVAS_H * 0.68
+    );
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, `rgba(0,0,0,${(totalVig / 100) * 0.82})`);
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.restore();
+  }
+
+  // 4. Gobo Shadows
+  drawGoboOverlay(ctx, story);
+
+  // 5. Analog Effects (60fps cached Film Grain + Light Leak + Soft Bloom)
+  if (story.effects.softBloom && story.effects.softBloomAmount > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = (story.effects.softBloomAmount / 100) * 0.35;
+    const bloom = ctx.createRadialGradient(CANVAS_W * 0.5, CANVAS_H * 0.42, 40, CANVAS_W * 0.5, CANVAS_H * 0.42, 820);
+    bloom.addColorStop(0, 'rgba(255,244,230,0.85)');
+    bloom.addColorStop(0.55, 'rgba(244,180,210,0.35)');
+    bloom.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bloom;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.restore();
+  }
+
+  if (story.effects.lightLeak && story.effects.lightLeakAmount > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = story.effects.lightLeakAmount / 100;
+    const lg = ctx.createRadialGradient(CANVAS_W * 0.88, CANVAS_H * 0.14, 30, CANVAS_W * 0.82, CANVAS_H * 0.2, 900);
+    lg.addColorStop(0, 'rgba(255, 130, 75, 0.65)');
+    lg.addColorStop(0.45, 'rgba(236, 72, 153, 0.32)');
+    lg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = lg;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    const lg2 = ctx.createRadialGradient(CANVAS_W * 0.08, CANVAS_H * 0.88, 20, CANVAS_W * 0.12, CANVAS_H * 0.84, 640);
+    lg2.addColorStop(0, 'rgba(251, 191, 36, 0.45)');
+    lg2.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = lg2;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.restore();
+  }
+
+  if (story.effects.grain && story.effects.grainAmount > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.globalAlpha = (story.effects.grainAmount / 100) * 0.32;
+    const pat = ctx.createPattern(getGrainTile(), 'repeat');
+    if (pat) {
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    }
+    ctx.restore();
+  }
+
+  // 5.5 Story Frame Overlay (Molduras StoryLabs)
+  if (story.frame && story.frame !== 'none') {
+    drawStoryFrameOverlay(ctx, story.frame, opts.brand.handle);
+  }
+
+  // 6. Active Brush stroke during drag
+  if (!isExport && opts.activeBrushLayer) {
+    drawBrushLayer(ctx, opts.activeBrushLayer);
+  }
+
+  // 7. Editor-only Overlays (Safe Zone, Snap Guides, Handles)
+  if (!isExport) {
+    if (opts.showSafeZone) {
+      drawInstagramSafeZone(ctx, opts.brand.handle);
+    }
+
+    if (opts.guides) {
+      const g = opts.guides;
+      ctx.save();
+      ctx.strokeStyle = '#845EF7';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([14, 10]);
+      if (g.vCenter) {
+        ctx.beginPath();
+        ctx.moveTo(CANVAS_W / 2, 0);
+        ctx.lineTo(CANVAS_W / 2, CANVAS_H);
+        ctx.stroke();
+      }
+      if (g.hCenter) {
+        ctx.beginPath();
+        ctx.moveTo(0, CANVAS_H / 2);
+        ctx.lineTo(CANVAS_W, CANVAS_H / 2);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#FF6B8B';
+      if (g.safeLeft) {
+        ctx.beginPath();
+        ctx.moveTo(90, 0);
+        ctx.lineTo(90, CANVAS_H);
+        ctx.stroke();
+      }
+      if (g.safeRight) {
+        ctx.beginPath();
+        ctx.moveTo(CANVAS_W - 90, 0);
+        ctx.lineTo(CANVAS_W - 90, CANVAS_H);
+        ctx.stroke();
+      }
+      if (g.safeTop) {
+        ctx.beginPath();
+        ctx.moveTo(0, 250);
+        ctx.lineTo(CANVAS_W, 250);
+        ctx.stroke();
+      }
+      if (g.safeBottom) {
+        ctx.beginPath();
+        ctx.moveTo(0, 1620);
+        ctx.lineTo(CANVAS_W, 1620);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (opts.selectedLayerId) {
+      const sel = story.layers.find((l) => l.id === opts.selectedLayerId && l.visible);
+      if (sel && sel.type !== 'brush') {
+        drawSelectionHandles(ctx, sel);
+      }
+    }
+  }
+}
+
+// ==================== ISOLATED LAYER AUTO-TRIM PNG EXPORTER ====================
+export function trimTransparentCanvas(source: HTMLCanvasElement, padding = 16): HTMLCanvasElement {
+  const sCtx = source.getContext('2d');
+  if (!sCtx) return source;
+  const { width, height } = source;
+  const data = sCtx.getImageData(0, 0, width, height).data;
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const alpha = data[(y * width + x) * 4 + 3];
+      if (alpha > 4) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) return source;
+
+  const cropX = Math.max(0, minX - padding);
+  const cropY = Math.max(0, minY - padding);
+  const cropW = Math.min(width - cropX, maxX - minX + 1 + padding * 2);
+  const cropH = Math.min(height - cropY, maxY - minY + 1 + padding * 2);
+
+  const out = document.createElement('canvas');
+  out.width = Math.max(1, cropW);
+  out.height = Math.max(1, cropH);
+  const oCtx = out.getContext('2d');
+  if (oCtx) {
+    oCtx.drawImage(source, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+  }
+  return out;
+}
+
+export function renderIsolatedLayerCanvas(
+  layer: StudioLayer,
+  story: StoryDoc,
+  brand: BrandKit
+): HTMLCanvasElement {
+  const off = document.createElement('canvas');
+  off.width = CANVAS_W;
+  off.height = CANVAS_H;
+  const oCtx = off.getContext('2d');
+  if (!oCtx) return off;
+
+  oCtx.save();
+  oCtx.globalAlpha = (layer.opacity ?? 100) / 100;
+  applyShadowPreset(oCtx, layer);
+
+  if (layer.type === 'brush') {
+    drawBrushLayer(oCtx, layer);
+  } else {
+    oCtx.translate(layer.x, layer.y);
+    oCtx.rotate(((layer.rotation || 0) * Math.PI) / 180);
+    const sc = (layer.scale ?? 100) / 100;
+    oCtx.scale(sc, sc);
+    if (layer.type === 'image') drawImageLayer(oCtx, layer, story);
+    else if (layer.type === 'grid') drawGridLayer(oCtx, layer, story, null, false, true);
+    else if (layer.type === 'widget') drawWidgetLayer(oCtx, layer, brand);
+    else if (layer.type === 'sticker') drawStickerTextLayer(oCtx, layer);
+  }
+  oCtx.restore();
+
+  return trimTransparentCanvas(off, 24);
+}
+
+// ==================== EYEDROPPER PIXEL SAMPLER ====================
+export function sampleStoryPixelHex(
+  story: StoryDoc,
+  brand: BrandKit,
+  canvasX: number,
+  canvasY: number
+): string {
+  const off = document.createElement('canvas');
+  off.width = CANVAS_W;
+  off.height = CANVAS_H;
+  const oCtx = off.getContext('2d');
+  if (!oCtx) return '#FFFFFF';
+  renderStoryCanvas(oCtx, story, { isExport: true, brand });
+  const px = Math.max(0, Math.min(CANVAS_W - 1, Math.round(canvasX)));
+  const py = Math.max(0, Math.min(CANVAS_H - 1, Math.round(canvasY)));
+  const d = oCtx.getImageData(px, py, 1, 1).data;
+  const toHex = (v: number) => v.toString(16).padStart(2, '0');
+  return `#${toHex(d[0])}${toHex(d[1])}${toHex(d[2])}`.toUpperCase();
+}

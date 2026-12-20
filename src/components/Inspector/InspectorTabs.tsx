@@ -1,0 +1,1531 @@
+import React, { useState } from 'react';
+import {
+  Bell,
+  BookmarkPlus,
+  Calendar,
+  Camera,
+  Check,
+  Clock,
+  Eraser,
+  FileDown,
+  FileUp,
+  HelpCircle,
+  LayoutGrid,
+  Link2,
+  ListChecks,
+  Music,
+  Palette,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  SquareStack,
+  Stamp,
+  Star,
+  Sun,
+  Trash2,
+  Upload,
+  Vote,
+  Wand2,
+} from 'lucide-react';
+import { FILTER_PRESETS } from '../../canvasEngine/renderer';
+import { CURATED_PALETTES } from '../../canvasEngine/stickerCatalog';
+import { BUILTIN_TEMPLATES } from '../../canvasEngine/templates';
+import { assetStore } from '../../storage/indexedDB';
+import { useStudio } from '../../store/useStudioStore';
+import {
+  BrushStyle,
+  GoboType,
+  GridPreset,
+  ImageShape,
+  StoryFrameType,
+  WidgetTheme,
+  WidgetType,
+} from '../../types/studio';
+import { BrandSwatches } from './BrandSwatches';
+
+// ==================== TAB 1: MODELOS & MEUS TEMPLATES ====================
+export const ModelosTab: React.FC = () => {
+  const {
+    applyBuiltInTemplate,
+    userTemplates,
+    saveCurrentAsTemplate,
+    applyUserTemplate,
+    deleteUserTemplate,
+  } = useStudio();
+
+  const [tplName, setTplName] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await saveCurrentAsTemplate(tplName || `Meu Template ${userTemplates.length + 1}`);
+      setTplName('');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div>
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="font-bold text-slate-200">Modelos Prontos (1-Clique)</h2>
+          <span className="text-[11px] text-slate-400">100% editáveis</span>
+        </div>
+        <div className="grid grid-cols-2 gap-2.5">
+          {BUILTIN_TEMPLATES.map((tpl, idx) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => applyBuiltInTemplate(tpl.id)}
+              className={`p-2.5 rounded-xl bg-[#0B1020] hover:bg-slate-800/80 border border-white/10 text-left transition ${
+                idx === BUILTIN_TEMPLATES.length - 1 ? 'col-span-2 flex items-center gap-3' : ''
+              }`}
+            >
+              <div
+                className={`rounded-lg border border-white/10 flex items-center justify-center text-white/90 font-bold text-[11px] shrink-0 ${
+                  idx === BUILTIN_TEMPLATES.length - 1 ? 'w-16 h-16' : 'h-20 mb-2'
+                }`}
+                style={{
+                  background: `linear-gradient(135deg, ${tpl.accentFrom}, ${tpl.accentTo})`,
+                }}
+              >
+                {tpl.title.split(' ')[0]}
+              </div>
+              <div className="min-w-0">
+                <div className="font-bold text-white truncate">{tpl.title}</div>
+                <div className="text-[10.5px] text-slate-400 leading-snug mt-0.5">{tpl.subtitle}</div>
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Salvar como Meu Template */}
+      <form onSubmit={handleSave} className="border-t border-white/10 pt-3.5 space-y-2">
+        <span className="font-bold text-slate-200 block">Salvar Story atual em &ldquo;Meus Templates&rdquo;</span>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={tplName}
+            onChange={(e) => setTplName(e.target.value)}
+            placeholder="Nome do template..."
+            className="flex-1 bg-[#090D18] border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#845EF7]"
+          />
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-3 py-2 rounded-xl accent-grad text-white font-bold flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5" />
+            Salvar
+          </button>
+        </div>
+      </form>
+
+      {/* Meus Templates (IndexedDB) */}
+      <div className="border-t border-white/10 pt-3.5 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="font-bold text-slate-200">Meus Templates ({userTemplates.length})</span>
+          <span className="text-[10.5px] text-slate-400">Salvos offline</span>
+        </div>
+        {userTemplates.length === 0 ? (
+          <div className="py-5 px-3 rounded-xl bg-[#090D18]/60 border border-white/5 text-center text-slate-400">
+            Monte um Story e clique em Salvar acima para reutilizar seu layout sempre que quiser.
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5">
+            {userTemplates.map((tpl) => {
+              const thumb = assetStore.getDataUrl(tpl.thumbnailAssetId);
+              return (
+                <div
+                  key={tpl.id}
+                  className="rounded-xl bg-[#0B1020] border border-white/10 overflow-hidden flex flex-col"
+                >
+                  <button
+                    type="button"
+                    onClick={() => applyUserTemplate(tpl)}
+                    className="h-32 w-full bg-[#070A13] overflow-hidden relative group"
+                  >
+                    {thumb ? (
+                      <img
+                        src={thumb}
+                        alt={tpl.name}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-slate-500">Sem prévia</div>
+                    )}
+                  </button>
+                  <div className="px-2 py-1.5 flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-semibold text-slate-200 truncate">{tpl.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => deleteUserTemplate(tpl.id)}
+                      className="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300"
+                      title="Excluir template"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ==================== TAB 2: FOTOS, FORMAS & GRADES INTERATIVAS ====================
+const SHAPES: Array<{ id: ImageShape; label: string }> = [
+  { id: 'none', label: 'Padrão' },
+  { id: 'circle', label: 'Círculo' },
+  { id: 'arch', label: 'Arco' },
+  { id: 'polaroid', label: 'Polaroid' },
+  { id: 'star', label: 'Estrela' },
+  { id: 'heart', label: 'Coração' },
+  { id: 'wave', label: 'Onda' },
+  { id: 'torn', label: 'Rasgada' },
+];
+
+export const FotosGradesTab: React.FC = () => {
+  const {
+    demoPhotos,
+    selectedLayer,
+    activeGridCellIdx,
+    setActiveGridCellIdx,
+    addImageLayer,
+    addGridLayer,
+    updateLayer,
+    commitHistory,
+    showToast,
+  } = useStudio();
+
+  const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const assetId = await assetStore.registerFile(file);
+    addImageLayer(assetId, file.name.replace(/\.[^.]+$/, '').slice(0, 20));
+    showToast('Foto adicionada ao Story!');
+    e.target.value = '';
+  };
+
+  const handleReplaceGridCellPhoto = async (e: React.ChangeEvent<HTMLInputElement>, cellIdx: number) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedLayer || selectedLayer.type !== 'grid') return;
+    const assetId = await assetStore.registerFile(file);
+    updateLayer(
+      selectedLayer.id,
+      (l) => {
+        if (l.type !== 'grid') return l;
+        const cells = l.cells.map((c, idx) =>
+          idx === cellIdx ? { ...c, assetId, zoom: 1, offsetX: 0, offsetY: 0 } : c
+        );
+        return { ...l, cells };
+      },
+      true
+    );
+    showToast(`Foto da célula ${cellIdx + 1} atualizada!`);
+    e.target.value = '';
+  };
+
+  const activeGrid = selectedLayer?.type === 'grid' ? selectedLayer : null;
+  const activeCellIdx = activeGrid ? activeGridCellIdx ?? 0 : 0;
+  const activeCell = activeGrid ? activeGrid.cells[activeCellIdx] : null;
+
+  return (
+    <div className="space-y-4 text-xs">
+      {/* Upload Gallery + Direct Mobile Camera */}
+      <div className="grid grid-cols-2 gap-2">
+        <label className="p-3 rounded-xl accent-grad text-white font-bold flex flex-col items-center justify-center gap-1.5 cursor-pointer shadow-lg shadow-[#845EF7]/20 hover:opacity-95 transition">
+          <Upload className="w-4 h-4" />
+          <span>Galeria / Foto</span>
+          <input type="file" accept="image/*" onChange={handleUploadPhoto} className="hidden" />
+        </label>
+
+        <label className="p-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 font-bold text-slate-100 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition">
+          <Camera className="w-4 h-4 text-[#FF6B8B]" />
+          <span>Usar Câmera</span>
+          <input type="file" accept="image/*" capture="environment" onChange={handleUploadPhoto} className="hidden" />
+        </label>
+      </div>
+
+      {/* Local Demo Photos (Zero CORS) */}
+      <div>
+        <span className="font-bold text-slate-300 block mb-2">Fotos Demo Locais (clique para inserir)</span>
+        <div className="grid grid-cols-3 gap-2">
+          {demoPhotos.map((p) => (
+            <button
+              key={p.assetId}
+              type="button"
+              onClick={() => {
+                if (activeGrid && activeCell) {
+                  updateLayer(
+                    activeGrid.id,
+                    (l) => {
+                      if (l.type !== 'grid') return l;
+                      const cells = l.cells.map((c, idx) =>
+                        idx === activeCellIdx ? { ...c, assetId: p.assetId, zoom: 1, offsetX: 0, offsetY: 0 } : c
+                      );
+                      return { ...l, cells };
+                    },
+                    true
+                  );
+                  showToast(`"${p.name}" aplicada à célula ${activeCellIdx + 1}`);
+                } else {
+                  addImageLayer(p.assetId, p.name);
+                  showToast(`Foto "${p.name}" inserida!`);
+                }
+              }}
+              className="aspect-[9/12] rounded-xl overflow-hidden border border-white/15 hover:border-[#845EF7] relative group transition"
+            >
+              <img src={p.dataUrl} alt={p.name} className="w-full h-full object-cover" />
+              <span className="absolute inset-x-0 bottom-0 bg-black/65 py-1 text-[10px] font-semibold text-white">
+                {p.name}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Shape Masking */}
+      <div className="border-t border-white/10 pt-3.5 space-y-2">
+        <span className="font-bold text-slate-200 block">Recorte em Formas (Shape Masking)</span>
+        <div className="grid grid-cols-4 gap-1.5">
+          {SHAPES.map((sh) => {
+            const isActive = selectedLayer?.type === 'image' && selectedLayer.shape === sh.id;
+            return (
+              <button
+                key={sh.id}
+                type="button"
+                onClick={() => {
+                  if (!selectedLayer || selectedLayer.type !== 'image') {
+                    showToast('Selecione uma camada de foto no canvas primeiro.');
+                    return;
+                  }
+                  updateLayer(
+                    selectedLayer.id,
+                    (l) => (l.type === 'image' ? { ...l, shape: sh.id } : l),
+                    true
+                  );
+                  showToast(`Recorte "${sh.label}" aplicado!`);
+                }}
+                className={`py-2 rounded-lg text-[11px] font-semibold transition ${
+                  isActive
+                    ? 'bg-[#845EF7] text-white shadow'
+                    : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {sh.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Polaroid Caption Editor */}
+        {selectedLayer?.type === 'image' && selectedLayer.shape === 'polaroid' && (
+          <div className="pt-1">
+            <label className="text-slate-400 block mb-1">Legenda da Polaroid</label>
+            <input
+              type="text"
+              value={selectedLayer.caption || ''}
+              onChange={(e) =>
+                updateLayer(selectedLayer.id, (l) =>
+                  l.type === 'image' ? { ...l, caption: e.target.value } : l
+                )
+              }
+              onBlur={commitHistory}
+              placeholder="Digite a legenda..."
+              className="w-full bg-[#090D18] border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#845EF7]"
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Interactive Photo Grids */}
+      <div className="border-t border-white/10 pt-3.5 space-y-2.5">
+        <span className="font-bold text-slate-200 block">Grades Interativas (2, 3 e 4 Fotos)</span>
+        <div className="grid grid-cols-2 gap-2">
+          {(
+            [
+              { id: '2-split-v', label: '2 Fotos Empilhadas' },
+              { id: '2-split-h', label: '2 Fotos Lado a Lado' },
+              { id: '3-editorial', label: '3 Fotos Editorial' },
+              { id: '4-quad', label: '4 Fotos 2×2' },
+            ] as Array<{ id: GridPreset; label: string }>
+          ).map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => addGridLayer(g.id)}
+              className="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 font-semibold text-slate-100 flex items-center gap-2 transition"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-[#845EF7] shrink-0" />
+              <span className="truncate">{g.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Active Grid Inspector */}
+        {activeGrid && activeCell && (
+          <div className="p-3 rounded-xl bg-[#090D18] border border-[#FF6B8B]/40 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white">Editar Grade Selecionada</span>
+              <span className="text-[11px] font-mono text-[#FF6B8B]">Célula {activeCellIdx + 1}</span>
+            </div>
+
+            {/* Cell selector buttons */}
+            <div className="grid grid-cols-4 gap-1.5">
+              {activeGrid.cells.map((c, idx) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setActiveGridCellIdx(idx)}
+                  className={`py-1.5 rounded-lg text-[11px] font-bold transition ${
+                    activeCellIdx === idx
+                      ? 'bg-[#FF6B8B] text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Foto {idx + 1}
+                </button>
+              ))}
+            </div>
+
+            <label className="w-full py-2 px-3 rounded-xl bg-[#845EF7] hover:bg-[#7048E8] text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer transition">
+              <Upload className="w-3.5 h-3.5" />
+              Trocar Foto da Célula {activeCellIdx + 1}
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => handleReplaceGridCellPhoto(e, activeCellIdx)}
+                className="hidden"
+              />
+            </label>
+
+            {/* Cell Zoom & Pan */}
+            <div className="space-y-2">
+              <div>
+                <div className="flex justify-between text-slate-400 mb-1">
+                  <span>Zoom na Célula {activeCellIdx + 1}</span>
+                  <span className="font-mono tabular-nums text-white">{Math.round(activeCell.zoom * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={2.6}
+                  step={0.05}
+                  value={activeCell.zoom}
+                  onChange={(e) => {
+                    const z = Number(e.target.value);
+                    updateLayer(activeGrid.id, (l) => {
+                      if (l.type !== 'grid') return l;
+                      return {
+                        ...l,
+                        cells: l.cells.map((c, idx) => (idx === activeCellIdx ? { ...c, zoom: z } : c)),
+                      };
+                    });
+                  }}
+                  onMouseUp={commitHistory}
+                  className="studio-slider"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>Mover X</span>
+                    <span className="font-mono tabular-nums text-white">{Math.round(activeCell.offsetX * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.05}
+                    value={activeCell.offsetX}
+                    onChange={(e) => {
+                      const ox = Number(e.target.value);
+                      updateLayer(activeGrid.id, (l) => {
+                        if (l.type !== 'grid') return l;
+                        return {
+                          ...l,
+                          cells: l.cells.map((c, idx) => (idx === activeCellIdx ? { ...c, offsetX: ox } : c)),
+                        };
+                      });
+                    }}
+                    onMouseUp={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>Mover Y</span>
+                    <span className="font-mono tabular-nums text-white">{Math.round(activeCell.offsetY * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.05}
+                    value={activeCell.offsetY}
+                    onChange={(e) => {
+                      const oy = Number(e.target.value);
+                      updateLayer(activeGrid.id, (l) => {
+                        if (l.type !== 'grid') return l;
+                        return {
+                          ...l,
+                          cells: l.cells.map((c, idx) => (idx === activeCellIdx ? { ...c, offsetY: oy } : c)),
+                        };
+                      });
+                    }}
+                    onMouseUp={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+              </div>
+
+              {/* Gap & Border Radius */}
+              <div className="grid grid-cols-2 gap-2.5 pt-1 border-t border-white/10">
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>Espaçamento</span>
+                    <span className="font-mono tabular-nums text-white">{activeGrid.gap}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={60}
+                    value={activeGrid.gap}
+                    onChange={(e) =>
+                      updateLayer(activeGrid.id, (l) => (l.type === 'grid' ? { ...l, gap: Number(e.target.value) } : l))
+                    }
+                    onMouseUp={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>Bordas</span>
+                    <span className="font-mono tabular-nums text-white">{activeGrid.radius}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={80}
+                    value={activeGrid.radius}
+                    onChange={(e) =>
+                      updateLayer(activeGrid.id, (l) =>
+                        l.type === 'grid' ? { ...l, radius: Number(e.target.value) } : l
+                      )
+                    }
+                    onMouseUp={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// ==================== TAB 3: FILTROS PRO, GOBOS & EFEITOS 60FPS ====================
+export const FiltrosTab: React.FC = () => {
+  const { currentStory, updateCurrentStory, commitHistory, showToast } = useStudio();
+  const f = currentStory.filter;
+  const gobo = currentStory.gobo;
+  const fx = currentStory.effects;
+
+  const setFilter = (patch: Partial<typeof f>, commit = false) => {
+    updateCurrentStory((s) => ({ ...s, filter: { ...s.filter, ...patch } }), commit);
+  };
+
+  const setGobo = (patch: Partial<typeof gobo>, commit = false) => {
+    updateCurrentStory((s) => ({ ...s, gobo: { ...s.gobo, ...patch } }), commit);
+  };
+
+  const setFx = (patch: Partial<typeof fx>, commit = false) => {
+    updateCurrentStory((s) => ({ ...s, effects: { ...s.effects, ...patch } }), commit);
+  };
+
+  const resetAll = () => {
+    updateCurrentStory(
+      (s) => ({
+        ...s,
+        filter: {
+          preset: 'original',
+          intensity: 100,
+          brightness: 100,
+          contrast: 100,
+          saturation: 100,
+          temperature: 0,
+          vignette: 0,
+          scrimTop: 0,
+          scrimBottom: 0,
+        },
+        gobo: { type: 'none', opacity: 45, blur: 18, rotation: -14 },
+        effects: { grain: false, grainAmount: 50, lightLeak: false, lightLeakAmount: 65, softBloom: false, softBloomAmount: 50 },
+      }),
+      true
+    );
+    showToast('Filtros e efeitos resetados');
+  };
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="flex items-center justify-between">
+        <span className="font-bold text-slate-200">{FILTER_PRESETS.length} Presets Pro</span>
+        <button
+          type="button"
+          onClick={resetAll}
+          className="text-[11px] font-semibold text-[#FF6B8B] hover:underline flex items-center gap-1"
+        >
+          <RotateCcw className="w-3 h-3" /> Resetar
+        </button>
+      </div>
+
+      {/* Real 0-100% Preset Intensity */}
+      <div>
+        <div className="flex justify-between text-slate-400 mb-1">
+          <span>Intensidade Real do Preset</span>
+          <span className="font-mono tabular-nums text-white">{f.intensity}%</span>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          value={f.intensity}
+          onChange={(e) => setFilter({ intensity: Number(e.target.value) })}
+          onMouseUp={commitHistory}
+          className="studio-slider"
+        />
+      </div>
+
+      {/* Presets Grid */}
+      <div className="grid grid-cols-2 gap-1.5">
+        {FILTER_PRESETS.map((p) => {
+          const active = f.preset === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setFilter({ preset: p.id }, true)}
+              className={`p-2 rounded-xl border text-left flex items-center gap-2 font-semibold transition ${
+                active
+                  ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
+                  : 'bg-[#0B1020] border-white/10 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <span
+                className="w-4 h-4 rounded-md shrink-0 border border-white/20"
+                style={{ backgroundColor: p.dot }}
+              />
+              <span className="truncate">{p.name}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Fine Adjustments + Temperature + Reading Scrims */}
+      <div className="border-t border-white/10 pt-3.5 space-y-2.5">
+        <span className="font-bold text-slate-200 block">Ajustes Finos & Scrims de Leitura</span>
+        {(
+          [
+            { key: 'brightness', label: 'Brilho', min: 50, max: 150, suf: '%' },
+            { key: 'contrast', label: 'Contraste', min: 50, max: 150, suf: '%' },
+            { key: 'saturation', label: 'Saturação', min: 0, max: 200, suf: '%' },
+            { key: 'temperature', label: 'Temperatura (Frio / Quente)', min: -100, max: 100, suf: '' },
+            { key: 'vignette', label: 'Vinheta', min: 0, max: 100, suf: '%' },
+            { key: 'scrimTop', label: 'Scrim Superior (Leitura)', min: 0, max: 100, suf: '%' },
+            { key: 'scrimBottom', label: 'Scrim Inferior (Leitura)', min: 0, max: 100, suf: '%' },
+          ] as const
+        ).map((sl) => (
+          <div key={sl.key}>
+            <div className="flex justify-between text-slate-400 mb-1">
+              <span>{sl.label}</span>
+              <span className="font-mono tabular-nums text-white">
+                {f[sl.key]}
+                {sl.suf}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={sl.min}
+              max={sl.max}
+              value={f[sl.key]}
+              onChange={(e) => setFilter({ [sl.key]: Number(e.target.value) })}
+              onMouseUp={commitHistory}
+              className="studio-slider"
+            />
+          </div>
+        ))}
+      </div>
+
+      {/* Sombras Gobo */}
+      <div className="border-t border-white/10 pt-3.5 space-y-2.5">
+        <span className="font-bold text-slate-200 block">Sombras Gobo (Luz Natural)</span>
+        <div className="grid grid-cols-5 gap-1">
+          {(
+            [
+              { id: 'none', label: 'Sem' },
+              { id: 'persiana', label: 'Persiana' },
+              { id: 'folhas', label: 'Folhas' },
+              { id: 'janela', label: 'Janela' },
+              { id: 'spotlight', label: 'Spot' },
+            ] as Array<{ id: GoboType; label: string }>
+          ).map((gb) => (
+            <button
+              key={gb.id}
+              type="button"
+              onClick={() => setGobo({ type: gb.id }, true)}
+              className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition ${
+                gobo.type === gb.id ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              {gb.label}
+            </button>
+          ))}
+        </div>
+
+        {gobo.type !== 'none' && (
+          <div className="grid grid-cols-3 gap-2 pt-1">
+            <div>
+              <div className="flex justify-between text-slate-400 mb-1">
+                <span>Opac.</span>
+                <span className="font-mono tabular-nums text-white">{gobo.opacity}%</span>
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={100}
+                value={gobo.opacity}
+                onChange={(e) => setGobo({ opacity: Number(e.target.value) })}
+                onMouseUp={commitHistory}
+                className="studio-slider"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-slate-400 mb-1">
+                <span>Blur</span>
+                <span className="font-mono tabular-nums text-white">{gobo.blur}px</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={50}
+                value={gobo.blur}
+                onChange={(e) => setGobo({ blur: Number(e.target.value) })}
+                onMouseUp={commitHistory}
+                className="studio-slider"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-slate-400 mb-1">
+                <span>Ângulo</span>
+                <span className="font-mono tabular-nums text-white">{gobo.rotation}°</span>
+              </div>
+              <input
+                type="range"
+                min={-180}
+                max={180}
+                value={gobo.rotation}
+                onChange={(e) => setGobo({ rotation: Number(e.target.value) })}
+                onMouseUp={commitHistory}
+                className="studio-slider"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Analog Effects: 60fps Film Grain, Light Leaks, Soft Bloom */}
+      <div className="border-t border-white/10 pt-3.5 space-y-2.5">
+        <span className="font-bold text-slate-200 block">Efeitos Analógicos (60fps)</span>
+        <div className="grid grid-cols-3 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setFx({ grain: !fx.grain }, true)}
+            className={`py-2 px-2 rounded-xl border font-semibold text-[11px] flex items-center justify-center gap-1 transition ${
+              fx.grain ? 'bg-[#845EF7]/25 border-[#845EF7] text-white' : 'bg-slate-800 border-white/10 text-slate-300'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-purple-300" />
+            Film Grain
+          </button>
+          <button
+            type="button"
+            onClick={() => setFx({ lightLeak: !fx.lightLeak }, true)}
+            className={`py-2 px-2 rounded-xl border font-semibold text-[11px] flex items-center justify-center gap-1 transition ${
+              fx.lightLeak
+                ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
+                : 'bg-slate-800 border-white/10 text-slate-300'
+            }`}
+          >
+            <Sun className="w-3.5 h-3.5 text-amber-400" />
+            Light Leak
+          </button>
+          <button
+            type="button"
+            onClick={() => setFx({ softBloom: !fx.softBloom }, true)}
+            className={`py-2 px-2 rounded-xl border font-semibold text-[11px] flex items-center justify-center gap-1 transition ${
+              fx.softBloom
+                ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
+                : 'bg-slate-800 border-white/10 text-slate-300'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#FF6B8B]" />
+            Soft Bloom
+          </button>
+        </div>
+
+        {fx.grain && (
+          <div>
+            <div className="flex justify-between text-slate-400 mb-1">
+              <span>Intensidade do Grão</span>
+              <span className="font-mono tabular-nums text-white">{fx.grainAmount}%</span>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              value={fx.grainAmount}
+              onChange={(e) => setFx({ grainAmount: Number(e.target.value) })}
+              onMouseUp={commitHistory}
+              className="studio-slider"
+            />
+          </div>
+        )}
+        {fx.lightLeak && (
+          <div>
+            <div className="flex justify-between text-slate-400 mb-1">
+              <span>Intensidade Light Leak</span>
+              <span className="font-mono tabular-nums text-white">{fx.lightLeakAmount}%</span>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              value={fx.lightLeakAmount}
+              onChange={(e) => setFx({ lightLeakAmount: Number(e.target.value) })}
+              onMouseUp={commitHistory}
+              className="studio-slider"
+            />
+          </div>
+        )}
+        {fx.softBloom && (
+          <div>
+            <div className="flex justify-between text-slate-400 mb-1">
+              <span>Intensidade Soft Bloom</span>
+              <span className="font-mono tabular-nums text-white">{fx.softBloomAmount}%</span>
+            </div>
+            <input
+              type="range"
+              min={10}
+              max={100}
+              value={fx.softBloomAmount}
+              onChange={(e) => setFx({ softBloomAmount: Number(e.target.value) })}
+              onMouseUp={commitHistory}
+              className="studio-slider"
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Molduras de Story (Story Frames) */}
+      <div className="border-t border-white/10 pt-3.5 space-y-2">
+        <span className="font-bold text-slate-200 block">Molduras de Story (1-Clique)</span>
+        <div className="grid grid-cols-5 gap-1">
+          {(
+            [
+              { id: 'none', label: 'Sem' },
+              { id: 'viewfinder', label: 'REC' },
+              { id: 'film35mm', label: '35mm' },
+              { id: 'editorial', label: 'Editorial' },
+              { id: 'polaroid-frame', label: 'Polaroid' },
+            ] as Array<{ id: StoryFrameType; label: string }>
+          ).map((fr) => {
+            const active = (currentStory.frame || 'none') === fr.id;
+            return (
+              <button
+                key={fr.id}
+                type="button"
+                onClick={() => updateCurrentStory((s) => ({ ...s, frame: fr.id }), true)}
+                className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition ${
+                  active ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {fr.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ==================== TAB 4: WIDGETS INTERATIVOS EDITÁVEIS ====================
+const WIDGET_CATALOG: Array<{ type: WidgetType; title: string; desc: string; icon: React.ReactNode }> = [
+  { type: 'notification', title: 'Notificação Lembrete', desc: 'Estilo tela bloqueada iOS para ganchos', icon: <Bell className="w-4 h-4 text-[#FF6B8B]" /> },
+  { type: 'rating', title: 'Avaliação 5 Estrelas', desc: 'Review com estrelas clicáveis (1 a 5)', icon: <Star className="w-4 h-4 text-amber-400" /> },
+  { type: 'calendar', title: 'Calendário Editorial', desc: 'Mês, dia em destaque e compromisso', icon: <Calendar className="w-4 h-4 text-[#845EF7]" /> },
+  { type: 'linkcta', title: 'Botão Link / CTA', desc: 'Chamada estilizada para link no Story', icon: <Link2 className="w-4 h-4 text-sky-400" /> },
+  { type: 'enquete', title: 'Enquete Interativa', desc: 'Pergunta + 2 opções com barras %', icon: <Vote className="w-4 h-4 text-[#845EF7]" /> },
+  { type: 'checklist', title: 'Checklist Diário', desc: 'Itens marcáveis + progresso % automático', icon: <ListChecks className="w-4 h-4 text-emerald-400" /> },
+  { type: 'music', title: 'Music Player', desc: 'Título, artista, waveform e capa editável', icon: <Music className="w-4 h-4 text-[#FF6B8B]" /> },
+  { type: 'pergunta', title: 'Caixa de Pergunta', desc: 'Card interativo de perguntas', icon: <HelpCircle className="w-4 h-4 text-rose-400" /> },
+  { type: 'clock', title: 'Clima & Hora', desc: 'Horário em destaque, data e temperatura', icon: <Clock className="w-4 h-4 text-amber-400" /> },
+  { type: 'glasscard', title: 'Card Glassmorphism', desc: 'Cartão translúcido editorial com selo', icon: <SquareStack className="w-4 h-4 text-sky-400" /> },
+];
+
+export const WidgetsTab: React.FC = () => {
+  const { selectedLayer, addWidgetLayer, updateLayer, commitHistory, showToast } = useStudio();
+  const activeWidget = selectedLayer?.type === 'widget' ? selectedLayer : null;
+
+  const handleMusicCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !activeWidget) return;
+    const assetId = await assetStore.registerFile(file);
+    updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, coverAssetId: assetId } : l), true);
+    showToast('Capa do Music Player atualizada!');
+    e.target.value = '';
+  };
+
+  return (
+    <div className="space-y-4 text-xs">
+      {/* Live Widget Editor when a Widget layer is selected */}
+      {activeWidget && (
+        <div className="p-3 rounded-xl bg-[#090D18] border border-[#845EF7]/45 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-white">Editando: {activeWidget.name}</span>
+            <span className="text-[10.5px] text-purple-300">Ao vivo</span>
+          </div>
+
+          {(activeWidget.widgetType === 'glasscard' ||
+            activeWidget.widgetType === 'notification' ||
+            activeWidget.widgetType === 'rating' ||
+            activeWidget.widgetType === 'calendar') && (
+            <div>
+              <label className="text-slate-400 block mb-1">
+                {activeWidget.widgetType === 'calendar' ? 'Mês' : 'Etiqueta Superior'}
+              </label>
+              <input
+                type="text"
+                value={activeWidget.badgeText || ''}
+                onChange={(e) =>
+                  updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, badgeText: e.target.value } : l))
+                }
+                onBlur={commitHistory}
+                className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2.5 py-1.5 text-white outline-none focus:border-[#845EF7]"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="text-slate-400 block mb-1">
+              {activeWidget.widgetType === 'calendar' ? 'Dia' : 'Título / Pergunta / Hora'}
+            </label>
+            <input
+              type="text"
+              value={activeWidget.title}
+              onChange={(e) =>
+                updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, title: e.target.value } : l))
+              }
+              onBlur={commitHistory}
+              className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2.5 py-1.5 text-white outline-none focus:border-[#845EF7]"
+            />
+          </div>
+
+          {activeWidget.widgetType === 'rating' && (
+            <div>
+              <label className="text-slate-400 block mb-1">Nota em Estrelas</label>
+              <div className="flex items-center gap-1.5">
+                {[1, 2, 3, 4, 5].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() =>
+                      updateLayer(
+                        activeWidget.id,
+                        (l) =>
+                          l.type === 'widget'
+                            ? { ...l, ratingValue: st, subtitle: `${st}.0 / 5.0 · ${st >= 4 ? 'Super aprovado!' : 'Nota sincera'}` }
+                            : l,
+                        true
+                      )
+                    }
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center border transition ${
+                      st <= (activeWidget.ratingValue ?? 5)
+                        ? 'bg-amber-500/20 border-amber-400 text-amber-400'
+                        : 'bg-[#131A2E] border-white/10 text-slate-500'
+                    }`}
+                  >
+                    <Star className={`w-4 h-4 ${st <= (activeWidget.ratingValue ?? 5) ? 'fill-amber-400' : ''}`} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(activeWidget.widgetType === 'music' ||
+            activeWidget.widgetType === 'pergunta' ||
+            activeWidget.widgetType === 'clock' ||
+            activeWidget.widgetType === 'glasscard' ||
+            activeWidget.widgetType === 'notification' ||
+            activeWidget.widgetType === 'rating' ||
+            activeWidget.widgetType === 'calendar' ||
+            activeWidget.widgetType === 'linkcta') && (
+            <div>
+              <label className="text-slate-400 block mb-1">
+                {activeWidget.widgetType === 'music' ? 'Artista / Álbum' : 'Subtítulo / Texto'}
+              </label>
+              <textarea
+                rows={activeWidget.widgetType === 'glasscard' ? 3 : 2}
+                value={activeWidget.subtitle || ''}
+                onChange={(e) =>
+                  updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, subtitle: e.target.value } : l))
+                }
+                onBlur={commitHistory}
+                className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2.5 py-1.5 text-white outline-none focus:border-[#845EF7]"
+              />
+            </div>
+          )}
+
+          {activeWidget.widgetType === 'music' && (
+            <label className="w-full py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition">
+              <Upload className="w-3.5 h-3.5 text-[#FF6B8B]" />
+              Trocar Capa do Álbum
+              <input type="file" accept="image/*" onChange={handleMusicCoverUpload} className="hidden" />
+            </label>
+          )}
+
+          {activeWidget.widgetType === 'enquete' && (
+            <div className="space-y-2">
+              <label className="text-slate-400 block">Opções & Percentual</label>
+              {[0, 1].map((idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={activeWidget.options[idx] || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      updateLayer(activeWidget.id, (l) => {
+                        if (l.type !== 'widget') return l;
+                        const opts = [...(l.options || ['', ''])];
+                        opts[idx] = val;
+                        return { ...l, options: opts };
+                      });
+                    }}
+                    onBlur={commitHistory}
+                    className="flex-1 bg-[#131A2E] border border-white/10 rounded-lg px-2.5 py-1.5 text-white outline-none"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={(activeWidget.pollVotes || [70, 30])[idx]}
+                    onChange={(e) => {
+                      const v = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                      updateLayer(activeWidget.id, (l) => {
+                        if (l.type !== 'widget') return l;
+                        return { ...l, pollVotes: idx === 0 ? [v, 100 - v] : [100 - v, v] };
+                      });
+                    }}
+                    className="w-14 bg-[#131A2E] border border-white/10 rounded-lg py-1.5 text-center font-mono tabular-nums text-white"
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {activeWidget.widgetType === 'checklist' && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">Itens (barra % automática)</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayer(
+                      activeWidget.id,
+                      (l) => {
+                        if (l.type !== 'widget') return l;
+                        const items = [...(l.checklistItems || [])];
+                        if (items.length < 4) items.push({ text: 'Nova tarefa', checked: false });
+                        return { ...l, checklistItems: items };
+                      },
+                      true
+                    )
+                  }
+                  className="text-[11px] font-semibold text-[#845EF7] flex items-center gap-0.5 hover:underline"
+                >
+                  <Plus className="w-3 h-3" /> Item
+                </button>
+              </div>
+              {(activeWidget.checklistItems || []).map((item, idx) => (
+                <div key={idx} className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayer(
+                        activeWidget.id,
+                        (l) => {
+                          if (l.type !== 'widget') return l;
+                          const next = [...(l.checklistItems || [])];
+                          next[idx] = { ...next[idx], checked: !next[idx].checked };
+                          return { ...l, checklistItems: next };
+                        },
+                        true
+                      )
+                    }
+                    className={`w-6 h-6 rounded-md flex items-center justify-center border shrink-0 transition ${
+                      item.checked
+                        ? 'bg-[#845EF7] border-[#845EF7] text-white'
+                        : 'bg-[#131A2E] border-white/20 text-transparent'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="text"
+                    value={item.text}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      updateLayer(activeWidget.id, (l) => {
+                        if (l.type !== 'widget') return l;
+                        const next = [...(l.checklistItems || [])];
+                        next[idx] = { ...next[idx], text: val };
+                        return { ...l, checklistItems: next };
+                      });
+                    }}
+                    onBlur={commitHistory}
+                    className="flex-1 bg-[#131A2E] border border-white/10 rounded-lg px-2 py-1 text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayer(
+                        activeWidget.id,
+                        (l) => {
+                          if (l.type !== 'widget') return l;
+                          return { ...l, checklistItems: (l.checklistItems || []).filter((_, i) => i !== idx) };
+                        },
+                        true
+                      )
+                    }
+                    className="p-1 text-slate-400 hover:text-rose-400"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Theme Switcher: Glass, Claro, Escuro, Marca */}
+          <div>
+            <label className="text-slate-400 block mb-1.5">Tema Visual do Widget</label>
+            <div className="grid grid-cols-4 gap-1">
+              {(['glass', 'light', 'dark', 'brand'] as WidgetTheme[]).map((th) => (
+                <button
+                  key={th}
+                  type="button"
+                  onClick={() => updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, theme: th } : l), true)}
+                  className={`py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                    activeWidget.theme === th ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {th === 'glass' ? 'Glass' : th === 'light' ? 'Claro' : th === 'dark' ? 'Escuro' : 'Marca'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-400">Cor de Destaque</span>
+              <input
+                type="color"
+                value={activeWidget.color}
+                onChange={(e) =>
+                  updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, color: e.target.value } : l), true)
+                }
+                className="w-6 h-6 bg-transparent cursor-pointer"
+              />
+            </div>
+            <BrandSwatches
+              activeColor={activeWidget.color}
+              onPick={(hex) =>
+                updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, color: hex } : l), true)
+              }
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Widget Catalog */}
+      <div className="space-y-2">
+        <span className="font-bold text-slate-200 block">Adicionar Widget ao Story</span>
+        {WIDGET_CATALOG.map((item) => (
+          <button
+            key={item.type}
+            type="button"
+            onClick={() => addWidgetLayer(item.type)}
+            className="w-full p-2.5 rounded-xl bg-[#0B1020] hover:bg-slate-800/90 border border-white/10 flex items-center justify-between gap-3 transition text-left"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-slate-800/90 flex items-center justify-center shrink-0">
+                {item.icon}
+              </div>
+              <div className="min-w-0">
+                <div className="font-bold text-white truncate">{item.title}</div>
+                <div className="text-[10.5px] text-slate-400 truncate">{item.desc}</div>
+              </div>
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-[#845EF7] text-white text-[11px] font-bold shrink-0">
+              + Add
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// ==================== TAB 6: PINCEL LIVRE & TEXTO CURVO ====================
+export const PincelTab: React.FC = () => {
+  const { toolMode, setToolMode, brush, updateBrush, clearBrushLayers } = useStudio();
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setToolMode('brush-draw')}
+          className={`py-2.5 rounded-xl font-bold transition ${
+            toolMode === 'brush-draw' ? 'accent-grad text-white shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+          }`}
+        >
+          Pincel Traço
+        </button>
+        <button
+          type="button"
+          onClick={() => setToolMode('brush-text')}
+          className={`py-2.5 rounded-xl font-bold transition ${
+            toolMode === 'brush-text' ? 'accent-grad text-white shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+          }`}
+        >
+          Pincel Texto Curvo
+        </button>
+      </div>
+
+      <p className="text-[11px] text-slate-400 bg-[#090D18] border border-white/5 rounded-xl p-2.5 leading-relaxed">
+        {toolMode === 'brush-text'
+          ? 'Arraste o dedo ou mouse diretamente sobre o Story para desenhar sua frase acompanhando a curva exata.'
+          : 'Arraste sobre o canvas para desenhar livremente. Volte ao modo Selecionar quando terminar.'}
+      </p>
+
+      <div className="grid grid-cols-3 gap-2">
+        <div className="col-span-2">
+          <label className="text-slate-400 block mb-1">Frase do Pincel Curvo</label>
+          <input
+            type="text"
+            value={brush.text}
+            onChange={(e) => updateBrush({ text: e.target.value })}
+            className="w-full bg-[#090D18] border border-white/10 rounded-lg px-2.5 py-2 text-white outline-none focus:border-[#845EF7]"
+          />
+        </div>
+        <div>
+          <label className="text-slate-400 block mb-1">Separador</label>
+          <input
+            type="text"
+            value={brush.separator}
+            onChange={(e) => updateBrush({ separator: e.target.value })}
+            className="w-full bg-[#090D18] border border-white/10 rounded-lg px-2.5 py-2 text-white text-center outline-none focus:border-[#845EF7]"
+          />
+        </div>
+      </div>
+
+      <div>
+        <div className="flex justify-between text-slate-400 mb-1">
+          <span>Espessura / Tamanho da Fonte</span>
+          <span className="font-mono tabular-nums text-white">{brush.size}px</span>
+        </div>
+        <input
+          type="range"
+          min={14}
+          max={88}
+          value={brush.size}
+          onChange={(e) => updateBrush({ size: Number(e.target.value) })}
+          className="studio-slider"
+        />
+      </div>
+
+      <div>
+        <label className="text-slate-400 block mb-1.5">Estilo do Traço</label>
+        <div className="grid grid-cols-4 gap-1.5">
+          {(
+            [
+              { id: 'solid', label: 'Sólido' },
+              { id: 'neon', label: 'Neon' },
+              { id: 'marker', label: 'Marcador' },
+              { id: 'sparkles', label: 'Brilhos' },
+            ] as Array<{ id: BrushStyle; label: string }>
+          ).map((st) => (
+            <button
+              key={st.id}
+              type="button"
+              onClick={() => updateBrush({ style: st.id })}
+              className={`py-2 rounded-lg text-[11px] font-semibold transition ${
+                brush.style === st.id ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              {st.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-slate-400">Cor do Pincel</span>
+          <input
+            type="color"
+            value={brush.color}
+            onChange={(e) => updateBrush({ color: e.target.value })}
+            className="w-7 h-7 bg-transparent cursor-pointer"
+          />
+        </div>
+        <BrandSwatches activeColor={brush.color} onPick={(hex) => updateBrush({ color: hex })} />
+      </div>
+
+      <button
+        type="button"
+        onClick={clearBrushLayers}
+        className="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 font-bold text-rose-300 flex items-center justify-center gap-1.5 transition"
+      >
+        <Eraser className="w-3.5 h-3.5" />
+        Limpar Traços deste Story
+      </button>
+    </div>
+  );
+};
+
+// ==================== TAB 7: KIT DE MARCA & BACKUP ====================
+const BRAND_FONTS = [
+  'Playfair Display',
+  'Montserrat',
+  'Syne',
+  'DM Serif Display',
+  'Cormorant Garamond',
+  'Oswald',
+  'Caveat',
+];
+
+export const MarcaTab: React.FC = () => {
+  const {
+    brand,
+    updateBrand,
+    currentStory,
+    updateCurrentStory,
+    addStickerTextLayer,
+    exportFullBackupJson,
+    importFullBackupJson,
+    extractPaletteFromCurrentStory,
+    showToast,
+  } = useStudio();
+
+  const handleStamp = () => {
+    addStickerTextLayer({
+      text: brand.handle || '@seu.usuario',
+      fontFamily: brand.secondaryFont || 'Montserrat',
+      fontSize: 34,
+      effect: 'pill',
+      color: '#0F172A',
+      color2: brand.colors[3] || '#FDF6EC',
+      y: 1680,
+      w: 440,
+      h: 90,
+    });
+    showToast('Assinatura @ carimbada!');
+  };
+
+  const handleColorChange = (idx: number, hex: string) => {
+    const next = [...brand.colors] as [string, string, string, string, string];
+    next[idx] = hex;
+    updateBrand({ colors: next });
+  };
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="p-3.5 rounded-xl bg-[#0B1020] border border-white/10 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-bold text-white">
+            <Palette className="w-4 h-4 text-[#845EF7]" />
+            <span>Kit de Marca Oficial</span>
+          </div>
+          <button
+            type="button"
+            onClick={extractPaletteFromCurrentStory}
+            className="px-2.5 py-1 rounded-lg bg-[#845EF7]/20 hover:bg-[#845EF7]/35 border border-[#845EF7]/40 text-[11px] font-semibold text-purple-200 flex items-center gap-1 transition"
+            title="Extrair automaticamente 5 cores harmoniosas da foto/Story atual"
+          >
+            <Wand2 className="w-3 h-3" />
+            Extrair da Foto
+          </button>
+        </div>
+
+        <div>
+          <label className="text-slate-400 block mb-1">Seu @ / Assinatura</label>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={brand.handle}
+              onChange={(e) => updateBrand({ handle: e.target.value })}
+              className="flex-1 bg-[#131A2E] border border-white/10 rounded-lg px-3 py-2 text-white outline-none focus:border-[#845EF7]"
+            />
+            <button
+              type="button"
+              onClick={handleStamp}
+              className="px-3 py-2 rounded-lg accent-grad text-white font-bold flex items-center gap-1.5 shrink-0"
+            >
+              <Stamp className="w-3.5 h-3.5" />
+              Carimbar @
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label className="text-slate-400 block mb-1.5">5 Cores Oficiais (atalho em todo o estúdio)</label>
+          <div className="grid grid-cols-5 gap-2">
+            {brand.colors.map((hex, i) => (
+              <div key={i} className="space-y-1 text-center">
+                <input
+                  type="color"
+                  value={hex}
+                  onChange={(e) => handleColorChange(i, e.target.value)}
+                  className="w-full h-9 rounded-lg border border-white/20 bg-transparent cursor-pointer"
+                />
+                <span className="block text-[9.5px] font-mono text-slate-400">{hex.toUpperCase()}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Paletas Prontas Curadas (estilo StoryLabs) */}
+        <div className="border-t border-white/10 pt-3 space-y-2">
+          <span className="text-slate-300 font-semibold block">Paletas Prontas (1-Clique)</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {CURATED_PALETTES.map((pal) => (
+              <button
+                key={pal.id}
+                type="button"
+                onClick={() => {
+                  updateBrand({ colors: [...pal.colors] as [string, string, string, string, string] });
+                  showToast(`Paleta "${pal.name}" aplicada ao Kit de Marca!`);
+                }}
+                className="p-2 rounded-xl bg-[#131A2E] hover:bg-slate-800 border border-white/10 text-left space-y-1.5 transition"
+              >
+                <span className="block text-[10.5px] font-semibold text-slate-200 truncate">{pal.name}</span>
+                <div className="flex items-center gap-1">
+                  {pal.colors.map((c, idx) => (
+                    <span
+                      key={idx}
+                      className="flex-1 h-3.5 rounded-sm border border-white/10"
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="text-slate-400 block mb-1">Fonte Principal</label>
+            <select
+              value={brand.primaryFont}
+              onChange={(e) => updateBrand({ primaryFont: e.target.value })}
+              className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2 py-2 text-slate-100 outline-none"
+            >
+              {BRAND_FONTS.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-slate-400 block mb-1">Fonte Secundária</label>
+            <select
+              value={brand.secondaryFont}
+              onChange={(e) => updateBrand({ secondaryFont: e.target.value })}
+              className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2 py-2 text-slate-100 outline-none"
+            >
+              {BRAND_FONTS.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Story Background Color */}
+        <div className="border-t border-white/10 pt-3 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-slate-300 font-medium">Cor de Fundo deste Story</span>
+            <input
+              type="color"
+              value={currentStory.bg}
+              onChange={(e) => updateCurrentStory((s) => ({ ...s, bg: e.target.value }), true)}
+              className="w-7 h-7 bg-transparent cursor-pointer"
+            />
+          </div>
+          <BrandSwatches
+            activeColor={currentStory.bg}
+            onPick={(hex) => updateCurrentStory((s) => ({ ...s, bg: hex }), true)}
+          />
+        </div>
+      </div>
+
+      {/* Full Backup Export / Import */}
+      <div className="p-3.5 rounded-xl bg-[#0B1020] border border-white/10 space-y-2.5">
+        <span className="font-bold text-white block">Backup Completo do Estúdio (.json)</span>
+        <p className="text-[11px] text-slate-400 leading-relaxed">
+          Exporta todos os Stories, fotos importadas, Biblioteca de Figurinhas, Meus Templates e Kit de Marca em um único arquivo offline.
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={exportFullBackupJson}
+            className="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 font-semibold text-slate-100 flex items-center justify-center gap-1.5 transition"
+          >
+            <FileDown className="w-3.5 h-3.5 text-[#845EF7]" />
+            Exportar .json
+          </button>
+          <label className="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 font-semibold text-slate-100 flex items-center justify-center gap-1.5 cursor-pointer transition">
+            <FileUp className="w-3.5 h-3.5 text-[#FF6B8B]" />
+            Importar .json
+            <input
+              type="file"
+              accept="application/json"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) importFullBackupJson(file);
+                e.target.value = '';
+              }}
+              className="hidden"
+            />
+          </label>
+        </div>
+      </div>
+    </div>
+  );
+};

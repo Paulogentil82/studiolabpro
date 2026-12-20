@@ -1,0 +1,2143 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>StoryLab Studio Pro v2.5 — Criador de Stories & Widgets</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- FontAwesome 6 -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=DM+Serif+Display:ital@0;1&family=Inter:wght@400;500;600;700;800&family=Montserrat:ital,wght@0,500;0,700;0,800;1,500;1,700&family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              bg: '#070A13',
+              surface: '#131A2E',
+              accent: '#845EF7',
+              accentHover: '#7048E8',
+              coral: '#FF6B8B',
+              gold: '#F59E0B',
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      background-color: #070A13;
+      color: #F1F5F9;
+      font-family: 'Inter', sans-serif;
+      background-image: radial-gradient(rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+      background-size: 18px 18px;
+      overflow-x: hidden;
+      user-select: none;
+    }
+
+    .glass-panel {
+      background: rgba(19, 26, 46, 0.86);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .accent-grad {
+      background: linear-gradient(135deg, #845EF7 0%, #FF6B8B 100%);
+    }
+
+    /* Scrollbars */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(7, 10, 19, 0.6); }
+    ::-webkit-scrollbar-thumb { background: #263354; border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: #845EF7; }
+
+    /* Sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      background: #1E293B;
+      border-radius: 99px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #845EF7, #FF6B8B);
+      border: 2px solid #FFFFFF;
+      cursor: pointer;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    }
+
+    /* Canvas Container 9:16 */
+    #canvasStageWrap {
+      aspect-ratio: 9 / 16;
+      max-height: calc(100vh - 185px);
+      max-width: 100%;
+      transition: transform 0.16s ease;
+    }
+    @media (max-width: 1023px) {
+      #canvasStageWrap { max-height: 52vh; }
+    }
+
+    #storyCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      border-radius: 16px;
+    }
+
+    .checker-bg {
+      background-color: #161E31;
+      background-image:
+        linear-gradient(45deg, #212C45 25%, transparent 25%),
+        linear-gradient(-45deg, #212C45 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #212C45 75%),
+        linear-gradient(-45deg, transparent 75%, #212C45 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    }
+
+    /* Toast */
+    #toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.22s ease;
+      z-index: 100;
+    }
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ==================== TOP HEADER ==================== -->
+  <header class="glass-panel sticky top-0 z-40 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+    <!-- Logo & Mobile Layers Toggle -->
+    <div class="flex items-center gap-2.5">
+      <button id="btnMobileLayers" class="xl:hidden w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 flex items-center justify-center text-slate-200" title="Abrir Camadas & Propriedades">
+        <i class="fa-solid fa-layer-group text-sm"></i>
+      </button>
+      <div class="w-9 h-9 rounded-xl accent-grad flex items-center justify-center text-white shadow-lg shadow-purple-500/25 shrink-0">
+        <i class="fa-solid fa-wand-magic-sparkles text-sm"></i>
+      </div>
+      <div class="leading-tight">
+        <div class="flex items-center gap-1.5">
+          <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white">StoryLab Studio</h1>
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-400/30 uppercase tracking-wider">PRO v2.5</span>
+        </div>
+        <div class="text-[10.5px] text-slate-400 flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
+          <span id="dbStatusLabel">IndexedDB pronto • 1080×1920 HD</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Multi-Story Sequencer -->
+    <div class="flex items-center bg-[#090D18] border border-white/10 rounded-xl p-1 gap-1 max-w-full sm:max-w-md overflow-x-auto">
+      <div id="storyTabsList" class="flex items-center gap-1"></div>
+      <button id="btnAddStory" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1 shrink-0 transition">
+        <i class="fa-solid fa-plus text-[10px]"></i> Story
+      </button>
+    </div>
+
+    <!-- Undo/Redo & Export Actions -->
+    <div class="flex items-center gap-1.5">
+      <div class="flex items-center bg-[#090D18] border border-white/10 rounded-xl p-0.5">
+        <button id="btnUndo" title="Desfazer (Ctrl+Z)" class="w-8 h-8 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none transition" disabled>
+          <i class="fa-solid fa-rotate-left text-xs"></i>
+        </button>
+        <button id="btnRedo" title="Refazer (Ctrl+Y)" class="w-8 h-8 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none transition" disabled>
+          <i class="fa-solid fa-rotate-right text-xs"></i>
+        </button>
+      </div>
+      <button id="btnExportBatch" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition">
+        <i class="fa-solid fa-images text-brand-coral"></i>
+        <span class="hidden sm:inline">Exportar Lote</span>
+      </button>
+      <button id="btnExportHD" class="px-3.5 py-2 rounded-xl accent-grad hover:opacity-95 text-xs font-bold text-white shadow-lg shadow-purple-500/25 flex items-center gap-1.5 transition">
+        <i class="fa-solid fa-download"></i>
+        <span>Exportar HD</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== MAIN WORKSPACE ==================== -->
+  <main class="flex-1 flex flex-col lg:flex-row max-w-[1920px] w-full mx-auto p-2.5 sm:p-3.5 gap-3.5 overflow-hidden relative">
+
+    <!-- MOBILE BACKDROP FOR LEFT DRAWER -->
+    <div id="mobileDrawerBackdrop" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 hidden xl:hidden"></div>
+
+    <!-- ==================== LEFT SIDEBAR: CAMADAS & PROPRIEDADES ==================== -->
+    <aside id="leftSidebar" class="fixed xl:static inset-y-0 left-0 z-50 xl:z-auto w-72 xl:w-72 glass-panel xl:rounded-2xl p-3.5 flex flex-col gap-3.5 transform -translate-x-full xl:translate-x-0 transition-transform duration-200 xl:h-[calc(100vh-88px)] overflow-y-auto shrink-0">
+      <div class="flex items-center justify-between border-b border-white/10 pb-2">
+        <span class="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2">
+          <i class="fa-solid fa-layer-group text-brand-accent"></i> Camadas (<span id="layerCountBadge">0</span>)
+        </span>
+        <button id="btnCloseMobileLayers" class="xl:hidden text-slate-400 hover:text-white p-1">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <!-- Lista de Camadas -->
+      <div id="layersList" class="flex flex-col gap-1.5 max-h-52 overflow-y-auto pr-1"></div>
+
+      <!-- Propriedades da Camada Selecionada -->
+      <div id="propsEmptyHint" class="text-center py-6 px-3 rounded-xl bg-slate-900/50 border border-white/5 text-xs text-slate-400">
+        Selecione uma camada no canvas ou na lista acima para editar suas propriedades.
+      </div>
+
+      <div id="propsPanel" class="hidden flex flex-col gap-3 border-t border-white/10 pt-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+            <i class="fa-solid fa-sliders text-brand-accent"></i> Propriedades
+          </span>
+          <div class="flex items-center gap-1">
+            <button id="btnLayerUp" title="Subir camada" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200"><i class="fa-solid fa-arrow-up"></i></button>
+            <button id="btnLayerDown" title="Descer camada" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200"><i class="fa-solid fa-arrow-down"></i></button>
+            <button id="btnLayerDup" title="Duplicar" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200"><i class="fa-regular fa-copy"></i></button>
+            <button id="btnLayerDel" title="Excluir" class="px-2 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-[11px] text-rose-300"><i class="fa-solid fa-trash"></i></button>
+          </div>
+        </div>
+
+        <!-- Sliders Básicos -->
+        <div class="space-y-2.5 text-xs">
+          <div>
+            <div class="flex justify-between text-slate-400 mb-1"><span>Opacidade</span><strong id="valPropOp" class="text-slate-200">100%</strong></div>
+            <input type="range" id="rngPropOp" min="0" max="100" value="100" />
+          </div>
+          <div>
+            <div class="flex justify-between text-slate-400 mb-1"><span>Escala / Tamanho</span><strong id="valPropScale" class="text-slate-200">100%</strong></div>
+            <input type="range" id="rngPropScale" min="20" max="250" value="100" />
+          </div>
+          <div>
+            <div class="flex justify-between text-slate-400 mb-1"><span>Rotação</span><strong id="valPropRot" class="text-slate-200">0°</strong></div>
+            <input type="range" id="rngPropRot" min="-180" max="180" value="0" />
+          </div>
+          <div>
+            <div class="flex justify-between text-slate-400 mb-1"><span>Sombra (Blur)</span><strong id="valPropShadow" class="text-slate-200">0px</strong></div>
+            <input type="range" id="rngPropShadow" min="0" max="50" value="0" />
+          </div>
+          <div>
+            <label class="text-slate-400 block mb-1">Blend Mode</label>
+            <select id="selPropBlend" class="w-full bg-[#090D18] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-brand-accent">
+              <option value="source-over">Normal</option>
+              <option value="multiply">Multiplicar (Multiply)</option>
+              <option value="screen">Tela (Screen)</option>
+              <option value="overlay">Sobrepor (Overlay)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Alinhamento -->
+        <div class="grid grid-cols-3 gap-1.5">
+          <button id="btnAlignH" class="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold text-slate-200 transition" title="Centralizar Horizontal">↔️ Centro H</button>
+          <button id="btnAlignV" class="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold text-slate-200 transition" title="Centralizar Vertical">↕️ Centro V</button>
+          <button id="btnAlignBoth" class="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold text-slate-200 transition" title="Centro Total">🎯 Centro</button>
+        </div>
+
+        <!-- Editor Dinâmico de Contexto (Texto / Widget) -->
+        <div id="contextEditorBox" class="hidden border-t border-white/10 pt-3 space-y-2.5 text-xs">
+          <span class="text-[10.5px] font-bold uppercase tracking-wider text-brand-accent block">Editar Conteúdo</span>
+
+          <!-- Campo de texto / título -->
+          <div id="ctxTextWrap">
+            <label class="text-slate-400 block mb-1" id="ctxTextLabel">Texto / Título</label>
+            <textarea id="ctxTextInput" rows="2" class="w-full bg-[#090D18] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-brand-accent"></textarea>
+          </div>
+
+          <!-- Opções do Widget (1 por linha) -->
+          <div id="ctxOptionsWrap" class="hidden">
+            <label class="text-slate-400 block mb-1" id="ctxOptionsLabel">Itens (1 por linha)</label>
+            <textarea id="ctxOptionsInput" rows="3" class="w-full bg-[#090D18] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-brand-accent"></textarea>
+          </div>
+
+          <!-- Progresso do Checklist -->
+          <div id="ctxProgressWrap" class="hidden">
+            <div class="flex justify-between text-slate-400 mb-1"><span>Progresso (%)</span><strong id="valCtxProgress" class="text-slate-200">75%</strong></div>
+            <input type="range" id="rngCtxProgress" min="0" max="100" value="75" />
+          </div>
+
+          <!-- Tema do Card do Widget -->
+          <div id="ctxThemeWrap" class="hidden">
+            <label class="text-slate-400 block mb-1">Tema do Widget</label>
+            <div class="grid grid-cols-3 gap-1" id="ctxThemeBtns">
+              <button data-theme="glass" class="py-1.5 rounded-lg bg-brand-accent text-white text-[11px] font-semibold">Glass</button>
+              <button data-theme="light" class="py-1.5 rounded-lg bg-slate-800 text-slate-300 text-[11px] font-semibold">Claro</button>
+              <button data-theme="dark" class="py-1.5 rounded-lg bg-slate-800 text-slate-300 text-[11px] font-semibold">Escuro</button>
+            </div>
+          </div>
+
+          <!-- Cor Principal -->
+          <div class="flex items-center justify-between">
+            <span class="text-slate-400">Cor de Destaque</span>
+            <input type="color" id="ctxColorInput" value="#ffffff" class="w-7 h-7 rounded-lg border border-white/20 bg-transparent cursor-pointer" />
+          </div>
+          <div class="brand-swatches flex items-center gap-1.5 flex-wrap" data-target="ctxColor"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ==================== CENTER: CANVAS WORKSPACE (9:16) ==================== -->
+    <section class="flex-1 flex flex-col items-center justify-center gap-2.5 min-w-0 relative">
+      <!-- Barra de Ferramentas Flutuante (Modo de Interação) -->
+      <div class="glass-panel rounded-full px-2 py-1.5 flex items-center gap-1.5 shadow-xl flex-wrap justify-center">
+        <button data-tool="select" class="tool-mode-btn px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 accent-grad text-white transition">
+          <i class="fa-solid fa-arrow-pointer text-[11px]"></i> Selecionar/Mover
+        </button>
+        <button data-tool="brush-draw" class="tool-mode-btn px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 text-slate-300 hover:text-white hover:bg-white/10 transition">
+          <i class="fa-solid fa-paintbrush text-[11px]"></i> Pincel Traço
+        </button>
+        <button data-tool="brush-text" class="tool-mode-btn px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 text-slate-300 hover:text-white hover:bg-white/10 transition">
+          <i class="fa-solid fa-signature text-[11px]"></i> Pincel Texto Curvo
+        </button>
+      </div>
+
+      <!-- Snap Badge -->
+      <div id="snapBadge" class="px-3 py-1 rounded-full bg-brand-accent/90 text-white text-[11px] font-bold shadow-lg opacity-0 pointer-events-none transition-opacity absolute top-14 z-30">
+        <i class="fa-solid fa-magnet mr-1"></i> <span id="snapBadgeText">540px • Centrado</span>
+      </div>
+
+      <!-- Canvas 9:16 -->
+      <div class="relative flex items-center justify-center w-full flex-1 min-h-0">
+        <div id="canvasStageWrap" class="relative rounded-2xl shadow-2xl border border-white/15 bg-[#0C101C]">
+          <canvas id="storyCanvas" width="1080" height="1920"></canvas>
+        </div>
+      </div>
+
+      <!-- Barra de Zoom -->
+      <div class="glass-panel rounded-full px-3 py-1 flex items-center gap-2.5 text-xs">
+        <button id="btnZoomOut" class="text-slate-300 hover:text-white p-1" title="Diminuir Zoom"><i class="fa-solid fa-magnifying-glass-minus"></i></button>
+        <span id="zoomLabel" class="font-semibold text-slate-200 w-10 text-center">100%</span>
+        <button id="btnZoomIn" class="text-slate-300 hover:text-white p-1" title="Aumentar Zoom"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
+        <div class="w-px h-3.5 bg-white/15"></div>
+        <button id="btnZoomFit" class="text-[11px] font-bold text-brand-accent hover:text-purple-300 uppercase">Enquadrar</button>
+      </div>
+    </section>
+
+    <!-- ==================== RIGHT PANEL: 7 ABAS DE CONTROLE ==================== -->
+    <section class="w-full lg:w-[440px] xl:w-[470px] glass-panel rounded-2xl flex flex-col lg:h-[calc(100vh-88px)] overflow-hidden shrink-0">
+      <!-- Navegação das 7 Abas -->
+      <nav class="flex overflow-x-auto bg-[#0B1020] border-b border-white/10 shrink-0" id="rightTabsNav">
+        <button data-tab="modelos" class="rtab-btn px-3.5 py-3 text-xs font-bold border-b-2 border-brand-accent text-brand-accent whitespace-nowrap flex items-center gap-1.5">
+          <i class="fa-solid fa-wand-magic-sparkles"></i> Modelos
+        </button>
+        <button data-tab="fotos" class="rtab-btn px-3.5 py-3 text-xs font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 whitespace-nowrap flex items-center gap-1.5">
+          <i class="fa-solid fa-images"></i> Fotos & Grades
+        </button>
+        <button data-tab="filtros" class="rtab-btn px-3.5 py-3 text-xs font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 whitespace-nowrap flex items-center gap-1.5">
+          <i class="fa-solid fa-sliders"></i> Filtros Pro
+        </button>
+        <button data-tab="widgets" class="rtab-btn px-3.5 py-3 text-xs font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 whitespace-nowrap flex items-center gap-1.5">
+          <i class="fa-solid fa-cubes"></i> Widgets Pro
+        </button>
+        <button data-tab="figurinhas" class="rtab-btn px-3.5 py-3 text-xs font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 whitespace-nowrap flex items-center gap-1.5">
+          <i class="fa-solid fa-face-smile"></i> Figurinhas
+        </button>
+        <button data-tab="pincel" class="rtab-btn px-3.5 py-3 text-xs font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 whitespace-nowrap flex items-center gap-1.5">
+          <i class="fa-solid fa-paintbrush"></i> Pincel
+        </button>
+        <button data-tab="marca" class="rtab-btn px-3.5 py-3 text-xs font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 whitespace-nowrap flex items-center gap-1.5">
+          <i class="fa-solid fa-palette"></i> Marca
+        </button>
+      </nav>
+
+      <!-- Conteúdo Rolável das Abas -->
+      <div class="flex-1 overflow-y-auto p-3.5 space-y-4">
+
+        <!-- ========== ABA 1: MODELOS ========== -->
+        <div id="rtab-modelos" class="rtab-panel space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">5 Modelos Prontos (1-Clique)</h2>
+            <span class="text-[10.5px] text-slate-400">Tudo editável</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <button data-tpl="rotina" class="tpl-btn p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-white/10 text-left transition group">
+              <div class="h-24 rounded-lg bg-gradient-to-br from-amber-200/20 via-orange-300/15 to-purple-900/40 border border-white/10 mb-2 flex flex-col items-center justify-center p-2 text-center">
+                <span class="text-[9px] uppercase tracking-widest text-amber-300 font-bold">BOM DIA</span>
+                <span class="text-sm font-serif italic text-white">rotina de hoje</span>
+                <span class="text-[9px] text-emerald-300 mt-1">✔ Checklist + Música</span>
+              </div>
+              <div class="text-xs font-bold text-white">Rotina Diária ✨</div>
+              <div class="text-[10px] text-slate-400">Foto em arco, checklist e player</div>
+            </button>
+
+            <button data-tpl="antes-depois" class="tpl-btn p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-white/10 text-left transition group">
+              <div class="h-24 rounded-lg bg-[#0E1526] border border-white/10 mb-2 p-1.5 flex flex-col gap-1">
+                <div class="flex-1 rounded bg-rose-500/25 flex items-center px-2 text-[9px] font-bold text-rose-200">ANTES</div>
+                <div class="flex-1 rounded bg-purple-500/25 flex items-center px-2 text-[9px] font-bold text-purple-200">DEPOIS</div>
+              </div>
+              <div class="text-xs font-bold text-white">Antes & Depois ⚡</div>
+              <div class="text-[10px] text-slate-400">Grade dupla com etiquetas</div>
+            </button>
+
+            <button data-tpl="look" class="tpl-btn p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-white/10 text-left transition group">
+              <div class="h-24 rounded-lg bg-gradient-to-b from-stone-400/25 to-stone-900/60 border border-white/10 mb-2 flex flex-col items-center justify-center">
+                <span class="text-[10px] tracking-[0.2em] font-bold text-amber-100">LOOK DO DIA</span>
+                <span class="text-[9px] text-slate-300 mt-1">Enquete + @usuario</span>
+              </div>
+              <div class="text-xs font-bold text-white">Look & Detalhes 👗</div>
+              <div class="text-[10px] text-slate-400">Editorial + enquete interativa</div>
+            </button>
+
+            <button data-tpl="polaroids" class="tpl-btn p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-white/10 text-left transition group">
+              <div class="h-24 rounded-lg bg-[#161B2B] border border-white/10 mb-2 flex items-center justify-center gap-1">
+                <div class="w-10 h-12 bg-white/90 rounded-sm p-1 -rotate-6"><div class="w-full h-7 bg-amber-400/60"></div></div>
+                <div class="w-10 h-12 bg-white/90 rounded-sm p-1 rotate-6"><div class="w-full h-7 bg-pink-400/60"></div></div>
+              </div>
+              <div class="text-xs font-bold text-white">Polaroids Vintage 📸</div>
+              <div class="text-[10px] text-slate-400">Duas fotos inclinadas + legenda</div>
+            </button>
+
+            <button data-tpl="checklist-ed" class="tpl-btn col-span-2 p-2.5 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-white/10 text-left transition flex items-center gap-3">
+              <div class="w-16 h-16 rounded-lg bg-gradient-to-tr from-purple-600/30 to-pink-500/30 border border-white/10 flex items-center justify-center shrink-0">
+                <i class="fa-solid fa-list-check text-xl text-purple-300"></i>
+              </div>
+              <div>
+                <div class="text-xs font-bold text-white">Checklist Editorial 📋</div>
+                <div class="text-[10.5px] text-slate-400">Fundo escuro com sombra Gobo, relógio e metas do dia</div>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- ========== ABA 2: FOTOS & GRADES ========== -->
+        <div id="rtab-fotos" class="rtab-panel hidden space-y-4">
+          <div class="grid grid-cols-2 gap-2">
+            <label class="p-3 rounded-xl accent-grad text-white text-xs font-bold flex flex-col items-center justify-center gap-1 cursor-pointer shadow-lg shadow-purple-500/20 hover:opacity-95 transition">
+              <i class="fa-solid fa-cloud-arrow-up text-base"></i>
+              <span>Subir Foto</span>
+              <input type="file" id="fileUploadPhoto" accept="image/*" class="hidden" />
+            </label>
+            <button id="btnLoadDemoSet" class="p-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-bold text-slate-100 flex flex-col items-center justify-center gap-1 transition">
+              <i class="fa-solid fa-sparkles text-amber-400 text-base"></i>
+              <span>Fotos Demo</span>
+            </button>
+          </div>
+
+          <!-- Galeria rápida das 4 Fotos Demo locais (zero CORS) -->
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400 block mb-2">Fotos Demo Locais (Clique para adicionar)</span>
+            <div id="demoPhotosStrip" class="grid grid-cols-4 gap-2"></div>
+          </div>
+
+          <!-- Recorte em Formas -->
+          <div class="border-t border-white/10 pt-3">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300 block mb-1">Recortar Foto Selecionada em Forma</span>
+            <p class="text-[10.5px] text-slate-400 mb-2">Selecione uma foto no canvas e escolha o recorte:</p>
+            <div class="grid grid-cols-4 gap-1.5" id="shapeBtns">
+              <button data-shape="none" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold">Padrão</button>
+              <button data-shape="circle" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold">Círculo</button>
+              <button data-shape="arch" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold">Arco</button>
+              <button data-shape="polaroid" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold">Polaroid</button>
+              <button data-shape="star" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold">Estrela</button>
+              <button data-shape="heart" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold">Coração</button>
+              <button data-shape="torn" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold">Rasgada</button>
+              <button data-shape="wave" class="py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold">Onda</button>
+            </div>
+          </div>
+
+          <!-- Grades de Fotos -->
+          <div class="border-t border-white/10 pt-3">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300 block mb-2">Grades de Fotos (Colagem)</span>
+            <div class="grid grid-cols-2 gap-2" id="gridLayoutBtns">
+              <button data-grid="1" class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold flex items-center gap-2">
+                <i class="fa-regular fa-square text-brand-accent"></i> 1 Foto Cheia
+              </button>
+              <button data-grid="2" class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold flex items-center gap-2">
+                <i class="fa-solid fa-table-rows text-brand-accent"></i> 2 Fotos Dividida
+              </button>
+              <button data-grid="3" class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold flex items-center gap-2">
+                <i class="fa-solid fa-table-columns text-brand-accent"></i> 3 Fotos Editorial
+              </button>
+              <button data-grid="4" class="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold flex items-center gap-2">
+                <i class="fa-solid fa-border-all text-brand-accent"></i> 4 Fotos 2×2
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ========== ABA 3: FILTROS PRO ========== -->
+        <div id="rtab-filtros" class="rtab-panel hidden space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">10 Presets Profissionais</h2>
+            <button id="btnResetFilters" class="text-[11px] font-semibold text-brand-coral hover:underline">Resetar</button>
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs text-slate-400 mb-1"><span>Intensidade do Preset</span><strong id="valFilterInt" class="text-white">100%</strong></div>
+            <input type="range" id="rngFilterInt" min="0" max="100" value="100" />
+          </div>
+
+          <div id="filterPresetsGrid" class="grid grid-cols-2 gap-2"></div>
+
+          <!-- Ajustes Finos -->
+          <div class="border-t border-white/10 pt-3 space-y-2.5 text-xs">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300 block">Ajustes Finos</span>
+            <div><div class="flex justify-between text-slate-400 mb-1"><span>Brilho</span><strong id="valFBright" class="text-white">100%</strong></div><input type="range" id="rngFBright" min="50" max="150" value="100" /></div>
+            <div><div class="flex justify-between text-slate-400 mb-1"><span>Contraste</span><strong id="valFCont" class="text-white">100%</strong></div><input type="range" id="rngFCont" min="50" max="150" value="100" /></div>
+            <div><div class="flex justify-between text-slate-400 mb-1"><span>Saturação</span><strong id="valFSat" class="text-white">100%</strong></div><input type="range" id="rngFSat" min="0" max="200" value="100" /></div>
+            <div><div class="flex justify-between text-slate-400 mb-1"><span>Vinheta</span><strong id="valFVig" class="text-white">0%</strong></div><input type="range" id="rngFVig" min="0" max="100" value="0" /></div>
+          </div>
+
+          <!-- Sombras Gobo -->
+          <div class="border-t border-white/10 pt-3">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300 block mb-2">Sombras Gobo (Luz Natural)</span>
+            <div class="grid grid-cols-2 gap-1.5" id="goboBtns">
+              <button data-gobo="none" class="py-2 rounded-lg bg-brand-accent text-white text-xs font-semibold">Sem Sombra</button>
+              <button data-gobo="persiana" class="py-2 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">Persiana 🪟</button>
+              <button data-gobo="folhas" class="py-2 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">Folhagem 🌿</button>
+              <button data-gobo="janela" class="py-2 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">Janela ☀️</button>
+            </div>
+          </div>
+
+          <!-- Efeitos Analógicos -->
+          <div class="border-t border-white/10 pt-3">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300 block mb-2">Efeitos Analógicos</span>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btnFxGrain" class="py-2.5 rounded-xl bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 flex items-center justify-center gap-1.5 transition">
+                <i class="fa-solid fa-braille text-purple-400"></i> Grão de Filme
+              </button>
+              <button id="btnFxLeak" class="py-2.5 rounded-xl bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 flex items-center justify-center gap-1.5 transition">
+                <i class="fa-solid fa-sun text-amber-400"></i> Light Leak
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ========== ABA 4: WIDGETS PRO ========== -->
+        <div id="rtab-widgets" class="rtab-panel hidden space-y-2.5">
+          <div class="flex items-center justify-between mb-1">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Widgets Interativos</h2>
+            <span class="text-[10.5px] text-slate-400">Edite em Propriedades</span>
+          </div>
+
+          <button data-widget="enquete" class="add-widget-btn w-full p-3 rounded-xl bg-slate-800/70 hover:bg-slate-800 border border-white/10 flex items-center justify-between transition">
+            <div class="flex items-center gap-3 text-left">
+              <div class="w-9 h-9 rounded-lg bg-purple-500/20 text-purple-300 flex items-center justify-center"><i class="fa-solid fa-square-poll-horizontal"></i></div>
+              <div><div class="text-xs font-bold text-white">Enquete Interativa</div><div class="text-[10.5px] text-slate-400">Pergunta + 2 barras de opção</div></div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-brand-accent text-white text-[11px] font-bold">+ Add</span>
+          </button>
+
+          <button data-widget="checklist" class="add-widget-btn w-full p-3 rounded-xl bg-slate-800/70 hover:bg-slate-800 border border-white/10 flex items-center justify-between transition">
+            <div class="flex items-center gap-3 text-left">
+              <div class="w-9 h-9 rounded-lg bg-emerald-500/20 text-emerald-300 flex items-center justify-center"><i class="fa-solid fa-list-check"></i></div>
+              <div><div class="text-xs font-bold text-white">Checklist Diário</div><div class="text-[10.5px] text-slate-400">3 tarefas + barra de progresso %</div></div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-brand-accent text-white text-[11px] font-bold">+ Add</span>
+          </button>
+
+          <button data-widget="music" class="add-widget-btn w-full p-3 rounded-xl bg-slate-800/70 hover:bg-slate-800 border border-white/10 flex items-center justify-between transition">
+            <div class="flex items-center gap-3 text-left">
+              <div class="w-9 h-9 rounded-lg bg-pink-500/20 text-pink-300 flex items-center justify-center"><i class="fa-solid fa-music"></i></div>
+              <div><div class="text-xs font-bold text-white">Music Player</div><div class="text-[10.5px] text-slate-400">Capa, título/artista e waveform</div></div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-brand-accent text-white text-[11px] font-bold">+ Add</span>
+          </button>
+
+          <button data-widget="pergunta" class="add-widget-btn w-full p-3 rounded-xl bg-slate-800/70 hover:bg-slate-800 border border-white/10 flex items-center justify-between transition">
+            <div class="flex items-center gap-3 text-left">
+              <div class="w-9 h-9 rounded-lg bg-rose-500/20 text-rose-300 flex items-center justify-center"><i class="fa-solid fa-comment-dots"></i></div>
+              <div><div class="text-xs font-bold text-white">Caixa de Pergunta</div><div class="text-[10.5px] text-slate-400">Card "Faça uma pergunta"</div></div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-brand-accent text-white text-[11px] font-bold">+ Add</span>
+          </button>
+
+          <button data-widget="clock" class="add-widget-btn w-full p-3 rounded-xl bg-slate-800/70 hover:bg-slate-800 border border-white/10 flex items-center justify-between transition">
+            <div class="flex items-center gap-3 text-left">
+              <div class="w-9 h-9 rounded-lg bg-amber-500/20 text-amber-300 flex items-center justify-center"><i class="fa-solid fa-clock"></i></div>
+              <div><div class="text-xs font-bold text-white">Clima & Hora</div><div class="text-[10.5px] text-slate-400">Horário, dia e temperatura</div></div>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-brand-accent text-white text-[11px] font-bold">+ Add</span>
+          </button>
+        </div>
+
+        <!-- ========== ABA 5: FIGURINHAS & PNG CUSTOMIZER ========== -->
+        <div id="rtab-figurinhas" class="rtab-panel hidden space-y-4">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300 block mb-2">Figurinhas Prontas</span>
+            <div class="grid grid-cols-2 gap-2" id="presetStickersGrid">
+              <button data-st="BOM DIA" data-ststyle="serif" class="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 font-serif font-bold text-amber-100 text-xs">BOM DIA</button>
+              <button data-st="foco no processo" data-ststyle="script" class="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 text-amber-300 text-sm" style="font-family:'Caveat',cursive">foco no processo</button>
+              <button data-st="ROTINA ✨" data-ststyle="modern" class="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 font-extrabold text-brand-coral text-xs" style="font-family:'Syne',sans-serif">ROTINA ✨</button>
+              <button data-st="100% FEITO ✔" data-ststyle="pill" class="p-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 font-bold text-emerald-300 text-xs">100% FEITO ✔</button>
+              <button data-st="NOVO CAPÍTULO • " data-ststyle="curved" class="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 font-bold text-purple-300 text-xs">Texto Curvo ◠</button>
+              <button data-st="VIBE DE HOJE" data-ststyle="neon" class="p-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 font-bold text-pink-300 text-xs">Contorno Neon ⚡</button>
+            </div>
+          </div>
+
+          <!-- Criador de Figurinha de Texto -->
+          <div class="border-t border-white/10 pt-3 space-y-2.5">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300 block">Criar Figurinha de Texto</span>
+            <input type="text" id="inpCustomSticker" placeholder="Digite sua frase..." class="w-full bg-[#090D18] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-brand-accent" />
+            <div class="flex gap-2">
+              <select id="selCustomStickerStyle" class="flex-1 bg-[#090D18] border border-white/10 rounded-lg px-2.5 py-2 text-xs text-slate-200 outline-none">
+                <option value="serif">Serif Editorial</option>
+                <option value="script">Script / Cursiva</option>
+                <option value="modern">Moderna (Syne)</option>
+                <option value="neon">Contorno Neon</option>
+                <option value="pill">Badge Pill</option>
+                <option value="curved">Texto Curvo</option>
+              </select>
+              <input type="color" id="inpCustomStickerColor" value="#ffffff" class="w-9 h-9 rounded-lg border border-white/20 bg-transparent cursor-pointer" />
+            </div>
+            <div class="brand-swatches flex items-center gap-1.5 flex-wrap" data-target="customSticker"></div>
+            <button id="btnAddCustomSticker" class="w-full py-2 rounded-xl accent-grad text-white text-xs font-bold shadow">Adicionar Figurinha</button>
+          </div>
+
+          <!-- Personalizador de PNG -->
+          <div class="border-t border-white/10 pt-3 space-y-2.5">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-300 block">Personalizador de PNG (Tint, Contorno & Sombra)</span>
+            <div class="flex items-center gap-2.5">
+              <div class="w-20 h-20 rounded-xl checker-bg border border-white/10 overflow-hidden shrink-0 flex items-center justify-center">
+                <canvas id="pngPreviewCanvas" width="240" height="240" class="w-full h-full object-contain"></canvas>
+              </div>
+              <div class="flex-1 space-y-1.5">
+                <label class="w-full py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-center block cursor-pointer">
+                  <i class="fa-solid fa-upload mr-1 text-brand-accent"></i> Subir PNG/SVG
+                  <input type="file" id="filePngCustom" accept="image/png,image/svg+xml,image/webp,image/*" class="hidden" />
+                </label>
+                <button id="btnInsertCustomPng" class="w-full py-2 px-3 rounded-lg bg-brand-accent hover:bg-brand-accentHover text-white text-xs font-bold disabled:opacity-40" disabled>Inserir no Story</button>
+              </div>
+            </div>
+            <div class="space-y-2 text-xs">
+              <label class="flex items-center justify-between">
+                <span class="text-slate-300">Recolorir (Tint)</span>
+                <div class="flex items-center gap-2">
+                  <input type="color" id="inpPngTint" value="#845EF7" class="w-6 h-6 rounded border border-white/20 bg-transparent cursor-pointer" />
+                  <input type="checkbox" id="chkPngTint" class="accent-brand-accent w-4 h-4" />
+                </div>
+              </label>
+              <div>
+                <div class="flex justify-between text-slate-400 mb-1"><span>Contorno Branco (Outline)</span><strong id="valPngOut" class="text-white">0px</strong></div>
+                <input type="range" id="rngPngOut" min="0" max="16" value="0" />
+              </div>
+              <div>
+                <div class="flex justify-between text-slate-400 mb-1"><span>Sombra Projetada</span><strong id="valPngSh" class="text-white">0px</strong></div>
+                <input type="range" id="rngPngSh" min="0" max="24" value="0" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ========== ABA 6: PINCEL ========== -->
+        <div id="rtab-pincel" class="rtab-panel hidden space-y-3.5">
+          <div class="grid grid-cols-2 gap-2">
+            <button data-bmode="brush-draw" class="bmode-btn py-2 rounded-xl bg-brand-accent text-white text-xs font-bold">Desenhar Traço</button>
+            <button data-bmode="brush-text" class="bmode-btn py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold">Texto Curvo</button>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="text-xs text-slate-400 block">Texto para o Pincel Curvo:</label>
+            <input type="text" id="inpBrushText" value="rotina de hoje • foco • " class="w-full bg-[#090D18] border border-white/10 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-brand-accent" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 text-xs">
+            <div>
+              <div class="flex justify-between text-slate-400 mb-1"><span>Espessura / Fonte</span><strong id="valBrushSize" class="text-white">36px</strong></div>
+              <input type="range" id="rngBrushSize" min="12" max="80" value="36" />
+            </div>
+            <div>
+              <label class="text-slate-400 block mb-1">Estilo</label>
+              <select id="selBrushStyle" class="w-full bg-[#090D18] border border-white/10 rounded-lg px-2 py-1.5 text-xs text-slate-200 outline-none">
+                <option value="neon">Neon Brilhante</option>
+                <option value="solid">Sólido</option>
+                <option value="marker">Marcador</option>
+                <option value="dots">Estrelas / Pontos</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs text-slate-400">Cor do Pincel</span>
+              <input type="color" id="inpBrushColor" value="#FF6B8B" class="w-7 h-7 rounded-lg border border-white/20 bg-transparent cursor-pointer" />
+            </div>
+            <div class="brand-swatches flex items-center gap-1.5 flex-wrap" data-target="brushColor"></div>
+          </div>
+
+          <button id="btnClearBrushes" class="w-full py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-bold text-rose-300 transition">
+            <i class="fa-solid fa-eraser mr-1"></i> Limpar Traços deste Story
+          </button>
+        </div>
+
+        <!-- ========== ABA 7: MARCA & BACKUP ========== -->
+        <div id="rtab-marca" class="rtab-panel hidden space-y-4">
+          <div class="p-3 rounded-xl bg-[#0B1020] border border-white/10 space-y-3">
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">Seu @ / Assinatura</label>
+              <div class="flex gap-2">
+                <input type="text" id="inpBrandHandle" value="@seu.usuario" class="flex-1 bg-[#131A2E] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white outline-none focus:border-brand-accent" />
+                <button id="btnStampBrand" class="px-3 py-1.5 rounded-lg accent-grad text-white text-xs font-bold shrink-0">
+                  <i class="fa-solid fa-stamp mr-1"></i> Carimbar
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-400 block mb-1.5">5 Cores Oficiais (sincronizadas no estúdio)</label>
+              <div class="grid grid-cols-5 gap-2">
+                <input type="color" class="brand-col-inp w-full h-9 rounded-lg border border-white/20 bg-transparent cursor-pointer" data-idx="0" value="#845EF7" />
+                <input type="color" class="brand-col-inp w-full h-9 rounded-lg border border-white/20 bg-transparent cursor-pointer" data-idx="1" value="#FF6B8B" />
+                <input type="color" class="brand-col-inp w-full h-9 rounded-lg border border-white/20 bg-transparent cursor-pointer" data-idx="2" value="#F59E0B" />
+                <input type="color" class="brand-col-inp w-full h-9 rounded-lg border border-white/20 bg-transparent cursor-pointer" data-idx="3" value="#FDF6EC" />
+                <input type="color" class="brand-col-inp w-full h-9 rounded-lg border border-white/20 bg-transparent cursor-pointer" data-idx="4" value="#1E293B" />
+              </div>
+            </div>
+
+            <div>
+              <label class="text-xs text-slate-400 block mb-1">Tipografia Principal</label>
+              <select id="selBrandFont" class="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 outline-none">
+                <option value="Playfair Display">Playfair Display (Editorial)</option>
+                <option value="Montserrat">Montserrat (Moderna)</option>
+                <option value="Syne">Syne (Arrojada)</option>
+                <option value="DM Serif Display">DM Serif Display (Clássica)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btnExportBackup" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-200">
+              <i class="fa-solid fa-file-export mr-1 text-brand-accent"></i> Exportar Backup
+            </button>
+            <label class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-200 text-center cursor-pointer">
+              <i class="fa-solid fa-file-import mr-1 text-brand-coral"></i> Importar Backup
+              <input type="file" id="fileImportBackup" accept="application/json" class="hidden" />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Footer Fixo do Painel Direito -->
+      <div class="p-3 bg-[#0B1020] border-t border-white/10 grid grid-cols-3 gap-2 shrink-0">
+        <button id="btnSaveDraft" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 flex items-center justify-center gap-1.5 transition">
+          <i class="fa-solid fa-floppy-disk text-emerald-400"></i> Salvar
+        </button>
+        <button id="btnCopyPng" class="py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 flex items-center justify-center gap-1.5 transition">
+          <i class="fa-regular fa-copy text-purple-400"></i> Copiar PNG
+        </button>
+        <button id="btnShareStory" class="py-2.5 rounded-xl accent-grad hover:opacity-95 text-xs font-bold text-white flex items-center justify-center gap-1.5 shadow transition">
+          <i class="fa-brands fa-instagram"></i> Enviar
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Toast Non-blocking -->
+  <div id="toast" class="glass-panel px-4 py-2.5 rounded-full text-xs font-semibold text-white shadow-2xl flex items-center gap-2 border border-white/15">
+    <span class="w-2 h-2 rounded-full accent-grad inline-block"></span>
+    <span id="toastMsg">Pronto!</span>
+  </div>
+
+  <!-- ==================== JAVASCRIPT ENGINE ==================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      const CW = 1080, CH = 1920;
+      const canvas = document.getElementById('storyCanvas');
+      const ctx = canvas.getContext('2d');
+
+      // Cache de imagens em memória indexado por DataURL (permite Undo/Redo, IndexedDB e JSON Backup sem perder imagens)
+      const imgCache = new Map();
+      function getCachedImage(src) {
+        if (!src) return null;
+        if (imgCache.has(src)) return imgCache.get(src);
+        const img = new Image();
+        img.onload = () => render();
+        img.src = src;
+        imgCache.set(src, img);
+        return img;
+      }
+
+      // Cache procedural de Grão de Filme (256x256 tile) para 60fps
+      const grainTile = document.createElement('canvas');
+      grainTile.width = 256; grainTile.height = 256;
+      (function buildGrain() {
+        const g = grainTile.getContext('2d');
+        const id = g.createImageData(256, 256);
+        for (let i = 0; i < id.data.length; i += 4) {
+          const v = Math.random() * 255;
+          id.data[i] = id.data[i + 1] = id.data[i + 2] = v;
+          id.data[i + 3] = 255;
+        }
+        g.putImageData(id, 0, 0);
+      })();
+
+      // 10 Presets de Filtros Pro
+      const FILTER_PRESETS = [
+        { id: 'original', name: 'Original', dot: '#64748b', b: 100, c: 100, s: 100, sepia: 0, hue: 0, vig: 0 },
+        { id: 'vintage', name: 'Vintage 🎞️', dot: '#d97706', b: 105, c: 94, s: 85, sepia: 32, hue: -5, vig: 25 },
+        { id: 'creamy', name: 'Creamy ☕', dot: '#e7d5c0', b: 106, c: 92, s: 96, sepia: 18, hue: 0, vig: 10 },
+        { id: 'soft', name: 'Soft Glow ✨', dot: '#f5d0fe', b: 110, c: 90, s: 98, sepia: 6, hue: 0, vig: 0 },
+        { id: 'cinema', name: 'Cinema 🎬', dot: '#0ea5e9', b: 96, c: 120, s: 112, sepia: 8, hue: 6, vig: 35 },
+        { id: 'warm', name: 'Warm Sun ☀️', dot: '#f97316', b: 105, c: 106, s: 122, sepia: 24, hue: 0, vig: 12 },
+        { id: 'noir', name: 'Classic P&B 🖤', dot: '#18181b', b: 100, c: 128, s: 0, sepia: 0, hue: 0, vig: 30 },
+        { id: 'cyber', name: 'Cyber 🎆', dot: '#ec4899', b: 98, c: 124, s: 150, sepia: 0, hue: 18, vig: 28 },
+        { id: 'nordic', name: 'Nordic ❄️', dot: '#93c5fd', b: 102, c: 108, s: 72, sepia: 0, hue: -12, vig: 15 },
+        { id: 'golden', name: 'Golden Hour 🌅', dot: '#fbbf24', b: 108, c: 110, s: 130, sepia: 30, hue: -4, vig: 18 },
+      ];
+
+      // ==================== ESTADO GLOBAL ====================
+      const state = {
+        stories: [],
+        currentStoryId: null,
+        selectedLayerId: null,
+        toolMode: 'select', // 'select' | 'brush-draw' | 'brush-text'
+        zoom: 1,
+        brand: {
+          handle: '@seu.usuario',
+          colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+          font: 'Playfair Display',
+        },
+        brush: {
+          text: 'rotina de hoje • foco • ',
+          size: 36,
+          style: 'neon', // 'neon' | 'solid' | 'marker' | 'dots'
+          color: '#FF6B8B',
+        },
+        history: [],
+        historyIdx: -1,
+        guides: { v: false, h: false },
+        demoPhotos: [],
+      };
+
+      function createEmptyStory(name) {
+        return {
+          id: 'st_' + Date.now() + '_' + Math.floor(Math.random() * 999),
+          name: name || 'Story 1',
+          bg: '#0E1322',
+          layers: [],
+          filter: { preset: 'original', intensity: 100, b: 100, c: 100, s: 100, vig: 0 },
+          gobo: 'none',
+          effects: { grain: false, lightleak: false },
+        };
+      }
+
+      function getCurrentStory() {
+        return state.stories.find((s) => s.id === state.currentStoryId) || state.stories[0];
+      }
+
+      // ==================== TOAST ====================
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        document.getElementById('toastMsg').textContent = msg;
+        el.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
+      }
+
+      // ==================== INDEXEDDB ====================
+      let db = null;
+      function openDB() {
+        return new Promise((resolve) => {
+          if (!window.indexedDB) { resolve(null); return; }
+          const req = indexedDB.open('StoryLabStudioDB_v2', 1);
+          req.onupgradeneeded = (e) => {
+            const idb = e.target.result;
+            if (!idb.objectStoreNames.contains('workspace')) idb.createObjectStore('workspace', { keyPath: 'key' });
+          };
+          req.onsuccess = (e) => { db = e.target.result; resolve(db); };
+          req.onerror = () => resolve(null);
+        });
+      }
+
+      async function saveToDB(silent = false) {
+        const payload = { key: 'main', stories: state.stories, currentStoryId: state.currentStoryId, brand: state.brand };
+        try {
+          if (db) {
+            await new Promise((res) => {
+              const tx = db.transaction('workspace', 'readwrite');
+              tx.objectStore('workspace').put(payload);
+              tx.oncomplete = res; tx.onerror = res;
+            });
+          } else {
+            localStorage.setItem('sl_v25_workspace', JSON.stringify(payload));
+          }
+          document.getElementById('dbStatusLabel').textContent = `Salvo (${state.stories.length} story${state.stories.length > 1 ? 's' : ''}) • HD`;
+          if (!silent) showToast('Rascunho salvo no IndexedDB!');
+        } catch (_) {
+          if (!silent) showToast('Erro ao salvar rascunho.');
+        }
+      }
+
+      async function loadFromDB() {
+        if (db) {
+          return new Promise((res) => {
+            const req = db.transaction('workspace', 'readonly').objectStore('workspace').get('main');
+            req.onsuccess = () => res(req.result || null);
+            req.onerror = () => res(null);
+          });
+        }
+        const raw = localStorage.getItem('sl_v25_workspace');
+        return raw ? JSON.parse(raw) : null;
+      }
+
+      // ==================== FOTOS DEMO LOCAIS (ZERO CORS) ====================
+      function buildDemoPhotos() {
+        const specs = [
+          {
+            name: 'Café Manhã',
+            draw: (c, w, h) => {
+              const g = c.createLinearGradient(0, 0, w, h);
+              g.addColorStop(0, '#F6E8D5'); g.addColorStop(0.5, '#D4A373'); g.addColorStop(1, '#5C3A21');
+              c.fillStyle = g; c.fillRect(0, 0, w, h);
+              c.fillStyle = 'rgba(255,255,255,0.22)'; c.beginPath(); c.arc(w * 0.5, h * 0.42, 220, 0, Math.PI * 2); c.fill();
+              c.fillStyle = '#3E2723'; c.beginPath(); c.arc(w * 0.5, h * 0.42, 130, 0, Math.PI * 2); c.fill();
+              c.fillStyle = 'rgba(255,248,235,0.85)'; c.beginPath(); c.arc(w * 0.47, h * 0.39, 34, 0, Math.PI * 2); c.fill();
+            }
+          },
+          {
+            name: 'Golden Hour',
+            draw: (c, w, h) => {
+              const g = c.createLinearGradient(0, 0, 0, h);
+              g.addColorStop(0, '#1E1B4B'); g.addColorStop(0.45, '#BE185D'); g.addColorStop(0.78, '#F97316'); g.addColorStop(1, '#FDE047');
+              c.fillStyle = g; c.fillRect(0, 0, w, h);
+              c.fillStyle = 'rgba(255,245,200,0.9)'; c.beginPath(); c.arc(w * 0.5, h * 0.54, 150, 0, Math.PI * 2); c.fill();
+              c.fillStyle = '#1E1032'; c.beginPath(); c.moveTo(0, h * 0.78); c.lineTo(w * 0.35, h * 0.64); c.lineTo(w * 0.72, h * 0.74); c.lineTo(w, h * 0.66); c.lineTo(w, h); c.lineTo(0, h); c.closePath(); c.fill();
+            }
+          },
+          {
+            name: 'Editorial',
+            draw: (c, w, h) => {
+              const g = c.createLinearGradient(0, 0, w, h);
+              g.addColorStop(0, '#FAF5EE'); g.addColorStop(1, '#E3D0BE');
+              c.fillStyle = g; c.fillRect(0, 0, w, h);
+              c.fillStyle = '#C89B7B'; c.beginPath(); c.arc(w * 0.5, h * 0.44, 240, Math.PI, 0); c.lineTo(w * 0.5 + 240, h * 0.85); c.lineTo(w * 0.5 - 240, h * 0.85); c.closePath(); c.fill();
+              c.fillStyle = '#8C5E3C'; c.beginPath(); c.arc(w * 0.6, h * 0.56, 110, 0, Math.PI * 2); c.fill();
+            }
+          },
+          {
+            name: 'Dark Neon',
+            draw: (c, w, h) => {
+              const g = c.createLinearGradient(0, 0, w, h);
+              g.addColorStop(0, '#090D18'); g.addColorStop(0.5, '#1E1B4B'); g.addColorStop(1, '#4A044E');
+              c.fillStyle = g; c.fillRect(0, 0, w, h);
+              [['#845EF7', 220, 360, 220], ['#FF6B8B', 700, 740, 260], ['#38BDF8', 320, 1080, 200]].forEach(([col, x, y, r]) => {
+                const rg = c.createRadialGradient(x, y, 10, x, y, r);
+                rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(0,0,0,0)');
+                c.fillStyle = rg; c.fillRect(0, 0, w, h);
+              });
+            }
+          },
+        ];
+
+        state.demoPhotos = specs.map((sp) => {
+          const off = document.createElement('canvas');
+          off.width = 900; off.height = 1400;
+          sp.draw(off.getContext('2d'), 900, 1400);
+          const dataUrl = off.toDataURL('image/jpeg', 0.9);
+          getCachedImage(dataUrl);
+          return { name: sp.name, dataUrl };
+        });
+
+        const strip = document.getElementById('demoPhotosStrip');
+        strip.innerHTML = '';
+        state.demoPhotos.forEach((p) => {
+          const b = document.createElement('button');
+          b.className = 'aspect-[9/14] rounded-lg overflow-hidden border border-white/15 hover:border-brand-accent transition relative group';
+          b.innerHTML = `<img src="${p.dataUrl}" class="w-full h-full object-cover" alt="${p.name}" /><span class="absolute inset-x-0 bottom-0 bg-black/60 text-[9px] font-semibold py-0.5 text-center">${p.name}</span>`;
+          b.addEventListener('click', () => addImageLayer(p.dataUrl, p.name));
+          strip.appendChild(b);
+        });
+      }
+
+      // ==================== HISTÓRICO (UNDO/REDO 40 PASSOS) ====================
+      function pushHistory() {
+        const snap = JSON.stringify({ stories: state.stories, currentStoryId: state.currentStoryId, selectedLayerId: state.selectedLayerId });
+        if (state.historyIdx < state.history.length - 1) state.history = state.history.slice(0, state.historyIdx + 1);
+        state.history.push(snap);
+        if (state.history.length > 40) state.history.shift();
+        state.historyIdx = state.history.length - 1;
+        updateHistoryButtons();
+      }
+
+      function restoreHistory(idx) {
+        const parsed = JSON.parse(state.history[idx]);
+        state.stories = parsed.stories;
+        state.currentStoryId = parsed.currentStoryId;
+        state.selectedLayerId = parsed.selectedLayerId;
+        syncAllUI();
+        render();
+        updateHistoryButtons();
+      }
+
+      function undo() { if (state.historyIdx > 0) { state.historyIdx--; restoreHistory(state.historyIdx); showToast('Desfeito'); } }
+      function redo() { if (state.historyIdx < state.history.length - 1) { state.historyIdx++; restoreHistory(state.historyIdx); showToast('Refeito'); } }
+      function updateHistoryButtons() {
+        document.getElementById('btnUndo').disabled = state.historyIdx <= 0;
+        document.getElementById('btnRedo').disabled = state.historyIdx >= state.history.length - 1;
+      }
+
+      // ==================== MOTOR DE RENDERIZAÇÃO (1080×1920) ====================
+      function roundRectPath(c, x, y, w, h, r) {
+        const rad = Math.min(r, w / 2, h / 2);
+        c.beginPath();
+        c.moveTo(x + rad, y); c.arcTo(x + w, y, x + w, y + h, rad);
+        c.arcTo(x + w, y + h, x, y + h, rad); c.arcTo(x, y + h, x, y, rad);
+        c.arcTo(x, y, x + w, y, rad); c.closePath();
+      }
+
+      function getEffectiveFilterString(story) {
+        const f = story.filter;
+        const p = FILTER_PRESETS.find((x) => x.id === f.preset) || FILTER_PRESETS[0];
+        const t = f.intensity / 100;
+        const b = Math.round((100 + (p.b - 100) * t) * (f.b / 100));
+        const c = Math.round((100 + (p.c - 100) * t) * (f.c / 100));
+        const s = Math.round((100 + (p.s - 100) * t) * (f.s / 100));
+        const sep = Math.round(p.sepia * t);
+        const hue = Math.round(p.hue * t);
+        return `brightness(${b}%) contrast(${c}%) saturate(${s}%) sepia(${sep}%) hue-rotate(${hue}deg)`;
+      }
+
+      function render(isExport = false) {
+        const story = getCurrentStory();
+        if (!story) return;
+
+        ctx.save();
+        ctx.filter = 'none';
+        ctx.fillStyle = story.bg || '#0E1322';
+        ctx.fillRect(0, 0, CW, CH);
+        ctx.restore();
+
+        const filterStr = getEffectiveFilterString(story);
+
+        // 1. Camadas
+        story.layers.forEach((layer) => {
+          if (layer.visible === false) return;
+          ctx.save();
+          ctx.globalAlpha = (layer.opacity ?? 100) / 100;
+          ctx.globalCompositeOperation = layer.blend || 'source-over';
+          if (layer.shadow > 0) {
+            ctx.shadowColor = 'rgba(0,0,0,0.65)';
+            ctx.shadowBlur = layer.shadow * 1.4;
+            ctx.shadowOffsetY = Math.round(layer.shadow * 0.35);
+          }
+
+          if (layer.type === 'brush') {
+            drawBrushLayer(layer);
+          } else {
+            ctx.translate(layer.x, layer.y);
+            ctx.rotate(((layer.rotation || 0) * Math.PI) / 180);
+            const sc = (layer.scale ?? 100) / 100;
+            ctx.scale(sc, sc);
+
+            if (layer.type === 'image') {
+              ctx.filter = filterStr;
+              drawImageLayer(layer);
+              ctx.filter = 'none';
+            } else if (layer.type === 'widget') {
+              drawWidgetLayer(layer);
+            } else if (layer.type === 'sticker') {
+              drawStickerLayer(layer);
+            }
+          }
+          ctx.restore();
+        });
+
+        // 2. Vinheta
+        const p = FILTER_PRESETS.find((x) => x.id === story.filter.preset) || FILTER_PRESETS[0];
+        const totalVig = Math.min(100, story.filter.vig + Math.round(p.vig * (story.filter.intensity / 100)));
+        if (totalVig > 0) {
+          ctx.save();
+          const g = ctx.createRadialGradient(CW / 2, CH / 2, CW * 0.3, CW / 2, CH / 2, CH * 0.68);
+          g.addColorStop(0, 'rgba(0,0,0,0)');
+          g.addColorStop(1, `rgba(0,0,0,${(totalVig / 100) * 0.8})`);
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, CW, CH);
+          ctx.restore();
+        }
+
+        // 3. Sombras Gobo
+        if (story.gobo && story.gobo !== 'none') drawGobo(story.gobo);
+
+        // 4. Efeitos Analógicos (Grain em cache + Light Leak)
+        if (story.effects.grain) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'overlay';
+          ctx.globalAlpha = 0.22;
+          ctx.fillStyle = ctx.createPattern(grainTile, 'repeat');
+          ctx.fillRect(0, 0, CW, CH);
+          ctx.restore();
+        }
+        if (story.effects.lightleak) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          const lg = ctx.createRadialGradient(CW * 0.88, CH * 0.14, 30, CW * 0.82, CH * 0.2, 860);
+          lg.addColorStop(0, 'rgba(255, 130, 75, 0.55)');
+          lg.addColorStop(0.5, 'rgba(236, 72, 153, 0.25)');
+          lg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.fillStyle = lg;
+          ctx.fillRect(0, 0, CW, CH);
+          ctx.restore();
+        }
+
+        // 5. Traço de pincel ativo (durante o arraste)
+        if (!isExport && activeBrushLayer) {
+          ctx.save();
+          drawBrushLayer(activeBrushLayer);
+          ctx.restore();
+        }
+
+        // 6. Guias Magnéticas e Alças de Transformação (nunca exportadas)
+        if (!isExport) {
+          if (state.guides.v || state.guides.h) {
+            ctx.save();
+            ctx.strokeStyle = '#845EF7';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([14, 10]);
+            if (state.guides.v) { ctx.beginPath(); ctx.moveTo(CW / 2, 0); ctx.lineTo(CW / 2, CH); ctx.stroke(); }
+            if (state.guides.h) { ctx.beginPath(); ctx.moveTo(0, CH / 2); ctx.lineTo(CW, CH / 2); ctx.stroke(); }
+            ctx.restore();
+          }
+          if (state.selectedLayerId && state.toolMode === 'select') {
+            const sel = story.layers.find((l) => l.id === state.selectedLayerId && l.visible !== false);
+            if (sel && sel.type !== 'brush') drawSelectionHandles(sel);
+          }
+        }
+      }
+
+      function drawImageLayer(l) {
+        const img = getCachedImage(l.src);
+        if (!img || !img.complete || !img.naturalWidth) return;
+        const w = l.w, h = l.h;
+
+        ctx.save();
+        if (l.shape === 'polaroid') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(-w / 2 - 22, -h / 2 - 22, w + 44, h + 110);
+          ctx.fillStyle = '#334155';
+          ctx.font = '600 34px "Caveat", cursive';
+          ctx.textAlign = 'center';
+          ctx.fillText(l.name || 'Momento ✨', 0, h / 2 + 56);
+        } else if (l.shape === 'circle') {
+          ctx.beginPath(); ctx.arc(0, 0, Math.min(w, h) / 2, 0, Math.PI * 2); ctx.clip();
+        } else if (l.shape === 'arch') {
+          const r = w / 2;
+          ctx.beginPath();
+          ctx.moveTo(-w / 2, h / 2); ctx.lineTo(-w / 2, -h / 2 + r);
+          ctx.arc(0, -h / 2 + r, r, Math.PI, 0);
+          ctx.lineTo(w / 2, h / 2); ctx.closePath(); ctx.clip();
+        } else if (l.shape === 'star') {
+          const rOut = Math.min(w, h) / 2, rIn = rOut * 0.45;
+          ctx.beginPath();
+          for (let i = 0; i < 10; i++) {
+            const r = i % 2 === 0 ? rOut : rIn;
+            const a = (i * Math.PI) / 5 - Math.PI / 2;
+            ctx[i ? 'lineTo' : 'moveTo'](Math.cos(a) * r, Math.sin(a) * r);
+          }
+          ctx.closePath(); ctx.clip();
+        } else if (l.shape === 'heart') {
+          const s = Math.min(w, h) / 2;
+          ctx.beginPath();
+          ctx.moveTo(0, s * 0.85);
+          ctx.bezierCurveTo(-s * 1.25, s * 0.1, -s * 0.9, -s * 0.95, 0, -s * 0.35);
+          ctx.bezierCurveTo(s * 0.9, -s * 0.95, s * 1.25, s * 0.1, 0, s * 0.85);
+          ctx.closePath(); ctx.clip();
+        } else if (l.shape === 'torn') {
+          ctx.beginPath();
+          const steps = 16;
+          ctx.moveTo(-w / 2, -h / 2);
+          for (let i = 0; i <= steps; i++) ctx.lineTo(-w / 2 + (w / steps) * i, -h / 2 + (i % 2 ? 12 : 0));
+          ctx.lineTo(w / 2, h / 2);
+          for (let i = steps; i >= 0; i--) ctx.lineTo(-w / 2 + (w / steps) * i, h / 2 - (i % 2 ? 14 : 0));
+          ctx.closePath(); ctx.clip();
+        } else if (l.shape === 'wave') {
+          ctx.beginPath(); ctx.ellipse(0, 0, w / 2, h * 0.44, 0, 0, Math.PI * 2); ctx.clip();
+        } else if (l.radius) {
+          roundRectPath(ctx, -w / 2, -h / 2, w, h, l.radius); ctx.clip();
+        }
+
+        // Cover fit dentro de (w, h)
+        const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+        const dw = img.naturalWidth * scale, dh = img.naturalHeight * scale;
+        ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+        ctx.restore();
+      }
+
+      function drawWidgetLayer(l) {
+        const w = l.w, h = l.h;
+        const theme = l.theme || 'glass';
+        const bg = theme === 'light' ? 'rgba(255,255,255,0.92)' : theme === 'dark' ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.16)';
+        const border = theme === 'light' ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.28)';
+        const txt = theme === 'light' ? '#0F172A' : '#FFFFFF';
+        const muted = theme === 'light' ? '#475569' : 'rgba(255,255,255,0.72)';
+        const accent = l.color || '#845EF7';
+
+        ctx.fillStyle = bg;
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 3;
+        roundRectPath(ctx, -w / 2, -h / 2, w, h, 30);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.textBaseline = 'middle';
+        if (l.widgetType === 'enquete') {
+          ctx.fillStyle = txt; ctx.font = '700 32px Montserrat, sans-serif'; ctx.textAlign = 'center';
+          ctx.fillText(l.title || 'Qual a meta hoje?', 0, -h / 2 + 54, w - 48);
+          (l.options || ['Foco total ⚡', 'Curtir o dia ☕']).slice(0, 2).forEach((opt, i) => {
+            const y = -h / 2 + 104 + i * 74;
+            ctx.fillStyle = i === 0 ? accent : (theme === 'light' ? '#E2E8F0' : 'rgba(255,255,255,0.14)');
+            roundRectPath(ctx, -w / 2 + 30, y, w - 60, 58, 16); ctx.fill();
+            ctx.fillStyle = i === 0 ? '#FFFFFF' : txt;
+            ctx.font = '600 24px Inter, sans-serif'; ctx.textAlign = 'left';
+            ctx.fillText(opt, -w / 2 + 52, y + 30, w - 110);
+          });
+        } else if (l.widgetType === 'checklist') {
+          ctx.fillStyle = accent; ctx.font = '800 24px Montserrat, sans-serif'; ctx.textAlign = 'left';
+          ctx.fillText(l.title || 'CHECKLIST DIÁRIO', -w / 2 + 34, -h / 2 + 44);
+          const items = (l.options || ['Café da manhã', 'Treino feito', 'Planejar semana']).slice(0, 3);
+          items.forEach((it, i) => {
+            const y = -h / 2 + 102 + i * 56;
+            ctx.fillStyle = i < 2 ? accent : muted;
+            ctx.beginPath(); ctx.arc(-w / 2 + 48, y, 14, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#FFFFFF'; ctx.font = '700 18px Inter'; ctx.textAlign = 'center';
+            ctx.fillText(i < 2 ? '✓' : '→', -w / 2 + 48, y + 1);
+            ctx.fillStyle = txt; ctx.font = '500 24px Inter, sans-serif'; ctx.textAlign = 'left';
+            ctx.fillText(it, -w / 2 + 76, y + 1, w - 110);
+          });
+          // Barra de progresso
+          const pct = l.progress ?? 75;
+          const by = h / 2 - 48;
+          ctx.fillStyle = theme === 'light' ? '#CBD5E1' : 'rgba(255,255,255,0.18)';
+          roundRectPath(ctx, -w / 2 + 34, by, w - 68, 14, 7); ctx.fill();
+          ctx.fillStyle = accent;
+          roundRectPath(ctx, -w / 2 + 34, by, Math.max(14, (w - 68) * (pct / 100)), 14, 7); ctx.fill();
+          ctx.fillStyle = muted; ctx.font = '600 18px Inter'; ctx.textAlign = 'left';
+          ctx.fillText(`${pct}% concluído`, -w / 2 + 34, by + 28);
+        } else if (l.widgetType === 'music') {
+          ctx.fillStyle = accent;
+          roundRectPath(ctx, -w / 2 + 28, -h / 2 + 28, 108, 108, 20); ctx.fill();
+          ctx.fillStyle = '#FFFFFF'; ctx.font = '700 44px Inter'; ctx.textAlign = 'center';
+          ctx.fillText('♫', -w / 2 + 82, -h / 2 + 84);
+          ctx.fillStyle = txt; ctx.font = '700 26px Montserrat'; ctx.textAlign = 'left';
+          ctx.fillText(l.title || 'Now Playing', -w / 2 + 156, -h / 2 + 58, w - 180);
+          ctx.fillStyle = muted; ctx.font = '500 21px Inter';
+          ctx.fillText((l.options && l.options[0]) || 'Soft Beats • Chill', -w / 2 + 156, -h / 2 + 94, w - 180);
+          // Waveform
+          ctx.fillStyle = accent;
+          for (let i = 0; i < 22; i++) {
+            const bh = 12 + Math.abs(Math.sin(i * 0.7)) * 28;
+            ctx.fillRect(-w / 2 + 156 + i * 14, h / 2 - 46 - bh / 2, 7, bh);
+          }
+        } else if (l.widgetType === 'pergunta') {
+          ctx.fillStyle = txt; ctx.font = '700 30px Montserrat'; ctx.textAlign = 'center';
+          ctx.fillText(l.title || 'Faça uma pergunta', 0, -24, w - 48);
+          ctx.fillStyle = theme === 'light' ? '#E2E8F0' : 'rgba(255,255,255,0.14)';
+          roundRectPath(ctx, -w / 2 + 30, 14, w - 60, 58, 16); ctx.fill();
+          ctx.fillStyle = muted; ctx.font = '500 22px Inter';
+          ctx.fillText((l.options && l.options[0]) || 'Digite algo aqui...', 0, 44);
+        } else {
+          ctx.fillStyle = txt; ctx.font = '800 58px Montserrat'; ctx.textAlign = 'center';
+          ctx.fillText(l.title || '08:30', 0, -16);
+          ctx.fillStyle = accent; ctx.font = '600 24px Inter';
+          ctx.fillText((l.options && l.options[0]) || '☀️ 24°C • Bom dia!', 0, 42);
+        }
+      }
+
+      function drawStickerLayer(l) {
+        const text = l.text || 'TEXTO';
+        const col = l.color || '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        if (l.style === 'curved') {
+          ctx.font = '700 48px Montserrat, sans-serif';
+          ctx.fillStyle = col;
+          const chars = Array.from(text);
+          const radius = 240;
+          const totalA = Math.min(Math.PI * 1.3, chars.length * 0.14);
+          let cur = -totalA / 2;
+          chars.forEach((ch) => {
+            ctx.save(); ctx.rotate(cur); ctx.translate(0, -radius); ctx.fillText(ch, 0, 0); ctx.restore();
+            cur += totalA / Math.max(1, chars.length - 1);
+          });
+        } else if (l.style === 'pill') {
+          ctx.font = '700 38px Montserrat, sans-serif';
+          const tw = ctx.measureText(text).width;
+          ctx.fillStyle = col;
+          roundRectPath(ctx, -tw / 2 - 40, -44, tw + 80, 88, 44); ctx.fill();
+          ctx.fillStyle = '#0F172A';
+          ctx.fillText(text, 0, 2);
+        } else if (l.style === 'neon') {
+          ctx.font = '800 64px Syne, sans-serif';
+          ctx.shadowColor = col; ctx.shadowBlur = 28;
+          ctx.strokeStyle = col; ctx.lineWidth = 4;
+          ctx.strokeText(text, 0, 0);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillText(text, 0, 0);
+        } else if (l.style === 'script') {
+          ctx.font = '700 84px "Caveat", cursive';
+          ctx.fillStyle = col;
+          ctx.fillText(text, 0, 0);
+        } else if (l.style === 'modern') {
+          ctx.font = '800 64px "Syne", sans-serif';
+          ctx.fillStyle = col;
+          ctx.fillText(text, 0, 0);
+        } else {
+          ctx.font = '700 66px "Playfair Display", serif';
+          ctx.fillStyle = col;
+          ctx.fillText(text, 0, 0);
+        }
+      }
+
+      function drawBrushLayer(l) {
+        if (l.mode === 'brush-text' && l.glyphs) {
+          ctx.font = `700 ${l.size}px Montserrat, sans-serif`;
+          ctx.fillStyle = l.color;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          if (l.style === 'neon') { ctx.shadowColor = l.color; ctx.shadowBlur = 24; }
+          else { ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 10; }
+          l.glyphs.forEach((g) => {
+            ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(g.a); ctx.fillText(g.ch, 0, 0); ctx.restore();
+          });
+          return;
+        }
+        if (!l.points || l.points.length < 2) return;
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.strokeStyle = l.color; ctx.lineWidth = l.size * 0.45;
+        if (l.style === 'neon') { ctx.shadowColor = l.color; ctx.shadowBlur = 26; }
+        if (l.style === 'marker') { ctx.globalAlpha = 0.45; ctx.lineWidth = l.size * 0.85; }
+        if (l.style === 'dots') {
+          ctx.fillStyle = l.color;
+          for (let i = 0; i < l.points.length; i += 4) {
+            ctx.beginPath(); ctx.arc(l.points[i].x, l.points[i].y, l.size * 0.25, 0, Math.PI * 2); ctx.fill();
+          }
+          return;
+        }
+        ctx.beginPath();
+        ctx.moveTo(l.points[0].x, l.points[0].y);
+        for (let i = 1; i < l.points.length; i++) ctx.lineTo(l.points[i].x, l.points[i].y);
+        ctx.stroke();
+      }
+
+      function drawGobo(type) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(0,0,0,0.42)';
+        ctx.filter = 'blur(18px)';
+        if (type === 'persiana') {
+          ctx.translate(CW / 2, CH / 2); ctx.rotate(-0.26);
+          for (let y = -1300; y < 1300; y += 160) ctx.fillRect(-1200, y, 2400, 74);
+        } else if (type === 'folhas') {
+          for (let i = 0; i < 8; i++) {
+            ctx.save(); ctx.translate(140 + i * 125, 180 + (i % 3) * 480); ctx.rotate(-0.4 + i * 0.15);
+            ctx.beginPath(); ctx.ellipse(0, 0, 320, 68, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+          }
+        } else if (type === 'janela') {
+          ctx.fillRect(0, 0, CW, 240); ctx.fillRect(0, CH - 240, CW, 240);
+          ctx.fillRect(0, 0, 140, CH); ctx.fillRect(CW - 140, 0, 140, CH);
+          ctx.fillRect(CW / 2 - 28, 0, 56, CH); ctx.fillRect(0, CH / 2 - 28, CW, 56);
+        }
+        ctx.restore();
+      }
+
+      function drawSelectionHandles(l) {
+        const sc = (l.scale ?? 100) / 100;
+        const hw = (l.w * sc) / 2, hh = (l.h * sc) / 2;
+        ctx.save();
+        ctx.translate(l.x, l.y);
+        ctx.rotate(((l.rotation || 0) * Math.PI) / 180);
+
+        ctx.strokeStyle = '#845EF7'; ctx.lineWidth = 4;
+        ctx.strokeRect(-hw, -hh, hw * 2, hh * 2);
+
+        // Alça de rotação (topo)
+        ctx.beginPath(); ctx.moveTo(0, -hh); ctx.lineTo(0, -hh - 48); ctx.stroke();
+        ctx.fillStyle = '#845EF7'; ctx.beginPath(); ctx.arc(0, -hh - 54, 18, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#FFFFFF'; ctx.font = '700 18px Inter'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('↻', 0, -hh - 53);
+
+        // Alça de redimensionar (canto inferior direito)
+        ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#845EF7'; ctx.lineWidth = 4;
+        ctx.beginPath(); ctx.arc(hw, hh, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+
+      // ==================== INTERAÇÃO DIRETA NO CANVAS ====================
+      let pointerAction = null; // 'drag' | 'resize' | 'rotate' | 'brush'
+      let startPt = { x: 0, y: 0 }, origLayer = null;
+      let activeBrushLayer = null, bLastPt = null, bDist = 0, bCharIdx = 0;
+
+      function getCanvasPt(e) {
+        const r = canvas.getBoundingClientRect();
+        return { x: ((e.clientX - r.left) * CW) / r.width, y: ((e.clientY - r.top) * CH) / r.height };
+      }
+
+      function toLocal(pt, l) {
+        const dx = pt.x - l.x, dy = pt.y - l.y;
+        const rad = -((l.rotation || 0) * Math.PI) / 180;
+        return { x: dx * Math.cos(rad) - dy * Math.sin(rad), y: dx * Math.sin(rad) + dy * Math.cos(rad) };
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        canvas.setPointerCapture(e.pointerId);
+        const pt = getCanvasPt(e);
+        const story = getCurrentStory();
+        if (!story) return;
+
+        if (state.toolMode === 'brush-draw' || state.toolMode === 'brush-text') {
+          pointerAction = 'brush';
+          activeBrushLayer = {
+            id: 'br_' + Date.now(), type: 'brush', name: state.toolMode === 'brush-text' ? 'Texto Curvo' : 'Traço Pincel',
+            mode: state.toolMode, style: state.brush.style, color: state.brush.color, size: state.brush.size,
+            points: [pt], glyphs: [], visible: true, locked: false, opacity: 100,
+          };
+          bLastPt = pt; bDist = 0; bCharIdx = 0;
+          return;
+        }
+
+        // Checa alças da camada selecionada primeiro
+        const curSel = story.layers.find((l) => l.id === state.selectedLayerId && !l.locked && l.visible !== false && l.type !== 'brush');
+        if (curSel) {
+          const loc = toLocal(pt, curSel);
+          const sc = (curSel.scale ?? 100) / 100;
+          const hw = (curSel.w * sc) / 2, hh = (curSel.h * sc) / 2;
+          if (Math.hypot(loc.x, loc.y - (-hh - 54)) < 36) {
+            pointerAction = 'rotate'; startPt = pt; origLayer = { ...curSel }; return;
+          }
+          if (Math.hypot(loc.x - hw, loc.y - hh) < 36) {
+            pointerAction = 'resize'; startPt = pt; origLayer = { ...curSel }; return;
+          }
+        }
+
+        // Hit-test de camadas (de cima para baixo)
+        let hit = null;
+        for (let i = story.layers.length - 1; i >= 0; i--) {
+          const l = story.layers[i];
+          if (l.visible === false || l.type === 'brush') continue;
+          const loc = toLocal(pt, l);
+          const sc = (l.scale ?? 100) / 100;
+          if (Math.abs(loc.x) <= (l.w * sc) / 2 + 16 && Math.abs(loc.y) <= (l.h * sc) / 2 + 16) {
+            hit = l; break;
+          }
+        }
+
+        if (hit) {
+          state.selectedLayerId = hit.id;
+          if (!hit.locked) { pointerAction = 'drag'; startPt = pt; origLayer = { ...hit }; }
+          syncLayersUI(); syncPropsUI(); render();
+        } else {
+          state.selectedLayerId = null;
+          syncLayersUI(); syncPropsUI(); render();
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!pointerAction) return;
+        e.preventDefault();
+        const pt = getCanvasPt(e);
+        const story = getCurrentStory();
+
+        if (pointerAction === 'brush' && activeBrushLayer) {
+          if (activeBrushLayer.mode === 'brush-draw') {
+            activeBrushLayer.points.push(pt);
+          } else {
+            const dx = pt.x - bLastPt.x, dy = pt.y - bLastPt.y, seg = Math.hypot(dx, dy);
+            if (seg >= 2) {
+              const phrase = state.brush.text || 'STORYLAB • ';
+              ctx.font = `700 ${activeBrushLayer.size}px Montserrat, sans-serif`;
+              const angle = Math.atan2(dy, dx);
+              let rem = seg, cx = bLastPt.x, cy = bLastPt.y;
+              const ux = dx / seg, uy = dy / seg;
+              while (rem > 0) {
+                const ch = phrase[bCharIdx % phrase.length];
+                const step = Math.max(14, ctx.measureText(ch).width + 6);
+                if (bDist + rem >= step) {
+                  const adv = step - bDist; cx += ux * adv; cy += uy * adv; rem -= adv; bDist = 0;
+                  if (ch !== ' ') activeBrushLayer.glyphs.push({ ch, x: cx, y: cy, a: angle });
+                  bCharIdx++;
+                } else { bDist += rem; rem = 0; }
+              }
+              bLastPt = pt;
+            }
+          }
+          render();
+          return;
+        }
+
+        const l = story.layers.find((x) => x.id === state.selectedLayerId);
+        if (!l || !origLayer) return;
+
+        if (pointerAction === 'drag') {
+          let nx = origLayer.x + (pt.x - startPt.x);
+          let ny = origLayer.y + (pt.y - startPt.y);
+          let snapV = false, snapH = false;
+          if (Math.abs(nx - CW / 2) < 22) { nx = CW / 2; snapV = true; }
+          if (Math.abs(ny - CH / 2) < 22) { ny = CH / 2; snapH = true; }
+          l.x = nx; l.y = ny;
+          state.guides = { v: snapV, h: snapH };
+          const badge = document.getElementById('snapBadge');
+          badge.style.opacity = (snapV || snapH) ? '1' : '0';
+          document.getElementById('snapBadgeText').textContent = snapV && snapH ? 'Centro Total (540×960)' : snapV ? '540px • Centro H' : '960px • Centro V';
+        } else if (pointerAction === 'resize') {
+          const d0 = Math.max(20, Math.hypot(startPt.x - origLayer.x, startPt.y - origLayer.y));
+          const d1 = Math.max(20, Math.hypot(pt.x - origLayer.x, pt.y - origLayer.y));
+          l.scale = Math.round(Math.min(250, Math.max(20, (origLayer.scale ?? 100) * (d1 / d0))));
+          syncPropsUI();
+        } else if (pointerAction === 'rotate') {
+          const ang = (Math.atan2(pt.y - origLayer.y, pt.x - origLayer.x) * 180) / Math.PI + 90;
+          l.rotation = Math.round(((ang + 180) % 360) - 180);
+          syncPropsUI();
+        }
+        render();
+      });
+
+      canvas.addEventListener('pointerup', () => {
+        if (!pointerAction) return;
+        const story = getCurrentStory();
+        if (pointerAction === 'brush' && activeBrushLayer) {
+          if (activeBrushLayer.points.length > 2 || activeBrushLayer.glyphs.length > 0) {
+            story.layers.push(activeBrushLayer);
+            syncLayersUI();
+            pushHistory();
+          }
+          activeBrushLayer = null;
+        } else if (pointerAction === 'drag' || pointerAction === 'resize' || pointerAction === 'rotate') {
+          pushHistory();
+        }
+        pointerAction = null;
+        state.guides = { v: false, h: false };
+        document.getElementById('snapBadge').style.opacity = '0';
+        render();
+      });
+
+      // ==================== CRIAÇÃO DE CAMADAS & MODELOS ====================
+      function addImageLayer(src, name = 'Foto', opts = {}) {
+        const story = getCurrentStory();
+        getCachedImage(src);
+        const layer = {
+          id: 'img_' + Date.now() + Math.floor(Math.random() * 999),
+          type: 'image', name, src,
+          x: opts.x ?? CW / 2, y: opts.y ?? CH / 2, w: opts.w ?? 860, h: opts.h ?? 1160,
+          scale: opts.scale ?? 100, rotation: opts.rotation ?? 0, opacity: 100, shadow: opts.shadow ?? 0,
+          blend: 'source-over', shape: opts.shape || 'none', radius: opts.radius || 0, visible: true, locked: false,
+        };
+        story.layers.push(layer);
+        state.selectedLayerId = layer.id;
+        syncLayersUI(); syncPropsUI(); pushHistory(); render();
+        return layer;
+      }
+
+      function addWidgetLayer(widgetType, opts = {}) {
+        const story = getCurrentStory();
+        const defaults = {
+          enquete: { name: 'Enquete', w: 560, h: 270, title: 'Qual a meta hoje?', options: ['Foco total ⚡', 'Curtir o dia ☕'] },
+          checklist: { name: 'Checklist', w: 560, h: 330, title: 'CHECKLIST DIÁRIO', options: ['Café da manhã • 07h30', 'Treino feito • 08h15', 'Planejar semana • 09h00'], progress: 75 },
+          music: { name: 'Music Player', w: 560, h: 170, title: 'Now Playing', options: ['Soft Beats • Lo-Fi'] },
+          pergunta: { name: 'Pergunta', w: 560, h: 180, title: 'Faça uma pergunta', options: ['Digite algo aqui...'] },
+          clock: { name: 'Clima & Hora', w: 420, h: 160, title: '08:30', options: ['☀️ 24°C • Bom dia!'] },
+        };
+        const d = defaults[widgetType] || defaults.enquete;
+        const layer = {
+          id: 'wdg_' + Date.now() + Math.floor(Math.random() * 999),
+          type: 'widget', widgetType, name: d.name,
+          x: opts.x ?? CW / 2, y: opts.y ?? 1240, w: d.w, h: d.h,
+          title: opts.title ?? d.title, options: opts.options ? [...opts.options] : [...d.options],
+          progress: opts.progress ?? d.progress ?? 75, theme: opts.theme || 'glass', color: opts.color || state.brand.colors[0],
+          scale: 100, rotation: 0, opacity: 100, shadow: 14, blend: 'source-over', visible: true, locked: false,
+        };
+        story.layers.push(layer);
+        state.selectedLayerId = layer.id;
+        syncLayersUI(); syncPropsUI(); pushHistory(); render();
+      }
+
+      function addStickerLayer(text, style = 'serif', color = '#FFFFFF', opts = {}) {
+        const story = getCurrentStory();
+        const layer = {
+          id: 'stk_' + Date.now() + Math.floor(Math.random() * 999),
+          type: 'sticker', name: text.slice(0, 18), text, style, color,
+          x: opts.x ?? CW / 2, y: opts.y ?? 420, w: style === 'curved' ? 560 : 520, h: style === 'curved' ? 560 : 120,
+          scale: 100, rotation: opts.rotation ?? 0, opacity: 100, shadow: 12, blend: 'source-over', visible: true, locked: false,
+        };
+        story.layers.push(layer);
+        state.selectedLayerId = layer.id;
+        syncLayersUI(); syncPropsUI(); pushHistory(); render();
+      }
+
+      function applyTemplate(tplId) {
+        const story = getCurrentStory();
+        story.layers = [];
+        story.gobo = 'none';
+        story.effects = { grain: false, lightleak: false };
+        const p0 = state.demoPhotos[0].dataUrl, p1 = state.demoPhotos[1].dataUrl, p2 = state.demoPhotos[2].dataUrl, p3 = state.demoPhotos[3].dataUrl;
+
+        if (tplId === 'rotina') {
+          story.bg = '#F5EBE0';
+          addImageLayer(p0, 'Foto Café', { x: 540, y: 780, w: 820, h: 1120, shape: 'arch', shadow: 16 });
+          addStickerLayer('BOM DIA', 'serif', '#3E2723', { x: 540, y: 200 });
+          addWidgetLayer('music', { x: 350, y: 1080, theme: 'light', color: '#845EF7' });
+          addWidgetLayer('checklist', { x: 650, y: 1480, theme: 'light', color: '#845EF7' });
+        } else if (tplId === 'antes-depois') {
+          story.bg = '#0B1020';
+          addImageLayer(p2, 'Foto Antes', { x: 540, y: 500, w: 980, h: 860, radius: 28 });
+          addImageLayer(p1, 'Foto Depois', { x: 540, y: 1420, w: 980, h: 860, radius: 28 });
+          addStickerLayer('ANTES', 'pill', '#FF6B8B', { x: 240, y: 180 });
+          addStickerLayer('DEPOIS', 'pill', '#845EF7', { x: 240, y: 1100 });
+        } else if (tplId === 'look') {
+          story.bg = '#1C1917';
+          addImageLayer(p2, 'Look Principal', { x: 540, y: 960, w: 1080, h: 1920 });
+          addStickerLayer('LOOK DO DIA', 'serif', '#FAF5EE', { x: 540, y: 240 });
+          addWidgetLayer('enquete', { x: 540, y: 1480, theme: 'glass', title: 'Aprovado o look?', options: ['Amei! 😍', 'Mudaria algo 🤔'], color: '#F59E0B' });
+          addStickerLayer(state.brand.handle, 'pill', '#FDF6EC', { x: 540, y: 1760 });
+        } else if (tplId === 'polaroids') {
+          story.bg = '#161B2B';
+          story.effects.grain = true;
+          addImageLayer(p0, 'Manhã ✨', { x: 430, y: 620, w: 580, h: 620, shape: 'polaroid', rotation: -6, shadow: 24 });
+          addImageLayer(p1, 'Pôr do Sol 🌅', { x: 640, y: 1260, w: 580, h: 620, shape: 'polaroid', rotation: 6, shadow: 24 });
+          addStickerLayer('memórias', 'script', '#FDE68A', { x: 540, y: 180 });
+        } else {
+          story.bg = '#090D18';
+          story.gobo = 'persiana';
+          addImageLayer(p3, 'Fundo Neon', { x: 540, y: 960, w: 1080, h: 1920 });
+          addWidgetLayer('clock', { x: 540, y: 360, theme: 'glass', color: '#FF6B8B' });
+          addWidgetLayer('checklist', { x: 540, y: 1040, theme: 'dark', color: '#845EF7' });
+          addStickerLayer('FOCO TOTAL ⚡', 'neon', '#FF6B8B', { x: 540, y: 1580 });
+        }
+        syncAllUI(); pushHistory(); render();
+        showToast('Modelo aplicado!');
+      }
+
+      // ==================== UI SYNC ====================
+      function syncStoryTabsUI() {
+        const list = document.getElementById('storyTabsList');
+        list.innerHTML = '';
+        state.stories.forEach((s) => {
+          const active = s.id === state.currentStoryId;
+          const wrap = document.createElement('div');
+          wrap.className = `flex items-center rounded-lg px-2.5 py-1.5 text-xs font-semibold gap-1.5 cursor-pointer shrink-0 transition ${active ? 'accent-grad text-white shadow' : 'text-slate-400 hover:text-white hover:bg-white/5'}`;
+          wrap.innerHTML = `<span>${s.name}</span>`;
+          wrap.addEventListener('click', () => { state.currentStoryId = s.id; state.selectedLayerId = null; syncAllUI(); render(); });
+          if (state.stories.length > 1) {
+            const del = document.createElement('button');
+            del.className = 'hover:text-rose-200 text-[10px] ml-0.5';
+            del.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+            del.addEventListener('click', (e) => {
+              e.stopPropagation();
+              state.stories = state.stories.filter((x) => x.id !== s.id);
+              if (state.currentStoryId === s.id) state.currentStoryId = state.stories[0].id;
+              state.selectedLayerId = null;
+              syncAllUI(); pushHistory(); render();
+            });
+            wrap.appendChild(del);
+          }
+          list.appendChild(wrap);
+        });
+      }
+
+      function syncLayersUI() {
+        const story = getCurrentStory();
+        const list = document.getElementById('layersList');
+        document.getElementById('layerCountBadge').textContent = story.layers.length;
+        list.innerHTML = '';
+
+        [...story.layers].reverse().forEach((l) => {
+          const sel = l.id === state.selectedLayerId;
+          const icon = l.type === 'image' ? 'fa-image' : l.type === 'widget' ? 'fa-cubes' : l.type === 'sticker' ? 'fa-font' : 'fa-paintbrush';
+          const row = document.createElement('div');
+          row.className = `px-2.5 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 cursor-pointer transition ${sel ? 'bg-brand-accent/20 border-brand-accent text-white' : 'bg-slate-900/60 border-white/5 text-slate-300 hover:bg-slate-800'}`;
+          row.innerHTML = `
+            <div class="flex items-center gap-2 min-w-0">
+              <i class="fa-solid ${icon} text-brand-accent text-[11px]"></i>
+              <span class="truncate font-medium">${l.name || l.type}</span>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button class="btn-vis p-1 text-[11px] ${l.visible === false ? 'text-slate-600' : 'text-slate-300 hover:text-white'}" title="Visibilidade"><i class="fa-solid ${l.visible === false ? 'fa-eye-slash' : 'fa-eye'}"></i></button>
+              <button class="btn-lock p-1 text-[11px] ${l.locked ? 'text-amber-400' : 'text-slate-400 hover:text-white'}" title="Bloquear"><i class="fa-solid ${l.locked ? 'fa-lock' : 'fa-lock-open'}"></i></button>
+              <button class="btn-del p-1 text-[11px] text-slate-400 hover:text-rose-400" title="Excluir"><i class="fa-solid fa-trash"></i></button>
+            </div>`;
+          row.addEventListener('click', () => { state.selectedLayerId = l.id; syncLayersUI(); syncPropsUI(); render(); });
+          row.querySelector('.btn-vis').addEventListener('click', (e) => { e.stopPropagation(); l.visible = l.visible === false ? true : false; syncLayersUI(); pushHistory(); render(); });
+          row.querySelector('.btn-lock').addEventListener('click', (e) => { e.stopPropagation(); l.locked = !l.locked; syncLayersUI(); pushHistory(); });
+          row.querySelector('.btn-del').addEventListener('click', (e) => { e.stopPropagation(); story.layers = story.layers.filter((x) => x.id !== l.id); if (state.selectedLayerId === l.id) state.selectedLayerId = null; syncLayersUI(); syncPropsUI(); pushHistory(); render(); });
+          list.appendChild(row);
+        });
+      }
+
+      function syncPropsUI() {
+        const story = getCurrentStory();
+        const l = story.layers.find((x) => x.id === state.selectedLayerId);
+        document.getElementById('propsEmptyHint').classList.toggle('hidden', !!l);
+        document.getElementById('propsPanel').classList.toggle('hidden', !l);
+        if (!l) return;
+
+        document.getElementById('rngPropOp').value = l.opacity ?? 100;
+        document.getElementById('valPropOp').textContent = `${l.opacity ?? 100}%`;
+        document.getElementById('rngPropScale').value = l.scale ?? 100;
+        document.getElementById('valPropScale').textContent = `${l.scale ?? 100}%`;
+        document.getElementById('rngPropRot').value = l.rotation ?? 0;
+        document.getElementById('valPropRot').textContent = `${l.rotation ?? 0}°`;
+        document.getElementById('rngPropShadow').value = l.shadow ?? 0;
+        document.getElementById('valPropShadow').textContent = `${l.shadow ?? 0}px`;
+        document.getElementById('selPropBlend').value = l.blend || 'source-over';
+
+        // Context Editor para Widget e Sticker
+        const ctxBox = document.getElementById('contextEditorBox');
+        const isEditable = l.type === 'widget' || l.type === 'sticker';
+        ctxBox.classList.toggle('hidden', !isEditable);
+        if (isEditable) {
+          document.getElementById('ctxTextInput').value = l.type === 'widget' ? (l.title || '') : (l.text || '');
+          document.getElementById('ctxColorInput').value = l.color || '#ffffff';
+          const isW = l.type === 'widget';
+          document.getElementById('ctxOptionsWrap').classList.toggle('hidden', !isW);
+          document.getElementById('ctxThemeWrap').classList.toggle('hidden', !isW);
+          document.getElementById('ctxProgressWrap').classList.toggle('hidden', !(isW && l.widgetType === 'checklist'));
+          if (isW) {
+            document.getElementById('ctxOptionsInput').value = (l.options || []).join('\n');
+            document.getElementById('rngCtxProgress').value = l.progress ?? 75;
+            document.getElementById('valCtxProgress').textContent = `${l.progress ?? 75}%`;
+            document.querySelectorAll('#ctxThemeBtns button').forEach((b) => {
+              const act = b.dataset.theme === (l.theme || 'glass');
+              b.className = `py-1.5 rounded-lg text-[11px] font-semibold ${act ? 'bg-brand-accent text-white' : 'bg-slate-800 text-slate-300'}`;
+            });
+          }
+        }
+      }
+
+      function syncFiltersUI() {
+        const story = getCurrentStory();
+        const f = story.filter;
+        document.getElementById('rngFilterInt').value = f.intensity; document.getElementById('valFilterInt').textContent = `${f.intensity}%`;
+        document.getElementById('rngFBright').value = f.b; document.getElementById('valFBright').textContent = `${f.b}%`;
+        document.getElementById('rngFCont').value = f.c; document.getElementById('valFCont').textContent = `${f.c}%`;
+        document.getElementById('rngFSat').value = f.s; document.getElementById('valFSat').textContent = `${f.s}%`;
+        document.getElementById('rngFVig').value = f.vig; document.getElementById('valFVig').textContent = `${f.vig}%`;
+
+        const grid = document.getElementById('filterPresetsGrid');
+        grid.innerHTML = '';
+        FILTER_PRESETS.forEach((p) => {
+          const act = f.preset === p.id;
+          const b = document.createElement('button');
+          b.className = `p-2 rounded-xl border text-left flex items-center gap-2 text-xs font-semibold transition ${act ? 'bg-brand-accent/25 border-brand-accent text-white' : 'bg-slate-900/60 border-white/10 text-slate-300 hover:bg-slate-800'}`;
+          b.innerHTML = `<span class="w-4 h-4 rounded-md shrink-0 border border-white/20" style="background:${p.dot}"></span><span class="truncate">${p.name}</span>`;
+          b.addEventListener('click', () => { f.preset = p.id; syncFiltersUI(); pushHistory(); render(); });
+          grid.appendChild(b);
+        });
+
+        document.querySelectorAll('#goboBtns button').forEach((b) => {
+          const act = b.dataset.gobo === story.gobo;
+          b.className = `py-2 rounded-lg text-xs font-semibold ${act ? 'bg-brand-accent text-white' : 'bg-slate-800 text-slate-300'}`;
+        });
+        document.getElementById('btnFxGrain').classList.toggle('border-brand-accent', story.effects.grain);
+        document.getElementById('btnFxGrain').classList.toggle('bg-brand-accent/20', story.effects.grain);
+        document.getElementById('btnFxLeak').classList.toggle('border-brand-accent', story.effects.lightleak);
+        document.getElementById('btnFxLeak').classList.toggle('bg-brand-accent/20', story.effects.lightleak);
+      }
+
+      function syncBrandSwatches() {
+        document.querySelectorAll('.brand-swatches').forEach((bar) => {
+          const target = bar.dataset.target;
+          bar.innerHTML = '<span class="text-[10px] text-purple-300 font-bold uppercase mr-1">Marca:</span>';
+          state.brand.colors.forEach((col) => {
+            const b = document.createElement('button');
+            b.className = 'w-5 h-5 rounded-full border border-white/30 hover:scale-110 transition';
+            b.style.background = col;
+            b.addEventListener('click', () => {
+              if (target === 'ctxColor') {
+                const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId);
+                if (l) { l.color = col; document.getElementById('ctxColorInput').value = col; pushHistory(); render(); }
+              } else if (target === 'customSticker') {
+                document.getElementById('inpCustomStickerColor').value = col;
+              } else if (target === 'brushColor') {
+                state.brush.color = col; document.getElementById('inpBrushColor').value = col;
+              }
+            });
+            bar.appendChild(b);
+          });
+        });
+      }
+
+      function syncAllUI() {
+        syncStoryTabsUI();
+        syncLayersUI();
+        syncPropsUI();
+        syncFiltersUI();
+        syncBrandSwatches();
+      }
+
+      // ==================== EVENTOS DE UI ====================
+      function setToolMode(mode) {
+        state.toolMode = mode;
+        document.querySelectorAll('.tool-mode-btn').forEach((b) => {
+          const act = b.dataset.tool === mode;
+          b.className = `tool-mode-btn px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition ${act ? 'accent-grad text-white' : 'text-slate-300 hover:text-white hover:bg-white/10'}`;
+        });
+        document.querySelectorAll('.bmode-btn').forEach((b) => {
+          const act = b.dataset.bmode === mode;
+          b.className = `bmode-btn py-2 rounded-xl text-xs font-bold ${act ? 'bg-brand-accent text-white' : 'bg-slate-800 text-slate-300'}`;
+        });
+        canvas.style.cursor = mode === 'select' ? 'default' : 'crosshair';
+        render();
+      }
+      document.querySelectorAll('.tool-mode-btn').forEach((b) => b.addEventListener('click', () => setToolMode(b.dataset.tool)));
+      document.querySelectorAll('.bmode-btn').forEach((b) => b.addEventListener('click', () => setToolMode(b.dataset.bmode)));
+
+      // Mobile Drawer
+      const toggleMobileDrawer = (open) => {
+        document.getElementById('leftSidebar').classList.toggle('-translate-x-full', !open);
+        document.getElementById('mobileDrawerBackdrop').classList.toggle('hidden', !open);
+      };
+      document.getElementById('btnMobileLayers').addEventListener('click', () => toggleMobileDrawer(true));
+      document.getElementById('btnCloseMobileLayers').addEventListener('click', () => toggleMobileDrawer(false));
+      document.getElementById('mobileDrawerBackdrop').addEventListener('click', () => toggleMobileDrawer(false));
+
+      // Right Tabs
+      document.querySelectorAll('.rtab-btn').forEach((btn) => btn.addEventListener('click', () => {
+        const tab = btn.dataset.tab;
+        document.querySelectorAll('.rtab-btn').forEach((b) => {
+          const act = b.dataset.tab === tab;
+          b.classList.toggle('border-brand-accent', act); b.classList.toggle('text-brand-accent', act);
+          b.classList.toggle('border-transparent', !act); b.classList.toggle('text-slate-400', !act);
+        });
+        document.querySelectorAll('.rtab-panel').forEach((p) => p.classList.toggle('hidden', p.id !== `rtab-${tab}`));
+      }));
+
+      // Sequencer
+      document.getElementById('btnAddStory').addEventListener('click', () => {
+        const s = createEmptyStory(`Story ${state.stories.length + 1}`);
+        state.stories.push(s);
+        state.currentStoryId = s.id;
+        state.selectedLayerId = null;
+        syncAllUI(); pushHistory(); render();
+        showToast(`${s.name} criado!`);
+      });
+
+      // Undo/Redo & Keyboard
+      document.getElementById('btnUndo').addEventListener('click', undo);
+      document.getElementById('btnRedo').addEventListener('click', redo);
+      window.addEventListener('keydown', (e) => {
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+        else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+        else if ((e.key === 'Delete' || e.key === 'Backspace') && state.selectedLayerId) {
+          const s = getCurrentStory();
+          s.layers = s.layers.filter((x) => x.id !== state.selectedLayerId);
+          state.selectedLayerId = null;
+          syncLayersUI(); syncPropsUI(); pushHistory(); render();
+        }
+      });
+
+      // Zoom
+      function applyZoom() {
+        document.getElementById('canvasStageWrap').style.transform = `scale(${state.zoom})`;
+        document.getElementById('zoomLabel').textContent = `${Math.round(state.zoom * 100)}%`;
+      }
+      document.getElementById('btnZoomIn').addEventListener('click', () => { state.zoom = Math.min(1.6, +(state.zoom + 0.1).toFixed(2)); applyZoom(); });
+      document.getElementById('btnZoomOut').addEventListener('click', () => { state.zoom = Math.max(0.5, +(state.zoom - 0.1).toFixed(2)); applyZoom(); });
+      document.getElementById('btnZoomFit').addEventListener('click', () => { state.zoom = 1; applyZoom(); });
+
+      // Propriedades
+      const bindPropRange = (id, key, valId, suf) => {
+        const el = document.getElementById(id);
+        el.addEventListener('input', (e) => {
+          const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId); if (!l) return;
+          l[key] = Number(e.target.value); document.getElementById(valId).textContent = `${l[key]}${suf}`; render();
+        });
+        el.addEventListener('change', () => pushHistory());
+      };
+      bindPropRange('rngPropOp', 'opacity', 'valPropOp', '%');
+      bindPropRange('rngPropScale', 'scale', 'valPropScale', '%');
+      bindPropRange('rngPropRot', 'rotation', 'valPropRot', '°');
+      bindPropRange('rngPropShadow', 'shadow', 'valPropShadow', 'px');
+      document.getElementById('selPropBlend').addEventListener('change', (e) => {
+        const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId); if (l) { l.blend = e.target.value; pushHistory(); render(); }
+      });
+
+      document.getElementById('btnLayerUp').addEventListener('click', () => {
+        const arr = getCurrentStory().layers, i = arr.findIndex((x) => x.id === state.selectedLayerId);
+        if (i !== -1 && i < arr.length - 1) { [arr[i], arr[i + 1]] = [arr[i + 1], arr[i]]; syncLayersUI(); pushHistory(); render(); }
+      });
+      document.getElementById('btnLayerDown').addEventListener('click', () => {
+        const arr = getCurrentStory().layers, i = arr.findIndex((x) => x.id === state.selectedLayerId);
+        if (i > 0) { [arr[i], arr[i - 1]] = [arr[i - 1], arr[i]]; syncLayersUI(); pushHistory(); render(); }
+      });
+      document.getElementById('btnLayerDup').addEventListener('click', () => {
+        const s = getCurrentStory(), l = s.layers.find((x) => x.id === state.selectedLayerId);
+        if (l) { const copy = JSON.parse(JSON.stringify(l)); copy.id = 'dup_' + Date.now(); copy.x += 40; copy.y += 40; s.layers.push(copy); state.selectedLayerId = copy.id; syncLayersUI(); syncPropsUI(); pushHistory(); render(); }
+      });
+      document.getElementById('btnLayerDel').addEventListener('click', () => {
+        const s = getCurrentStory(); s.layers = s.layers.filter((x) => x.id !== state.selectedLayerId); state.selectedLayerId = null; syncLayersUI(); syncPropsUI(); pushHistory(); render();
+      });
+      document.getElementById('btnAlignH').addEventListener('click', () => { const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId); if (l) { l.x = CW / 2; pushHistory(); render(); } });
+      document.getElementById('btnAlignV').addEventListener('click', () => { const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId); if (l) { l.y = CH / 2; pushHistory(); render(); } });
+      document.getElementById('btnAlignBoth').addEventListener('click', () => { const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId); if (l) { l.x = CW / 2; l.y = CH / 2; pushHistory(); render(); } });
+
+      // Context Editor Events
+      document.getElementById('ctxTextInput').addEventListener('input', (e) => {
+        const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId); if (!l) return;
+        if (l.type === 'widget') l.title = e.target.value; else { l.text = e.target.value; l.name = e.target.value.slice(0, 18); }
+        render();
+      });
+      document.getElementById('ctxOptionsInput').addEventListener('input', (e) => {
+        const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId); if (l && l.type === 'widget') { l.options = e.target.value.split('\n'); render(); }
+      });
+      document.getElementById('rngCtxProgress').addEventListener('input', (e) => {
+        const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId); if (l && l.type === 'widget') { l.progress = Number(e.target.value); document.getElementById('valCtxProgress').textContent = `${l.progress}%`; render(); }
+      });
+      document.getElementById('ctxColorInput').addEventListener('input', (e) => {
+        const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId); if (l) { l.color = e.target.value; render(); }
+      });
+      document.querySelectorAll('#ctxThemeBtns button').forEach((b) => b.addEventListener('click', () => {
+        const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId); if (l && l.type === 'widget') { l.theme = b.dataset.theme; syncPropsUI(); pushHistory(); render(); }
+      }));
+
+      // Modelos, Fotos, Formas e Grades
+      document.querySelectorAll('.tpl-btn').forEach((b) => b.addEventListener('click', () => applyTemplate(b.dataset.tpl)));
+      document.getElementById('fileUploadPhoto').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0]; if (!file) return;
+        const r = new FileReader();
+        r.onload = () => { addImageLayer(r.result, file.name.slice(0, 18)); showToast('Foto adicionada!'); };
+        r.readAsDataURL(file); e.target.value = '';
+      });
+      document.getElementById('btnLoadDemoSet').addEventListener('click', () => {
+        const rnd = state.demoPhotos[Math.floor(Math.random() * state.demoPhotos.length)];
+        addImageLayer(rnd.dataUrl, rnd.name); showToast(`Foto Demo "${rnd.name}" adicionada!`);
+      });
+      document.querySelectorAll('#shapeBtns button').forEach((b) => b.addEventListener('click', () => {
+        const l = getCurrentStory().layers.find((x) => x.id === state.selectedLayerId && x.type === 'image');
+        if (!l) { showToast('Selecione uma foto no canvas primeiro.'); return; }
+        l.shape = b.dataset.shape; pushHistory(); render(); showToast(`Recorte "${b.textContent}" aplicado!`);
+      }));
+      document.querySelectorAll('#gridLayoutBtns button').forEach((b) => b.addEventListener('click', () => {
+        const g = b.dataset.grid, s = getCurrentStory();
+        const imgs = s.layers.filter((x) => x.type === 'image').map((x) => x.src);
+        const pick = (i) => imgs[i] || state.demoPhotos[i % state.demoPhotos.length].dataUrl;
+        s.layers = s.layers.filter((x) => x.type !== 'image');
+        const gap = 20;
+        if (g === '1') addImageLayer(pick(0), 'Foto 1', { x: CW / 2, y: CH / 2, w: CW - gap * 2, h: CH - gap * 2, radius: 24 });
+        else if (g === '2') {
+          const h = (CH - gap * 3) / 2;
+          addImageLayer(pick(0), 'Foto 1', { x: CW / 2, y: gap + h / 2, w: CW - gap * 2, h, radius: 24 });
+          addImageLayer(pick(1), 'Foto 2', { x: CW / 2, y: gap * 2 + h * 1.5, w: CW - gap * 2, h, radius: 24 });
+        } else if (g === '3') {
+          const tH = (CH - gap * 3) * 0.54, bH = (CH - gap * 3) - tH, hw = (CW - gap * 3) / 2;
+          addImageLayer(pick(0), 'Foto 1', { x: CW / 2, y: gap + tH / 2, w: CW - gap * 2, h: tH, radius: 24 });
+          addImageLayer(pick(1), 'Foto 2', { x: gap + hw / 2, y: gap * 2 + tH + bH / 2, w: hw, h: bH, radius: 24 });
+          addImageLayer(pick(2), 'Foto 3', { x: gap * 2 + hw * 1.5, y: gap * 2 + tH + bH / 2, w: hw, h: bH, radius: 24 });
+        } else {
+          const hw = (CW - gap * 3) / 2, hh = (CH - gap * 3) / 2;
+          [[0, gap + hw / 2, gap + hh / 2], [1, gap * 2 + hw * 1.5, gap + hh / 2], [2, gap + hw / 2, gap * 2 + hh * 1.5], [3, gap * 2 + hw * 1.5, gap * 2 + hh * 1.5]].forEach(([i, x, y]) => {
+            addImageLayer(pick(i), `Foto ${i + 1}`, { x, y, w: hw, h: hh, radius: 24 });
+          });
+        }
+        showToast('Grade aplicada!');
+      }));
+
+      // Filtros, Gobo e Analógicos
+      [['rngFilterInt', 'intensity', 'valFilterInt'], ['rngFBright', 'b', 'valFBright'], ['rngFCont', 'c', 'valFCont'], ['rngFSat', 's', 'valFSat'], ['rngFVig', 'vig', 'valFVig']].forEach(([id, key, valId]) => {
+        const el = document.getElementById(id);
+        el.addEventListener('input', (e) => { getCurrentStory().filter[key] = Number(e.target.value); document.getElementById(valId).textContent = `${e.target.value}%`; render(); });
+        el.addEventListener('change', () => pushHistory());
+      });
+      document.getElementById('btnResetFilters').addEventListener('click', () => {
+        getCurrentStory().filter = { preset: 'original', intensity: 100, b: 100, c: 100, s: 100, vig: 0 };
+        syncFiltersUI(); pushHistory(); render(); showToast('Filtros resetados');
+      });
+      document.querySelectorAll('#goboBtns button').forEach((b) => b.addEventListener('click', () => { getCurrentStory().gobo = b.dataset.gobo; syncFiltersUI(); pushHistory(); render(); }));
+      document.getElementById('btnFxGrain').addEventListener('click', () => { const s = getCurrentStory(); s.effects.grain = !s.effects.grain; syncFiltersUI(); pushHistory(); render(); });
+      document.getElementById('btnFxLeak').addEventListener('click', () => { const s = getCurrentStory(); s.effects.lightleak = !s.effects.lightleak; syncFiltersUI(); pushHistory(); render(); });
+
+      // Widgets & Figurinhas
+      document.querySelectorAll('.add-widget-btn').forEach((b) => b.addEventListener('click', () => { addWidgetLayer(b.dataset.widget); showToast('Widget adicionado!'); }));
+      document.querySelectorAll('#presetStickersGrid button').forEach((b) => b.addEventListener('click', () => { addStickerLayer(b.dataset.st, b.dataset.ststyle, state.brand.colors[3] || '#FFFFFF'); showToast('Figurinha inserida!'); }));
+      document.getElementById('btnAddCustomSticker').addEventListener('click', () => {
+        const txt = document.getElementById('inpCustomSticker').value.trim(); if (!txt) { showToast('Digite um texto primeiro.'); return; }
+        addStickerLayer(txt, document.getElementById('selCustomStickerStyle').value, document.getElementById('inpCustomStickerColor').value);
+        document.getElementById('inpCustomSticker').value = ''; showToast('Figurinha criada!');
+      });
+
+      // PNG Customizer
+      let customPngImg = null;
+      const pngPrev = document.getElementById('pngPreviewCanvas');
+      const pngCtx = pngPrev.getContext('2d');
+      function renderPngCustomizer() {
+        pngCtx.clearRect(0, 0, 240, 240);
+        if (!customPngImg) return;
+        const sc = Math.min(180 / customPngImg.naturalWidth, 180 / customPngImg.naturalHeight);
+        const dw = customPngImg.naturalWidth * sc, dh = customPngImg.naturalHeight * sc;
+        const dx = (240 - dw) / 2, dy = (240 - dh) / 2;
+
+        const base = document.createElement('canvas'); base.width = 240; base.height = 240;
+        const bc = base.getContext('2d');
+        bc.drawImage(customPngImg, dx, dy, dw, dh);
+        if (document.getElementById('chkPngTint').checked) {
+          bc.globalCompositeOperation = 'source-in';
+          bc.fillStyle = document.getElementById('inpPngTint').value;
+          bc.fillRect(0, 0, 240, 240);
+        }
+
+        const outW = Number(document.getElementById('rngPngOut').value);
+        const sh = Number(document.getElementById('rngPngSh').value);
+        pngCtx.save();
+        if (sh > 0) { pngCtx.shadowColor = 'rgba(0,0,0,0.75)'; pngCtx.shadowBlur = sh; pngCtx.shadowOffsetY = Math.round(sh * 0.35); }
+        if (outW > 0) {
+          const sil = document.createElement('canvas'); sil.width = 240; sil.height = 240;
+          const scx = sil.getContext('2d'); scx.drawImage(customPngImg, dx, dy, dw, dh);
+          scx.globalCompositeOperation = 'source-in'; scx.fillStyle = '#FFFFFF'; scx.fillRect(0, 0, 240, 240);
+          for (let i = 0; i < 16; i++) { const a = (i * Math.PI * 2) / 16; pngCtx.drawImage(sil, Math.cos(a) * outW, Math.sin(a) * outW); }
+        }
+        pngCtx.drawImage(base, 0, 0);
+        pngCtx.restore();
+      }
+      document.getElementById('filePngCustom').addEventListener('change', (e) => {
+        const f = e.target.files && e.target.files[0]; if (!f) return;
+        const r = new FileReader();
+        r.onload = () => {
+          const img = new Image();
+          img.onload = () => { customPngImg = img; document.getElementById('btnInsertCustomPng').disabled = false; renderPngCustomizer(); };
+          img.src = r.result;
+        };
+        r.readAsDataURL(f); e.target.value = '';
+      });
+      ['chkPngTint', 'inpPngTint'].forEach((id) => document.getElementById(id).addEventListener('input', renderPngCustomizer));
+      document.getElementById('rngPngOut').addEventListener('input', (e) => { document.getElementById('valPngOut').textContent = `${e.target.value}px`; renderPngCustomizer(); });
+      document.getElementById('rngPngSh').addEventListener('input', (e) => { document.getElementById('valPngSh').textContent = `${e.target.value}px`; renderPngCustomizer(); });
+      document.getElementById('btnInsertCustomPng').addEventListener('click', () => {
+        if (!customPngImg) return;
+        addImageLayer(pngPrev.toDataURL('image/png'), 'PNG Personalizado', { w: 420, h: 420 });
+        showToast('PNG personalizado inserido!');
+      });
+
+      // Pincel
+      document.getElementById('inpBrushText').addEventListener('input', (e) => { state.brush.text = e.target.value; });
+      document.getElementById('rngBrushSize').addEventListener('input', (e) => { state.brush.size = Number(e.target.value); document.getElementById('valBrushSize').textContent = `${e.target.value}px`; });
+      document.getElementById('selBrushStyle').addEventListener('change', (e) => { state.brush.style = e.target.value; });
+      document.getElementById('inpBrushColor').addEventListener('input', (e) => { state.brush.color = e.target.value; });
+      document.getElementById('btnClearBrushes').addEventListener('click', () => {
+        const s = getCurrentStory(); s.layers = s.layers.filter((x) => x.type !== 'brush');
+        syncLayersUI(); pushHistory(); render(); showToast('Traços limpos!');
+      });
+
+      // Marca & Backup
+      document.getElementById('inpBrandHandle').addEventListener('input', (e) => { state.brand.handle = e.target.value; });
+      document.getElementById('selBrandFont').addEventListener('change', (e) => { state.brand.font = e.target.value; });
+      document.querySelectorAll('.brand-col-inp').forEach((inp) => inp.addEventListener('input', (e) => {
+        state.brand.colors[Number(inp.dataset.idx)] = e.target.value; syncBrandSwatches();
+      }));
+      document.getElementById('btnStampBrand').addEventListener('click', () => {
+        addStickerLayer(state.brand.handle || '@seu.usuario', 'pill', state.brand.colors[3] || '#FDF6EC', { x: CW / 2, y: 1720 });
+        showToast('Assinatura carimbada!');
+      });
+      document.getElementById('btnExportBackup').addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify({ app: 'StoryLab Studio Pro v2.5', stories: state.stories, brand: state.brand }, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `storylab-backup-${Date.now()}.json`; a.click();
+        showToast('Backup JSON exportado!');
+      });
+      document.getElementById('fileImportBackup').addEventListener('change', async (e) => {
+        const f = e.target.files && e.target.files[0]; if (!f) return;
+        try {
+          const data = JSON.parse(await f.text());
+          if (Array.isArray(data.stories) && data.stories.length) {
+            state.stories = data.stories; state.currentStoryId = data.stories[0].id;
+            if (data.brand) state.brand = { ...state.brand, ...data.brand };
+            syncAllUI(); pushHistory(); render(); saveToDB(true); showToast('Backup restaurado!');
+          }
+        } catch (_) { showToast('Arquivo JSON inválido.'); }
+        e.target.value = '';
+      });
+
+      // Exportação, Cópia, Compartilhamento e Salvar
+      function exportStoryPNG(filename) {
+        render(true);
+        const url = canvas.toDataURL('image/png', 1.0);
+        render(false);
+        const a = document.createElement('a'); a.href = url; a.download = filename; a.click();
+      }
+      document.getElementById('btnExportHD').addEventListener('click', () => { exportStoryPNG(`storylab-hd-${Date.now()}.png`); showToast('Story HD (1080×1920) exportado!'); });
+      document.getElementById('btnExportBatch').addEventListener('click', () => {
+        const origId = state.currentStoryId;
+        state.stories.forEach((s, idx) => {
+          setTimeout(() => {
+            state.currentStoryId = s.id;
+            exportStoryPNG(`storylab-lote-${idx + 1}.png`);
+            if (idx === state.stories.length - 1) { state.currentStoryId = origId; render(); showToast(`${state.stories.length} stories exportados em lote!`); }
+          }, idx * 350);
+        });
+      });
+      document.getElementById('btnSaveDraft').addEventListener('click', () => saveToDB(false));
+      document.getElementById('btnCopyPng').addEventListener('click', () => {
+        render(true);
+        canvas.toBlob(async (blob) => {
+          render(false); if (!blob) return;
+          try {
+            if (navigator.clipboard && window.ClipboardItem) {
+              await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+              showToast('PNG copiado! Cole direto no Instagram.'); return;
+            }
+            throw new Error();
+          } catch (_) {
+            exportStoryPNG(`storylab-copy-${Date.now()}.png`);
+            showToast('Clipboard indisponível — PNG baixado!');
+          }
+        }, 'image/png', 1.0);
+      });
+      document.getElementById('btnShareStory').addEventListener('click', () => {
+        render(true);
+        canvas.toBlob(async (blob) => {
+          render(false); if (!blob) return;
+          const file = new File([blob], 'storylab-hd.png', { type: 'image/png' });
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            try { await navigator.share({ files: [file], title: 'StoryLab Studio Pro' }); showToast('Compartilhado!'); }
+            catch (err) { if (err.name !== 'AbortError') exportStoryPNG('storylab-hd.png'); }
+          } else { exportStoryPNG('storylab-hd.png'); showToast('Story HD baixado para postar!'); }
+        }, 'image/png', 1.0);
+      });
+
+      // ==================== INICIALIZAÇÃO ====================
+      async function init() {
+        await openDB();
+        buildDemoPhotos();
+        const saved = await loadFromDB();
+        if (saved && Array.isArray(saved.stories) && saved.stories.length) {
+          state.stories = saved.stories;
+          state.currentStoryId = saved.currentStoryId || saved.stories[0].id;
+          if (saved.brand) state.brand = { ...state.brand, ...saved.brand };
+        } else {
+          const s1 = createEmptyStory('Story 1: Rotina');
+          state.stories = [s1];
+          state.currentStoryId = s1.id;
+          applyTemplate('rotina');
+        }
+        document.getElementById('inpBrandHandle').value = state.brand.handle;
+        document.getElementById('selBrandFont').value = state.brand.font;
+        document.querySelectorAll('.brand-col-inp').forEach((inp) => { inp.value = state.brand.colors[Number(inp.dataset.idx)] || '#ffffff'; });
+        if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch (_) {} }
+        syncAllUI();
+        pushHistory();
+        render();
+      }
+
+      window.addEventListener('load', init);
+    })();
+  </script>
+</body>
+</html>
