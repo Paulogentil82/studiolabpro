@@ -3,9 +3,11 @@ import JSZip from 'jszip';
 import {
   CANVAS_H,
   CANVAS_W,
+  computeStoryDurationSec,
   renderIsolatedLayerCanvas,
   renderStoryCanvas,
 } from '../canvasEngine/renderer';
+import { exportStoriesToVideo } from '../canvasEngine/videoExporter';
 import {
   BuiltInTemplateId,
   buildTemplateStory,
@@ -19,12 +21,15 @@ import {
 } from '../canvasEngine/stickerCatalog';
 import {
   assetStore,
+  deleteProjectDB,
   deleteStickerDB,
   deleteTemplateDB,
   initLocalDemoPhotos,
+  loadAllProjectsDB,
   loadAllStickersDB,
   loadAllTemplatesDB,
   loadWorkspaceDB,
+  saveProjectDB,
   saveStickerDB,
   saveTemplateDB,
   saveWorkspaceDB,
@@ -37,6 +42,7 @@ import {
   GridPreset,
   ImageLayer,
   InspectorTab,
+  ProjectRecord,
   SavedSticker,
   StickerCategory,
   StickerTextLayer,
@@ -116,15 +122,42 @@ interface StudioContextValue {
   toastMessage: string | null;
   showToast: (msg: string) => void;
 
-  // Reels / Stories Text Animations
+  // Reels / Stories Motion & Video Export
   isPlayingAnim: boolean;
   animPlayNonce: number;
   animTotalDuration: number;
   hasAnimatedText: boolean;
+  timelineOpen: boolean;
+  setTimelineOpen: (v: boolean) => void;
+  scrubTimeSec: number | null;
+  setScrubTimeSec: (t: number | null) => void;
   isExportingVideo: boolean;
+  videoExportProgress: number;
+  videoExportLabel: string;
   playAnimations: () => void;
   stopAnimations: () => void;
-  exportStoryVideo: () => Promise<void>;
+  exportStoryVideo: (scope?: 'current' | 'all') => Promise<void>;
+
+  // Multi-Project Library & Magic Cutout Modal
+  projects: ProjectRecord[];
+  activeProjectId: string;
+  activeProjectName: string;
+  projectsModalOpen: boolean;
+  setProjectsModalOpen: (v: boolean) => void;
+  createNewProject: (name?: string) => Promise<void>;
+  switchProject: (projectId: string) => void;
+  duplicateProject: (projectId: string) => Promise<void>;
+  renameProject: (projectId: string, name: string) => Promise<void>;
+  deleteProject: (projectId: string) => Promise<void>;
+  magicCutoutLayerId: string | null;
+  setMagicCutoutLayerId: (id: string | null) => void;
+  applyCutoutToLayer: (
+    layerId: string,
+    pngDataUrl: string,
+    width: number,
+    height: number,
+    saveToStickers: boolean
+  ) => Promise<void>;
 
   // History
   canUndo: boolean;
@@ -230,7 +263,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isPlayingAnim, setIsPlayingAnim] = useState(false);
   const [animPlayNonce, setAnimPlayNonce] = useState(0);
+  const [timelineOpen, setTimelineOpen] = useState(false);
+  const [scrubTimeSec, setScrubTimeSec] = useState<number | null>(null);
   const [isExportingVideo, setIsExportingVideo] = useState(false);
+  const [videoExportProgress, setVideoExportProgress] = useState(0);
+  const [videoExportLabel, setVideoExportLabel] = useState('');
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string>('');
+  const [projectsModalOpen, setProjectsModalOpen] = useState(false);
+  const [magicCutoutLayerId, setMagicCutoutLayerId] = useState<string | null>(null);
 
   const historyRef = useRef<string[]>([]);
   const historyIdxRef = useRef<number>(-1);
@@ -238,8 +279,28 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toastTimerRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
 
-  const stateRef = useRef({ stories, currentStoryId, selectedLayerId, brand, storyPreviewOpen });
-  stateRef.current = { stories, currentStoryId, selectedLayerId, brand, storyPreviewOpen };
+  const stateRef = useRef({
+    stories,
+    currentStoryId,
+    selectedLayerId,
+    brand,
+    storyPreviewOpen,
+    projectsModalOpen,
+    magicCutoutLayerId,
+    activeProjectId,
+    projects,
+  });
+  stateRef.current = {
+    stories,
+    currentStoryId,
+    selectedLayerId,
+    brand,
+    storyPreviewOpen,
+    projectsModalOpen,
+    magicCutoutLayerId,
+    activeProjectId,
+    projects,
+  };
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -280,10 +341,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!alive) return;
       setDemoPhotos(demos);
 
-      const [savedWs, savedStickers, savedTpls] = await Promise.all([
+      const [savedWs, savedStickers, savedTpls, savedProjects] = await Promise.all([
         loadWorkspaceDB(),
         loadAllStickersDB(),
         loadAllTemplatesDB(),
+        loadAllProjectsDB(),
       ]);
 
       if (!alive) return;
@@ -291,6 +353,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let initBrand = DEFAULT_BRAND;
       let initStories: StoryDoc[];
       let initCurrentId: string;
+      let initProjects: ProjectRecord[] = [...savedProjects];
+      let initProjectId = '';
 
       if (savedWs && Array.isArray(savedWs.stories) && savedWs.stories.length > 0) {
         initBrand = { ...DEFAULT_BRAND, ...(savedWs.brand || {}) };
@@ -303,6 +367,33 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const built = buildTemplateStory('rotina', base, demos, initBrand);
         initStories = [built];
         initCurrentId = built.id;
+      }
+
+      if (initProjects.length === 0) {
+        const now = Date.now();
+        const firstProj: ProjectRecord = {
+          id: `proj_${now}`,
+          name: 'Campanha Principal',
+          stories: clone(initStories),
+          currentStoryId: initCurrentId,
+          brand: clone(initBrand),
+          createdAt: now,
+          updatedAt: now,
+        };
+        await saveProjectDB(firstProj);
+        initProjects = [firstProj];
+        initProjectId = firstProj.id;
+      } else {
+        const matched = initProjects.find((p) => p.id === savedWs?.activeProjectId) || initProjects[0];
+        initProjectId = matched.id;
+        // Keep active workspace synced with active project
+        if (!savedWs?.stories?.length && matched.stories?.length) {
+          initStories = matched.stories;
+          initCurrentId = matched.stories.some((s) => s.id === matched.currentStoryId)
+            ? matched.currentStoryId
+            : matched.stories[0].id;
+          initBrand = { ...DEFAULT_BRAND, ...(matched.brand || {}) };
+        }
       }
 
       // Seed starter stickers if library is empty
@@ -382,6 +473,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
 
       if (!alive) return;
+      setProjects(initProjects);
+      setActiveProjectId(initProjectId);
       setBrand(initBrand);
       setStories(initStories);
       setCurrentStoryId(initCurrentId);
@@ -404,23 +497,40 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [pushSnapshot]);
 
-  // Debounced auto-save to IndexedDB
+  // Debounced auto-save to IndexedDB (Workspace + Active Project)
   useEffect(() => {
     if (!ready) return;
     if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = window.setTimeout(() => {
+      const now = Date.now();
       saveWorkspaceDB({
         key: 'main',
+        activeProjectId,
         stories,
         currentStoryId,
         brand,
-        updatedAt: Date.now(),
+        updatedAt: now,
       });
+      if (activeProjectId) {
+        setProjects((prev) => {
+          const existing = prev.find((p) => p.id === activeProjectId);
+          if (!existing) return prev;
+          const updated: ProjectRecord = {
+            ...existing,
+            stories: clone(stories),
+            currentStoryId,
+            brand: clone(brand),
+            updatedAt: now,
+          };
+          saveProjectDB(updated);
+          return prev.map((p) => (p.id === activeProjectId ? updated : p));
+        });
+      }
     }, 650);
     return () => {
       if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     };
-  }, [ready, stories, currentStoryId, brand]);
+  }, [ready, stories, currentStoryId, brand, activeProjectId]);
 
   const currentStory = useMemo(
     () => stories.find((s) => s.id === currentStoryId) || stories[0],
@@ -433,28 +543,28 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const { hasAnimatedText, animTotalDuration } = useMemo(() => {
-    let maxEnd = 0;
     let found = false;
     for (const l of currentStory?.layers || []) {
-      if (l.visible && l.type === 'sticker' && l.animation && l.animation.type !== 'none') {
+      if (l.visible && l.animation && l.animation.type !== 'none') {
         found = true;
-        const end = Math.max(0, l.animation.delay || 0) + Math.max(0.25, l.animation.duration || 1.1);
-        if (end > maxEnd) maxEnd = end;
+        break;
       }
     }
     return {
       hasAnimatedText: found,
-      animTotalDuration: Math.max(3.0, Number((maxEnd + 1.2).toFixed(2))),
+      animTotalDuration: currentStory ? computeStoryDurationSec(currentStory) : 5.0,
     };
   }, [currentStory]);
 
   const playAnimations = useCallback(() => {
+    setScrubTimeSec(null);
     setIsPlayingAnim(true);
     setAnimPlayNonce((n) => n + 1);
   }, []);
 
   const stopAnimations = useCallback(() => {
     setIsPlayingAnim(false);
+    setScrubTimeSec(null);
   }, []);
 
   const undo = useCallback(() => {
@@ -492,6 +602,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const mod = e.ctrlKey || e.metaKey;
 
       if (key === 'Escape') {
+        if (stateRef.current.magicCutoutLayerId) {
+          setMagicCutoutLayerId(null);
+          return;
+        }
+        if (stateRef.current.projectsModalOpen) {
+          setProjectsModalOpen(false);
+          return;
+        }
         if (stateRef.current.storyPreviewOpen) {
           setStoryPreviewOpen(false);
           return;
@@ -502,8 +620,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
 
-      // Pause editor shortcuts while fullscreen story preview is open
-      if (stateRef.current.storyPreviewOpen) return;
+      // Pause editor shortcuts while modals are open
+      if (
+        stateRef.current.storyPreviewOpen ||
+        stateRef.current.projectsModalOpen ||
+        stateRef.current.magicCutoutLayerId
+      ) {
+        return;
+      }
 
       if (mod && lower === 'z') {
         e.preventDefault();
@@ -1511,83 +1635,284 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('5 cores dominantes extraídas da foto para o Kit de Marca!');
   }, [renderCleanOffscreen, showToast]);
 
-  const exportStoryVideo = useCallback(async () => {
-    const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
-    if (!cur) return;
-    if (typeof MediaRecorder === 'undefined') {
-      showToast('Seu navegador não suporta gravação de vídeo client-side.');
-      return;
-    }
+  const exportStoryVideo = useCallback(
+    async (scope: 'current' | 'all' = 'current') => {
+      const curList =
+        scope === 'all'
+          ? stateRef.current.stories
+          : stateRef.current.stories.filter((s) => s.id === stateRef.current.currentStoryId);
+      if (!curList.length) return;
+      if (typeof MediaRecorder === 'undefined') {
+        showToast('Seu navegador não suporta gravação de vídeo client-side.');
+        return;
+      }
 
-    setIsExportingVideo(true);
-    setIsPlayingAnim(false);
-    showToast('Gravando vídeo animado 1080×1920...');
+      setIsExportingVideo(true);
+      setIsPlayingAnim(false);
+      setScrubTimeSec(null);
+      setVideoExportProgress(2);
+      setVideoExportLabel(
+        scope === 'all' && curList.length > 1
+          ? `Preparando sequência (${curList.length} Stories)...`
+          : 'Preparando vídeo HD 1080×1920...'
+      );
 
-    try {
-      const off = document.createElement('canvas');
-      off.width = CANVAS_W;
-      off.height = CANVAS_H;
-      const oCtx = off.getContext('2d');
-      if (!oCtx) throw new Error('no-ctx');
+      try {
+        const result = await exportStoriesToVideo({
+          stories: curList,
+          brand: stateRef.current.brand,
+          fps: 30,
+          transitionSec: 0.55,
+          onProgress: (pct, label) => {
+            setVideoExportProgress(pct);
+            setVideoExportLabel(label);
+          },
+        });
 
-      const mimeCandidates = [
-        'video/webm;codecs=vp9',
-        'video/webm;codecs=vp8',
-        'video/webm',
-      ];
-      const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
-      const stream = off.captureStream(30);
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 6_000_000 } : undefined);
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        const url = URL.createObjectURL(result.blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const baseName =
+          scope === 'all' && curList.length > 1
+            ? `storylab-sequencia-${curList.length}-stories`
+            : curList[0].name.replace(/[^a-zA-Z0-9_-]/g, '_');
+        a.download = `${baseName}-animado.${result.ext}`;
+        a.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showToast(
+          scope === 'all' && curList.length > 1
+            ? `Sequência animada (${curList.length} Stories) exportada em .${result.ext}!`
+            : `Vídeo animado 1080×1920 exportado em .${result.ext}!`
+        );
+      } catch {
+        showToast('Não foi possível exportar o vídeo neste navegador.');
+      } finally {
+        setIsExportingVideo(false);
+        setVideoExportProgress(0);
+        setVideoExportLabel('');
+      }
+    },
+    [showToast]
+  );
+
+  // ==================== MULTI-PROJECT LIBRARY ACTIONS ====================
+  const activeProjectName = useMemo(() => {
+    const found = projects.find((p) => p.id === activeProjectId);
+    return found?.name || 'Campanha Principal';
+  }, [projects, activeProjectId]);
+
+  const flushActiveProjectSnapshot = useCallback(async () => {
+    const { activeProjectId: curPid, projects: list, stories: st, currentStoryId: curSid, brand: br } =
+      stateRef.current;
+    if (!curPid) return;
+    const existing = list.find((p) => p.id === curPid);
+    if (!existing) return;
+    const updated: ProjectRecord = {
+      ...existing,
+      stories: clone(st),
+      currentStoryId: curSid,
+      brand: clone(br),
+      updatedAt: Date.now(),
+    };
+    await saveProjectDB(updated);
+    setProjects((prev) => prev.map((p) => (p.id === curPid ? updated : p)));
+  }, []);
+
+  const createNewProject = useCallback(
+    async (customName?: string) => {
+      await flushActiveProjectSnapshot();
+      const now = Date.now();
+      const name = (customName || '').trim() || `Projeto ${stateRef.current.projects.length + 1}`;
+      const freshStory = createDefaultStory('Story 1');
+      const built =
+        demoPhotos.length > 0
+          ? buildTemplateStory('rotina', freshStory, demoPhotos, stateRef.current.brand)
+          : freshStory;
+      const newProj: ProjectRecord = {
+        id: `proj_${now}_${Math.random().toString(36).slice(2, 5)}`,
+        name,
+        stories: [built],
+        currentStoryId: built.id,
+        brand: clone(stateRef.current.brand),
+        createdAt: now,
+        updatedAt: now,
       };
+      await saveProjectDB(newProj);
+      setProjects((prev) => [newProj, ...prev]);
+      setActiveProjectId(newProj.id);
+      setStories(clone(newProj.stories));
+      setCurrentStoryId(newProj.currentStoryId);
+      setSelectedLayerId(null);
+      setActiveGridCellIdx(null);
+      historyRef.current = [];
+      historyIdxRef.current = -1;
+      pushSnapshot(newProj.stories, newProj.currentStoryId, null);
+      showToast(`Projeto "${name}" criado!`);
+    },
+    [demoPhotos, flushActiveProjectSnapshot, pushSnapshot, showToast]
+  );
 
-      const donePromise = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => {
-          resolve(new Blob(chunks, { type: mimeType || 'video/webm' }));
+  const switchProject = useCallback(
+    (projectId: string) => {
+      const target = stateRef.current.projects.find((p) => p.id === projectId);
+      if (!target || projectId === stateRef.current.activeProjectId) return;
+      flushActiveProjectSnapshot();
+      const restoredStories = target.stories?.length ? clone(target.stories) : [createDefaultStory('Story 1')];
+      const restoredCurrentId = restoredStories.some((s) => s.id === target.currentStoryId)
+        ? target.currentStoryId
+        : restoredStories[0].id;
+      const restoredBrand = { ...DEFAULT_BRAND, ...(target.brand || {}) };
+
+      setActiveProjectId(target.id);
+      setStories(restoredStories);
+      setCurrentStoryId(restoredCurrentId);
+      setBrand(restoredBrand);
+      setSelectedLayerId(null);
+      setActiveGridCellIdx(null);
+      setIsPlayingAnim(false);
+      setScrubTimeSec(null);
+      historyRef.current = [];
+      historyIdxRef.current = -1;
+      pushSnapshot(restoredStories, restoredCurrentId, null);
+      setAssetRevision((v) => v + 1);
+      showToast(`Projeto "${target.name}" aberto!`);
+    },
+    [flushActiveProjectSnapshot, pushSnapshot, showToast]
+  );
+
+  const duplicateProject = useCallback(
+    async (projectId: string) => {
+      await flushActiveProjectSnapshot();
+      const source = stateRef.current.projects.find((p) => p.id === projectId);
+      if (!source) return;
+      const now = Date.now();
+      const copy: ProjectRecord = {
+        ...clone(source),
+        id: `proj_${now}_${Math.random().toString(36).slice(2, 5)}`,
+        name: `${source.name} (cópia)`,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await saveProjectDB(copy);
+      setProjects((prev) => [copy, ...prev]);
+      showToast(`Projeto "${copy.name}" duplicado!`);
+    },
+    [flushActiveProjectSnapshot, showToast]
+  );
+
+  const renameProject = useCallback(
+    async (projectId: string, name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      const target = stateRef.current.projects.find((p) => p.id === projectId);
+      if (!target) return;
+      const updated: ProjectRecord = { ...target, name: clean, updatedAt: Date.now() };
+      await saveProjectDB(updated);
+      setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+      showToast(`Projeto renomeado para "${clean}"`);
+    },
+    [showToast]
+  );
+
+  const deleteProject = useCallback(
+    async (projectId: string) => {
+      const list = stateRef.current.projects;
+      if (list.length <= 1) {
+        showToast('Mantenha pelo menos 1 projeto ativo.');
+        return;
+      }
+      await deleteProjectDB(projectId);
+      const remaining = list.filter((p) => p.id !== projectId);
+      setProjects(remaining);
+      if (projectId === stateRef.current.activeProjectId && remaining[0]) {
+        const next = remaining[0];
+        setActiveProjectId(next.id);
+        setStories(clone(next.stories));
+        setCurrentStoryId(next.currentStoryId);
+        setBrand({ ...DEFAULT_BRAND, ...(next.brand || {}) });
+        setSelectedLayerId(null);
+        historyRef.current = [];
+        historyIdxRef.current = -1;
+        pushSnapshot(next.stories, next.currentStoryId, null);
+      }
+      showToast('Projeto excluído.');
+    },
+    [pushSnapshot, showToast]
+  );
+
+  // ==================== MAGIC BACKGROUND REMOVER APPLY ====================
+  const applyCutoutToLayer = useCallback(
+    async (
+      layerId: string,
+      pngDataUrl: string,
+      width: number,
+      height: number,
+      saveToStickers: boolean
+    ) => {
+      const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+      const layer = cur?.layers.find((l) => l.id === layerId);
+      const label = layer ? `${layer.name} (Recorte)` : 'Recorte PNG';
+      const newAssetId = await assetStore.registerAsset(pngDataUrl, label);
+
+      if (layer && layer.type === 'image') {
+        const aspect = width > 0 && height > 0 ? width / height : 1;
+        const targetW = Math.min(780, Math.max(240, layer.w));
+        const targetH = Math.round(targetW / Math.max(0.25, aspect));
+        setStories((prev) => {
+          const next: StoryDoc[] = prev.map((st) =>
+            st.id === stateRef.current.currentStoryId
+              ? {
+                  ...st,
+                  layers: st.layers.map((l) =>
+                    l.id === layerId && l.type === 'image'
+                      ? {
+                          ...l,
+                          assetId: newAssetId,
+                          shape: 'none',
+                          radius: 0,
+                          borderWidth: 0,
+                          cropZoom: 1,
+                          cropX: 0,
+                          cropY: 0,
+                          w: targetW,
+                          h: Math.min(1100, targetH),
+                          name: label,
+                        }
+                      : l
+                  ),
+                }
+              : st
+          );
+          pushSnapshot(next, stateRef.current.currentStoryId, layerId);
+          return next;
+        });
+      }
+
+      if (saveToStickers) {
+        const rec: SavedSticker = {
+          id: `stk_cut_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          name: label,
+          assetId: newAssetId,
+          category: 'PNGs',
+          favorite: false,
+          createdAt: Date.now(),
+          width,
+          height,
         };
-      });
+        await saveStickerDB(rec);
+        setStickers((prev) => [rec, ...prev]);
+      }
 
-      const totalMs = Math.round(animTotalDuration * 1000);
-      recorder.start();
-
-      await new Promise<void>((resolve) => {
-        const startPerf = performance.now();
-        const step = (now: number) => {
-          const elapsedMs = now - startPerf;
-          const tSec = Math.min(animTotalDuration, elapsedMs / 1000);
-          renderStoryCanvas(oCtx, cur, {
-            isExport: true,
-            brand: stateRef.current.brand,
-            animTimeSec: tSec,
-          });
-          if (elapsedMs < totalMs) {
-            requestAnimationFrame(step);
-          } else {
-            resolve();
-          }
-        };
-        requestAnimationFrame(step);
-      });
-
-      recorder.stop();
-      const videoBlob = await donePromise;
-      stream.getTracks().forEach((tr) => tr.stop());
-
-      const url = URL.createObjectURL(videoBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${cur.name.replace(/[^a-zA-Z0-9_-]/g, '_')}-animado.webm`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      showToast('Vídeo animado (1080×1920) exportado com sucesso!');
-    } catch {
-      showToast('Não foi possível exportar o vídeo neste navegador.');
-    } finally {
-      setIsExportingVideo(false);
-    }
-  }, [animTotalDuration, showToast]);
+      setAssetRevision((v) => v + 1);
+      setMagicCutoutLayerId(null);
+      showToast(
+        saveToStickers
+          ? 'Fundo removido e salvo na sua Biblioteca de Figurinhas PNG!'
+          : 'Fundo removido com sucesso!'
+      );
+    },
+    [pushSnapshot, showToast]
+  );
 
   const value: StudioContextValue = {
     ready,
@@ -1628,10 +1953,29 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     animPlayNonce,
     animTotalDuration,
     hasAnimatedText,
+    timelineOpen,
+    setTimelineOpen,
+    scrubTimeSec,
+    setScrubTimeSec,
     isExportingVideo,
+    videoExportProgress,
+    videoExportLabel,
     playAnimations,
     stopAnimations,
     exportStoryVideo,
+    projects,
+    activeProjectId,
+    activeProjectName,
+    projectsModalOpen,
+    setProjectsModalOpen,
+    createNewProject,
+    switchProject,
+    duplicateProject,
+    renameProject,
+    deleteProject,
+    magicCutoutLayerId,
+    setMagicCutoutLayerId,
+    applyCutoutToLayer,
     canUndo: historyMeta.idx > 0,
     canRedo: historyMeta.idx < historyMeta.len - 1,
     undo,

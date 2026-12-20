@@ -9,6 +9,7 @@ import {
   ArrowDown,
   ArrowUp,
   ClipboardCopy,
+  Clock,
   Copy,
   Crosshair,
   Download,
@@ -29,6 +30,7 @@ import {
   Square,
   Trash2,
   Unlock,
+  Wand2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -40,7 +42,7 @@ import {
   sampleStoryPixelHex,
 } from '../../canvasEngine/renderer';
 import { LayerAlignMode, useStudio } from '../../store/useStudioStore';
-import { BrushLayer, SnapGuides, StudioLayer, ToolMode } from '../../types/studio';
+import { BrushLayer, SnapGuides, StoryTransitionType, StudioLayer, ToolMode } from '../../types/studio';
 
 const EMPTY_GUIDES: SnapGuides = {
   vCenter: false,
@@ -59,6 +61,7 @@ interface PointerCoord {
 
 export const CanvasStage: React.FC = () => {
   const {
+    stories,
     currentStory,
     selectedLayerId,
     selectedLayer,
@@ -76,6 +79,7 @@ export const CanvasStage: React.FC = () => {
     brand,
     brush,
     assetRevision,
+    updateCurrentStory,
     updateLayer,
     addBrushLayer,
     duplicateLayer,
@@ -85,6 +89,7 @@ export const CanvasStage: React.FC = () => {
     deleteLayer,
     commitHistory,
     setQuickEditLayerId,
+    setMagicCutoutLayerId,
     applySampledColor,
     setActiveTab,
     exportIsolatedLayerPng,
@@ -93,7 +98,13 @@ export const CanvasStage: React.FC = () => {
     animPlayNonce,
     animTotalDuration,
     hasAnimatedText,
+    timelineOpen,
+    setTimelineOpen,
+    scrubTimeSec,
+    setScrubTimeSec,
     isExportingVideo,
+    videoExportProgress,
+    videoExportLabel,
     playAnimations,
     stopAnimations,
     exportStoryVideo,
@@ -151,16 +162,16 @@ export const CanvasStage: React.FC = () => {
 
   useEffect(() => {
     if (!isPlayingAnim) {
-      drawNow(null);
+      drawNow(scrubTimeSec);
     }
   });
 
   // Also re-render on asset hydration revision
   useEffect(() => {
     if (!isPlayingAnim) {
-      drawNow(null);
+      drawNow(scrubTimeSec);
     }
-  }, [assetRevision, isPlayingAnim]);
+  }, [assetRevision, isPlayingAnim, scrubTimeSec]);
 
   // 60fps Reels / Stories Animation Preview Loop
   useEffect(() => {
@@ -583,24 +594,45 @@ export const CanvasStage: React.FC = () => {
               ? 'bg-[#845EF7]/25 text-purple-200 border border-[#845EF7]/45 hover:bg-[#845EF7]/40'
               : 'text-slate-300 hover:text-white hover:bg-white/10'
           }`}
-          title={isPlayingAnim ? 'Parar prévia da animação' : 'Reproduzir animações dos textos (Reels/Stories)'}
+          title={isPlayingAnim ? 'Parar prévia da animação' : 'Reproduzir animações das camadas'}
         >
           {isPlayingAnim ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
           <span className="hidden sm:inline">{isPlayingAnim ? 'Parar' : 'Animar'}</span>
         </button>
 
-        {hasAnimatedText && (
-          <button
-            type="button"
-            disabled={isExportingVideo}
-            onClick={exportStoryVideo}
-            className="px-2.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 text-slate-200 hover:text-white hover:bg-white/10 transition whitespace-nowrap shrink-0 disabled:opacity-50"
-            title="Exportar Story animado como vídeo 1080×1920 (.webm)"
-          >
-            <Film className="w-3.5 h-3.5 text-[#FF6B8B]" />
-            <span className="hidden md:inline">{isExportingVideo ? 'Gravando...' : 'Vídeo'}</span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            if (timelineOpen) setScrubTimeSec(null);
+            setTimelineOpen(!timelineOpen);
+          }}
+          className={`px-2.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
+            timelineOpen
+              ? 'bg-[#845EF7] text-white shadow'
+              : 'text-slate-300 hover:text-white hover:bg-white/10'
+          }`}
+          title="Abrir barra de Linha do Tempo e Transições"
+        >
+          <Clock className="w-3.5 h-3.5" />
+          <span className="hidden md:inline">Linha do Tempo</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={isExportingVideo}
+          onClick={() => exportStoryVideo(stories.length > 1 ? 'all' : 'current')}
+          className="px-2.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 text-slate-200 hover:text-white hover:bg-white/10 transition whitespace-nowrap shrink-0 disabled:opacity-50"
+          title={
+            stories.length > 1
+              ? `Exportar sequência completa (${stories.length} Stories) como vídeo HD`
+              : 'Exportar Story animado como vídeo 1080×1920'
+          }
+        >
+          <Film className="w-3.5 h-3.5 text-[#FF6B8B]" />
+          <span className="hidden lg:inline">
+            {isExportingVideo ? `${videoExportProgress}%` : 'Vídeo'}
+          </span>
+        </button>
 
         <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
 
@@ -723,6 +755,239 @@ export const CanvasStage: React.FC = () => {
         </div>
       </div>
 
+      {/* Compact Motion Timeline & Story Transition Drawer */}
+      {timelineOpen && currentStory && (
+        <div className="w-full max-w-2xl studio-panel rounded-2xl p-2.5 border border-[#845EF7]/35 shadow-2xl space-y-2 text-[11px] shrink-0">
+          {/* Timeline Controls Header */}
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => (isPlayingAnim ? stopAnimations() : playAnimations())}
+                className={`px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 transition ${
+                  isPlayingAnim
+                    ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
+                    : 'accent-grad text-white'
+                }`}
+              >
+                {isPlayingAnim ? (
+                  <Square className="w-3 h-3 fill-current" />
+                ) : (
+                  <Play className="w-3 h-3 fill-current" />
+                )}
+                <span>{isPlayingAnim ? 'Parar' : 'Play'}</span>
+              </button>
+              <span className="font-mono tabular-nums text-slate-300 text-[10.5px]">
+                {(isPlayingAnim ? animProgress : scrubTimeSec ?? 0).toFixed(1)}s /{' '}
+                {animTotalDuration.toFixed(1)}s
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {/* Story Transition Selector */}
+              <div className="flex items-center gap-1 bg-[#090D18] border border-white/10 rounded-lg px-2 py-0.5">
+                <span className="text-[10px] text-slate-400">Transição:</span>
+                <select
+                  value={currentStory.transition || 'fade'}
+                  onChange={(e) =>
+                    updateCurrentStory(
+                      (s) => ({ ...s, transition: e.target.value as StoryTransitionType }),
+                      true
+                    )
+                  }
+                  className="bg-transparent text-slate-100 text-[10.5px] font-semibold outline-none cursor-pointer"
+                >
+                  <option value="none" className="bg-[#0B1020]">Sem</option>
+                  <option value="fade" className="bg-[#0B1020]">Crossfade</option>
+                  <option value="slide-left" className="bg-[#0B1020]">Deslizar</option>
+                  <option value="zoom" className="bg-[#0B1020]">Zoom</option>
+                  <option value="wipe-up" className="bg-[#0B1020]">Cortina</option>
+                </select>
+              </div>
+
+              {/* Story Custom Duration */}
+              <div className="flex items-center gap-1 bg-[#090D18] border border-white/10 rounded-lg px-2 py-0.5">
+                <span className="text-[10px] text-slate-400">Tempo:</span>
+                <select
+                  value={currentStory.durationSec ?? 0}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    updateCurrentStory(
+                      (s) => ({ ...s, durationSec: v > 0 ? v : undefined }),
+                      true
+                    );
+                  }}
+                  className="bg-transparent text-slate-100 text-[10.5px] font-semibold outline-none cursor-pointer"
+                >
+                  <option value={0} className="bg-[#0B1020]">Auto</option>
+                  <option value={3} className="bg-[#0B1020]">3s</option>
+                  <option value={5} className="bg-[#0B1020]">5s</option>
+                  <option value={7} className="bg-[#0B1020]">7s</option>
+                  <option value={10} className="bg-[#0B1020]">10s</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                disabled={isExportingVideo}
+                onClick={() => exportStoryVideo('current')}
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10.5px] font-semibold text-slate-100 flex items-center gap-1 transition disabled:opacity-50"
+                title="Exportar vídeo deste Story"
+              >
+                <Film className="w-3 h-3 text-[#FF6B8B]" />
+                <span>{isExportingVideo ? `${videoExportProgress}%` : 'Story'}</span>
+              </button>
+
+              {stories.length > 1 && (
+                <button
+                  type="button"
+                  disabled={isExportingVideo}
+                  onClick={() => exportStoryVideo('all')}
+                  className="px-2 py-1 rounded-lg bg-[#845EF7]/25 hover:bg-[#845EF7]/40 border border-[#845EF7]/45 text-[10.5px] font-semibold text-purple-100 flex items-center gap-1 transition disabled:opacity-50"
+                  title="Exportar vídeo de toda a sequência com transições"
+                >
+                  <Film className="w-3 h-3 text-[#845EF7]" />
+                  <span>Sequência ({stories.length})</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Video Export Live Progress */}
+          {isExportingVideo && (
+            <div className="space-y-1">
+              <div className="flex justify-between text-[10px] text-purple-200 font-semibold">
+                <span>{videoExportLabel || 'Renderizando vídeo 1080×1920...'}</span>
+                <span className="font-mono tabular-nums">{videoExportProgress}%</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full accent-grad transition-all duration-150"
+                  style={{ width: `${videoExportProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Interactive Playhead Scrubber */}
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-mono text-slate-500 w-7">0.0s</span>
+            <input
+              type="range"
+              min={0}
+              max={animTotalDuration}
+              step={0.05}
+              value={isPlayingAnim ? animProgress : scrubTimeSec ?? 0}
+              onChange={(e) => {
+                if (isPlayingAnim) stopAnimations();
+                setScrubTimeSec(Number(e.target.value));
+              }}
+              className="studio-slider flex-1"
+              title="Arraste para inspecionar as animações quadro a quadro"
+            />
+            <span className="text-[10px] font-mono text-slate-500 w-8 text-right">
+              {animTotalDuration.toFixed(1)}s
+            </span>
+          </div>
+
+          {/* Layer Timing Tracks */}
+          <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
+            {[...currentStory.layers]
+              .filter((l) => l.visible)
+              .reverse()
+              .map((layer) => {
+                const isSel = layer.id === selectedLayerId;
+                const anim = layer.animation;
+                const hasAnim = Boolean(anim && anim.type !== 'none');
+                const delay = hasAnim ? Math.max(0, anim!.delay || 0) : 0;
+                const dur = hasAnim ? Math.max(0.3, anim!.duration || 1.0) : animTotalDuration;
+                const leftPct = Math.min(92, (delay / Math.max(0.5, animTotalDuration)) * 100);
+                const widthPct = Math.max(
+                  8,
+                  Math.min(100 - leftPct, (dur / Math.max(0.5, animTotalDuration)) * 100)
+                );
+
+                return (
+                  <div
+                    key={layer.id}
+                    onClick={() => selectLayer(layer.id)}
+                    className={`flex items-center gap-2 px-2 py-1 rounded-lg cursor-pointer transition ${
+                      isSel
+                        ? 'bg-[#845EF7]/20 border border-[#845EF7]/50'
+                        : 'bg-[#090D18]/80 border border-white/5 hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <span className="w-24 truncate font-semibold text-slate-200 shrink-0">
+                      {layer.name}
+                    </span>
+                    <div className="flex-1 h-4 rounded bg-slate-900/90 relative overflow-hidden">
+                      <div
+                        className={`absolute top-0.5 bottom-0.5 rounded px-1.5 flex items-center text-[9.5px] font-bold truncate ${
+                          hasAnim
+                            ? 'accent-grad text-white shadow-sm'
+                            : 'bg-slate-700/70 text-slate-300'
+                        }`}
+                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                      >
+                        {hasAnim ? `${anim!.type} (${delay.toFixed(1)}s)` : 'Estático'}
+                      </div>
+                    </div>
+                    {isSel && (
+                      <div
+                        className="flex items-center gap-1 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateLayer(
+                              layer.id,
+                              (l) => ({
+                                ...l,
+                                animation: {
+                                  type: l.animation?.type && l.animation.type !== 'none' ? l.animation.type : 'fade',
+                                  duration: l.animation?.duration ?? 1.0,
+                                  delay: Number(Math.max(0, (l.animation?.delay ?? 0) - 0.2).toFixed(1)),
+                                },
+                              }),
+                              true
+                            )
+                          }
+                          className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+                          title="Antecipar entrada (-0.2s)"
+                        >
+                          -
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateLayer(
+                              layer.id,
+                              (l) => ({
+                                ...l,
+                                animation: {
+                                  type: l.animation?.type && l.animation.type !== 'none' ? l.animation.type : 'fade',
+                                  duration: l.animation?.duration ?? 1.0,
+                                  delay: Number(Math.min(3.5, (l.animation?.delay ?? 0) + 0.2).toFixed(1)),
+                                },
+                              }),
+                              true
+                            )
+                          }
+                          className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+                          title="Atrasar entrada (+0.2s)"
+                        >
+                          +
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
+
       {/* Expandable Safe-Zone & Canvas Alignment Tray (when selected layer + Alinhar active) */}
       {selectedLayer && selectedLayer.type !== 'brush' && showAlignTray && !isPlayingAnim && (
         <div className="studio-panel rounded-2xl px-2 py-1.5 border border-[#845EF7]/40 shadow-2xl flex items-center gap-1 max-w-full overflow-x-auto shrink-0">
@@ -766,6 +1031,18 @@ export const CanvasStage: React.FC = () => {
                 className="px-2.5 py-1 rounded-full bg-[#845EF7]/25 hover:bg-[#845EF7] text-white font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
               >
                 <Pencil className="w-3 h-3" /> Editar
+              </button>
+            )}
+
+            {selectedLayer.type === 'image' && (
+              <button
+                type="button"
+                onClick={() => setMagicCutoutLayerId(selectedLayer.id)}
+                className="px-2 py-1 rounded-full bg-[#FF6B8B]/20 hover:bg-[#FF6B8B]/40 text-pink-100 font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                title="Remover fundo mágico e transformar foto em figurinha PNG"
+              >
+                <Wand2 className="w-3 h-3 text-[#FF6B8B]" />
+                <span className="hidden sm:inline">Recortar Fundo</span>
               </button>
             )}
 

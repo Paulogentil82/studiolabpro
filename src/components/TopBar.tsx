@@ -4,6 +4,7 @@ import {
   Copy,
   Download,
   FolderArchive,
+  FolderKanban,
   Layers,
   Pencil,
   Plus,
@@ -35,6 +36,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
     exportStoryHD,
     exportAllStoriesZip,
     setStoryPreviewOpen,
+    activeProjectName,
+    setProjectsModalOpen,
   } = useStudio();
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -78,9 +81,18 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
         <div className="w-8 h-8 rounded-xl accent-grad flex items-center justify-center text-white shadow-lg shadow-[#845EF7]/25 shrink-0">
           <Sparkles className="w-4 h-4" />
         </div>
-        <span className="text-sm sm:text-base font-extrabold tracking-tight text-white whitespace-nowrap">
+        <span className="text-sm sm:text-base font-extrabold tracking-tight text-white whitespace-nowrap hidden sm:inline">
           StoryLab Studio
         </span>
+        <button
+          type="button"
+          onClick={() => setProjectsModalOpen(true)}
+          title="Abrir Biblioteca de Projetos e Backups"
+          className="px-2.5 py-1.5 rounded-xl bg-[#090D18] hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition max-w-[140px] sm:max-w-[170px]"
+        >
+          <FolderKanban className="w-3.5 h-3.5 text-[#845EF7] shrink-0" />
+          <span className="truncate">{activeProjectName}</span>
+        </button>
       </div>
 
       {/* Zone 2: Multi-Story Sequencer */}

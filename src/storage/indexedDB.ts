@@ -1,17 +1,27 @@
-import { AssetRecord, BrandKit, DemoPhotoItem, SavedSticker, StoryDoc, UserTemplate } from '../types/studio';
+import {
+  AssetRecord,
+  BrandKit,
+  DemoPhotoItem,
+  ProjectRecord,
+  SavedSticker,
+  StoryDoc,
+  UserTemplate,
+} from '../types/studio';
 
 const DB_NAME = 'StoryLabStudioDB_v3';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORES = {
   workspace: 'workspace',
   assets: 'assets',
   stickers: 'stickers',
   templates: 'templates',
+  projects: 'projects',
 } as const;
 
 export interface WorkspacePayload {
   key: 'main';
+  activeProjectId?: string;
   stories: StoryDoc[];
   currentStoryId: string;
   brand: BrandKit;
@@ -42,6 +52,9 @@ export function openStudioDB(): Promise<IDBDatabase | null> {
         }
         if (!db.objectStoreNames.contains(STORES.templates)) {
           db.createObjectStore(STORES.templates, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(STORES.projects)) {
+          db.createObjectStore(STORES.projects, { keyPath: 'id' });
         }
       };
       req.onsuccess = (event) => resolve((event.target as IDBOpenDBRequest).result);
@@ -291,6 +304,48 @@ export async function deleteTemplateDB(id: string): Promise<void> {
 export async function loadAllTemplatesDB(): Promise<UserTemplate[]> {
   const items = await getAllRecords<UserTemplate>(STORES.templates);
   return items.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function saveProjectDB(project: ProjectRecord): Promise<void> {
+  const ok = await putRecord(STORES.projects, project);
+  if (!ok) {
+    try {
+      const existing = await loadAllProjectsDB();
+      const merged = [project, ...existing.filter((p) => p.id !== project.id)];
+      localStorage.setItem('sl_v3_projects', JSON.stringify(merged));
+    } catch {
+      // ignore quota errors
+    }
+  }
+}
+
+export async function deleteProjectDB(id: string): Promise<void> {
+  const ok = await deleteRecord(STORES.projects, id);
+  if (!ok) {
+    try {
+      const existing = await loadAllProjectsDB();
+      localStorage.setItem('sl_v3_projects', JSON.stringify(existing.filter((p) => p.id !== id)));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function loadAllProjectsDB(): Promise<ProjectRecord[]> {
+  const items = await getAllRecords<ProjectRecord>(STORES.projects);
+  if (items.length > 0) {
+    return items.sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  try {
+    const raw = localStorage.getItem('sl_v3_projects');
+    if (raw) {
+      const parsed = JSON.parse(raw) as ProjectRecord[];
+      return parsed.sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+  } catch {
+    // ignore
+  }
+  return [];
 }
 
 // ==================== PROCEDURAL LOCAL DEMO PHOTOS (ZERO CORS) ====================

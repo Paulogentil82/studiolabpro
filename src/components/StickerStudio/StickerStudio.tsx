@@ -984,7 +984,7 @@ export const StickerStudio: React.FC = () => {
                   <button
                     type="button"
                     disabled={isExportingVideo}
-                    onClick={exportStoryVideo}
+                    onClick={() => exportStoryVideo('current')}
                     className="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-100 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition disabled:opacity-50"
                   >
                     <Film className="w-3 h-3 text-[#FF6B8B]" />

@@ -11,6 +11,8 @@ import {
   FileDown,
   FileUp,
   Film,
+  FlipHorizontal2,
+  FlipVertical2,
   HelpCircle,
   LayoutGrid,
   Link2,
@@ -263,6 +265,7 @@ export const FotosGradesTab: React.FC = () => {
     addGridLayer,
     updateLayer,
     updateCurrentStory,
+    setMagicCutoutLayerId,
     commitHistory,
     showToast,
   } = useStudio();
@@ -420,6 +423,222 @@ export const FotosGradesTab: React.FC = () => {
               placeholder="Digite a legenda..."
               className="w-full bg-[#090D18] border border-white/10 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#845EF7]"
             />
+          </div>
+        )}
+
+        {/* Selected Photo: Magic Cutout, Flip, Framing & Border */}
+        {selectedLayer?.type === 'image' && (
+          <div className="mt-2.5 p-3 rounded-xl bg-[#090D18] border border-white/10 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-slate-200">Enquadramento, Borda & Recorte</span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateLayer(
+                    selectedLayer.id,
+                    (l) =>
+                      l.type === 'image'
+                        ? { ...l, flipX: false, flipY: false, cropZoom: 1, cropX: 0, cropY: 0, borderWidth: 0 }
+                        : l,
+                    true
+                  )
+                }
+                className="text-[10.5px] font-semibold text-slate-400 hover:text-white flex items-center gap-1"
+                title="Resetar enquadramento e borda"
+              >
+                <RotateCcw className="w-3 h-3" /> Resetar
+              </button>
+            </div>
+
+            {/* Magic Background Remover Trigger */}
+            <button
+              type="button"
+              onClick={() => setMagicCutoutLayerId(selectedLayer.id)}
+              className="w-full py-2 px-3 rounded-xl bg-[#845EF7]/20 hover:bg-[#845EF7]/35 border border-[#845EF7]/45 text-xs font-bold text-purple-100 flex items-center justify-center gap-1.5 transition"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-[#FF6B8B]" />
+              Remover Fundo Mágico (Criar Figurinha PNG)
+            </button>
+
+            {/* Flip H / V */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  updateLayer(
+                    selectedLayer.id,
+                    (l) => (l.type === 'image' ? { ...l, flipX: !l.flipX } : l),
+                    true
+                  )
+                }
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition ${
+                  selectedLayer.flipX
+                    ? 'bg-[#845EF7] text-white'
+                    : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5" />
+                Espelhar H
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateLayer(
+                    selectedLayer.id,
+                    (l) => (l.type === 'image' ? { ...l, flipY: !l.flipY } : l),
+                    true
+                  )
+                }
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 transition ${
+                  selectedLayer.flipY
+                    ? 'bg-[#845EF7] text-white'
+                    : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <FlipVertical2 className="w-3.5 h-3.5" />
+                Espelhar V
+              </button>
+            </div>
+
+            {/* Crop Zoom & Pan */}
+            <div className="space-y-2">
+              <div>
+                <div className="flex justify-between text-slate-400 mb-0.5 text-[11px]">
+                  <span>Zoom na Moldura</span>
+                  <span className="font-mono tabular-nums text-slate-200">
+                    {Math.round((selectedLayer.cropZoom ?? 1) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={2.5}
+                  step={0.05}
+                  value={selectedLayer.cropZoom ?? 1}
+                  onChange={(e) =>
+                    updateLayer(selectedLayer.id, (l) =>
+                      l.type === 'image' ? { ...l, cropZoom: Number(e.target.value) } : l
+                    )
+                  }
+                  onMouseUp={commitHistory}
+                  onTouchEnd={commitHistory}
+                  className="studio-slider"
+                />
+              </div>
+
+              {(selectedLayer.cropZoom ?? 1) > 1.01 && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
+                      <span>Deslocar X</span>
+                      <span className="font-mono tabular-nums text-slate-200">
+                        {Math.round((selectedLayer.cropX ?? 0) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-1}
+                      max={1}
+                      step={0.05}
+                      value={selectedLayer.cropX ?? 0}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) =>
+                          l.type === 'image' ? { ...l, cropX: Number(e.target.value) } : l
+                        )
+                      }
+                      onMouseUp={commitHistory}
+                      onTouchEnd={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
+                      <span>Deslocar Y</span>
+                      <span className="font-mono tabular-nums text-slate-200">
+                        {Math.round((selectedLayer.cropY ?? 0) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-1}
+                      max={1}
+                      step={0.05}
+                      value={selectedLayer.cropY ?? 0}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) =>
+                          l.type === 'image' ? { ...l, cropY: Number(e.target.value) } : l
+                        )
+                      }
+                      onMouseUp={commitHistory}
+                      onTouchEnd={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Border Thickness & Color */}
+            <div className="space-y-2 border-t border-white/10 pt-2.5">
+              <div>
+                <div className="flex justify-between text-slate-400 mb-0.5 text-[11px]">
+                  <span>Borda da Foto</span>
+                  <span className="font-mono tabular-nums text-slate-200">
+                    {selectedLayer.borderWidth ?? 0}px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={28}
+                  step={1}
+                  value={selectedLayer.borderWidth ?? 0}
+                  onChange={(e) =>
+                    updateLayer(selectedLayer.id, (l) =>
+                      l.type === 'image'
+                        ? {
+                            ...l,
+                            borderWidth: Number(e.target.value),
+                            borderColor: l.borderColor || '#FFFFFF',
+                          }
+                        : l
+                    )
+                  }
+                  onMouseUp={commitHistory}
+                  onTouchEnd={commitHistory}
+                  className="studio-slider"
+                />
+              </div>
+
+              {(selectedLayer.borderWidth ?? 0) > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-400">Cor da Borda</span>
+                    <input
+                      type="color"
+                      value={selectedLayer.borderColor || '#FFFFFF'}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) =>
+                          l.type === 'image' ? { ...l, borderColor: e.target.value } : l
+                        )
+                      }
+                      onBlur={commitHistory}
+                      className="w-7 h-7 rounded-lg bg-transparent border border-white/20 cursor-pointer"
+                    />
+                  </div>
+                  <BrandSwatches
+                    activeColor={selectedLayer.borderColor || '#FFFFFF'}
+                    onPick={(hex) =>
+                      updateLayer(
+                        selectedLayer.id,
+                        (l) => (l.type === 'image' ? { ...l, borderColor: hex } : l),
+                        true
+                      )
+                    }
+                  />
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

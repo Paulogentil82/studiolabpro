@@ -57,6 +57,8 @@ export type TextAnimationType =
   | 'typewriter'
   | 'pop'
   | 'slide-up'
+  | 'slide-left'
+  | 'zoom-in'
   | 'bounce'
   | 'wave';
 
@@ -65,6 +67,11 @@ export interface TextAnimationConfig {
   duration: number; // seconds (0.4 - 3.0)
   delay: number; // seconds (0 - 3.0)
 }
+
+export type LayerAnimationType = TextAnimationType;
+export type LayerAnimationConfig = TextAnimationConfig;
+
+export type StoryTransitionType = 'none' | 'fade' | 'slide-left' | 'zoom' | 'wipe-up';
 
 export type BrushStyle = 'solid' | 'neon' | 'marker' | 'sparkles';
 
@@ -108,6 +115,7 @@ export interface BaseLayer {
   shadowColor?: string;
   visible: boolean;
   locked: boolean;
+  animation?: LayerAnimationConfig;
 }
 
 export interface ImageLayer extends BaseLayer {
@@ -116,6 +124,13 @@ export interface ImageLayer extends BaseLayer {
   shape: ImageShape;
   radius: number;
   caption?: string;
+  flipX?: boolean;
+  flipY?: boolean;
+  cropZoom?: number; // 1.0 to 2.5
+  cropX?: number; // -1 to 1
+  cropY?: number; // -1 to 1
+  borderWidth?: number; // 0 to 28
+  borderColor?: string;
 }
 
 export interface GridCell {
@@ -266,10 +281,23 @@ export interface StoryDoc {
   bg: string;
   bgConfig?: StoryBackgroundConfig;
   frame?: StoryFrameType;
+  transition?: StoryTransitionType;
+  durationSec?: number; // optional custom playback duration (2.5 - 12s)
   layers: StudioLayer[];
   filter: StoryFilterConfig;
   gobo: StoryGoboConfig;
   effects: StoryEffectsConfig;
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  stories: StoryDoc[];
+  currentStoryId: string;
+  brand: BrandKit;
+  thumbnailDataUrl?: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface BrandKit {

@@ -7,12 +7,14 @@ import {
   GridLayer,
   GridPreset,
   ImageLayer,
+  LayerAnimationConfig,
   LightLeakStyle,
   ShadowPreset,
   SnapGuides,
   StickerTextLayer,
   StoryDoc,
   StoryFrameType,
+  StoryTransitionType,
   StudioLayer,
   WidgetLayer,
 } from '../types/studio';
@@ -581,33 +583,12 @@ function drawFilteredImageIntoRect(
   ctx.drawImage(bufBase, dx, dy, dw, dh);
 }
 
-function drawImageLayer(
-  ctx: CanvasRenderingContext2D,
-  layer: ImageLayer,
-  story: StoryDoc,
-  bypassFilters = false
-): void {
-  const img = assetStore.getImage(layer.assetId);
+function traceImageShapePath(ctx: CanvasRenderingContext2D, layer: ImageLayer): void {
   const w = layer.w;
   const h = layer.h;
-
-  ctx.save();
-  if (layer.shape === 'polaroid') {
-    ctx.fillStyle = '#FFFFFF';
-    roundRectPath(ctx, -w / 2 - 24, -h / 2 - 24, w + 48, h + 132, 10);
-    ctx.fill();
-    ctx.fillStyle = '#334155';
-    ctx.font = '700 40px "Caveat", cursive';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(layer.caption || layer.name || 'Momento especial', 0, h / 2 + 56, w);
-    ctx.beginPath();
-    ctx.rect(-w / 2, -h / 2, w, h);
-    ctx.clip();
-  } else if (layer.shape === 'circle') {
+  if (layer.shape === 'circle') {
     ctx.beginPath();
     ctx.arc(0, 0, Math.min(w, h) / 2, 0, Math.PI * 2);
-    ctx.clip();
   } else if (layer.shape === 'arch') {
     const r = w / 2;
     ctx.beginPath();
@@ -616,7 +597,6 @@ function drawImageLayer(
     ctx.arc(0, -h / 2 + r, r, Math.PI, 0);
     ctx.lineTo(w / 2, h / 2);
     ctx.closePath();
-    ctx.clip();
   } else if (layer.shape === 'star') {
     const rOut = Math.min(w, h) / 2;
     const rIn = rOut * 0.45;
@@ -628,7 +608,6 @@ function drawImageLayer(
       else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
     }
     ctx.closePath();
-    ctx.clip();
   } else if (layer.shape === 'heart') {
     const s = Math.min(w, h) / 2;
     ctx.beginPath();
@@ -636,7 +615,6 @@ function drawImageLayer(
     ctx.bezierCurveTo(-s * 1.28, s * 0.1, -s * 0.92, -s * 0.96, 0, -s * 0.34);
     ctx.bezierCurveTo(s * 0.92, -s * 0.96, s * 1.28, s * 0.1, 0, s * 0.88);
     ctx.closePath();
-    ctx.clip();
   } else if (layer.shape === 'torn') {
     ctx.beginPath();
     const steps = 18;
@@ -651,7 +629,6 @@ function drawImageLayer(
       ctx.lineTo(-w / 2 + (w / steps) * i, h / 2 - jitter);
     }
     ctx.closePath();
-    ctx.clip();
   } else if (layer.shape === 'wave') {
     ctx.beginPath();
     const waveAmp = 26;
@@ -666,24 +643,90 @@ function drawImageLayer(
       ctx.lineTo(x, h / 2 - waveAmp + Math.sin(t * Math.PI * 4) * waveAmp);
     }
     ctx.closePath();
-    ctx.clip();
-  } else if (layer.radius > 0) {
+  } else if (layer.radius > 0 && layer.shape !== 'polaroid') {
     roundRectPath(ctx, -w / 2, -h / 2, w, h, layer.radius);
-    ctx.clip();
   } else {
     ctx.beginPath();
     ctx.rect(-w / 2, -h / 2, w, h);
-    ctx.clip();
+  }
+}
+
+function drawImageLayer(
+  ctx: CanvasRenderingContext2D,
+  layer: ImageLayer,
+  story: StoryDoc,
+  bypassFilters = false
+): void {
+  const img = assetStore.getImage(layer.assetId);
+  const w = layer.w;
+  const h = layer.h;
+  const borderW = Math.max(0, layer.borderWidth || 0);
+  const borderColor = layer.borderColor || '#FFFFFF';
+
+  ctx.save();
+  if (layer.shape === 'polaroid') {
+    ctx.fillStyle = '#FFFFFF';
+    roundRectPath(ctx, -w / 2 - 24, -h / 2 - 24, w + 48, h + 132, 10);
+    ctx.fill();
+    if (borderW > 0) {
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = borderW;
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#334155';
+    ctx.font = '700 40px "Caveat", cursive';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(layer.caption || layer.name || 'Momento especial', 0, h / 2 + 56, w);
   }
 
+  ctx.save();
+  traceImageShapePath(ctx, layer);
+  ctx.clip();
+
   if (img && img.complete && img.naturalWidth > 0) {
-    const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-    const dw = img.naturalWidth * scale;
-    const dh = img.naturalHeight * scale;
-    drawFilteredImageIntoRect(ctx, img, -dw / 2, -dh / 2, dw, dh, story, bypassFilters);
+    const baseScale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    const cropZoom = Math.max(1, Math.min(3, layer.cropZoom ?? 1));
+    const dw = img.naturalWidth * baseScale * cropZoom;
+    const dh = img.naturalHeight * baseScale * cropZoom;
+    const maxPanX = Math.max(0, (dw - w) / 2);
+    const maxPanY = Math.max(0, (dh - h) / 2);
+    const panX = (layer.cropX ?? 0) * maxPanX;
+    const panY = (layer.cropY ?? 0) * maxPanY;
+
+    ctx.save();
+    if (layer.flipX || layer.flipY) {
+      ctx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
+    }
+    drawFilteredImageIntoRect(
+      ctx,
+      img,
+      -dw / 2 + (layer.flipX ? -panX : panX),
+      -dh / 2 + (layer.flipY ? -panY : panY),
+      dw,
+      dh,
+      story,
+      bypassFilters
+    );
+    ctx.restore();
   } else {
     ctx.fillStyle = '#1E293B';
     ctx.fillRect(-w / 2, -h / 2, w, h);
+  }
+  ctx.restore();
+
+  if (borderW > 0 && layer.shape !== 'polaroid') {
+    ctx.save();
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    traceImageShapePath(ctx, layer);
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = borderW;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    ctx.restore();
   }
   ctx.restore();
 }
@@ -1209,6 +1252,15 @@ function drawStickerTextLayer(
       const e = easeOutQuint(p);
       ctx.globalAlpha *= Math.min(1, p / 0.45);
       ctx.translate(0, (1 - e) * 120);
+    } else if (anim.type === 'slide-left') {
+      const e = easeOutQuint(p);
+      ctx.globalAlpha *= Math.min(1, p / 0.4);
+      ctx.translate((1 - e) * 160, 0);
+    } else if (anim.type === 'zoom-in') {
+      const e = easeOutCubic(p);
+      const sc = 0.72 + e * 0.28;
+      ctx.globalAlpha *= Math.min(1, p / 0.35);
+      ctx.scale(sc, sc);
     } else if (anim.type === 'bounce') {
       const e = easeOutBounce(p);
       ctx.globalAlpha *= Math.min(1, p / 0.25);
@@ -1961,13 +2013,32 @@ export function renderStoryCanvas(
     ctx.globalCompositeOperation = layer.blend || 'source-over';
     applyShadowPreset(ctx, layer);
 
+    const hasUniversalAnim =
+      layer.type !== 'sticker' &&
+      opts.animTimeSec != null &&
+      layer.animation &&
+      layer.animation.type !== 'none';
+
     if (layer.type === 'brush') {
+      if (hasUniversalAnim && layer.animation) {
+        if (!applyUniversalLayerAnimation(ctx, layer.animation, opts.animTimeSec!, true)) {
+          ctx.restore();
+          continue;
+        }
+      }
       drawBrushLayer(ctx, layer);
     } else {
       ctx.translate(layer.x, layer.y);
       ctx.rotate(((layer.rotation || 0) * Math.PI) / 180);
       const sc = (layer.scale ?? 100) / 100;
       ctx.scale(sc, sc);
+
+      if (hasUniversalAnim && layer.animation) {
+        if (!applyUniversalLayerAnimation(ctx, layer.animation, opts.animTimeSec!, false)) {
+          ctx.restore();
+          continue;
+        }
+      }
 
       if (layer.type === 'image') {
         drawImageLayer(ctx, layer, story, bypassFilters);
@@ -2294,3 +2365,163 @@ export function sampleStoryPixelHex(
   const toHex = (v: number) => v.toString(16).padStart(2, '0');
   return `#${toHex(d[0])}${toHex(d[1])}${toHex(d[2])}`.toUpperCase();
 }
+
+// ==================== UNIVERSAL LAYER ANIMATIONS & STORY TRANSITIONS ====================
+function applyUniversalLayerAnimation(
+  ctx: CanvasRenderingContext2D,
+  anim: LayerAnimationConfig,
+  animTimeSec: number,
+  isBrush: boolean
+): boolean {
+  const delay = Math.max(0, anim.delay || 0);
+  const duration = Math.max(0.25, anim.duration || 1.0);
+  const elapsed = animTimeSec - delay;
+  if (elapsed < 0) return false;
+
+  const p = Math.max(0, Math.min(1, elapsed / duration));
+  const t = anim.type;
+
+  if (t === 'fade') {
+    const e = easeOutCubic(p);
+    ctx.globalAlpha *= e;
+    if (!isBrush) ctx.translate(0, (1 - e) * 24);
+  } else if (t === 'pop') {
+    const alphaP = Math.min(1, p / 0.28);
+    const sc = Math.max(0.01, easeOutBack(p));
+    ctx.globalAlpha *= alphaP;
+    if (!isBrush) ctx.scale(sc, sc);
+  } else if (t === 'slide-up') {
+    const e = easeOutQuint(p);
+    ctx.globalAlpha *= Math.min(1, p / 0.45);
+    ctx.translate(0, (1 - e) * 160);
+  } else if (t === 'slide-left') {
+    const e = easeOutQuint(p);
+    ctx.globalAlpha *= Math.min(1, p / 0.4);
+    ctx.translate((1 - e) * 180, 0);
+  } else if (t === 'zoom-in') {
+    const e = easeOutCubic(p);
+    const sc = 0.72 + e * 0.28;
+    ctx.globalAlpha *= Math.min(1, p / 0.35);
+    if (!isBrush) ctx.scale(sc, sc);
+  } else if (t === 'bounce') {
+    const e = easeOutBounce(p);
+    ctx.globalAlpha *= Math.min(1, p / 0.25);
+    ctx.translate(0, (1 - e) * -170);
+  } else {
+    const e = easeOutCubic(p);
+    ctx.globalAlpha *= e;
+  }
+
+  return true;
+}
+
+export function computeStoryDurationSec(story: StoryDoc): number {
+  if (typeof story.durationSec === 'number' && story.durationSec >= 2.0) {
+    return Math.min(15, story.durationSec);
+  }
+  let maxAnimEnd = 0;
+  for (const layer of story.layers) {
+    if (layer.visible && layer.animation && layer.animation.type !== 'none') {
+      const end = (layer.animation.delay || 0) + (layer.animation.duration || 1.0);
+      if (end > maxAnimEnd) maxAnimEnd = end;
+    }
+  }
+  return maxAnimEnd > 0 ? Math.max(4.5, maxAnimEnd + 1.4) : 5.0;
+}
+
+let cachedTransA: HTMLCanvasElement | null = null;
+let cachedTransB: HTMLCanvasElement | null = null;
+
+function getTransitionBuffers(): [HTMLCanvasElement, HTMLCanvasElement] {
+  if (!cachedTransA) {
+    cachedTransA = document.createElement('canvas');
+    cachedTransA.width = CANVAS_W;
+    cachedTransA.height = CANVAS_H;
+  }
+  if (!cachedTransB) {
+    cachedTransB = document.createElement('canvas');
+    cachedTransB.width = CANVAS_W;
+    cachedTransB.height = CANVAS_H;
+  }
+  return [cachedTransA, cachedTransB];
+}
+
+export function renderStoryTransitionFrame(
+  ctx: CanvasRenderingContext2D,
+  fromStory: StoryDoc,
+  toStory: StoryDoc,
+  transition: StoryTransitionType,
+  progress01: number,
+  brand: BrandKit,
+  fromTimeSec: number | null,
+  toTimeSec: number | null
+): void {
+  const p = Math.max(0, Math.min(1, progress01));
+  if (transition === 'none' || p >= 0.999) {
+    renderStoryCanvas(ctx, toStory, { isExport: true, brand, animTimeSec: toTimeSec });
+    return;
+  }
+  if (p <= 0.001) {
+    renderStoryCanvas(ctx, fromStory, { isExport: true, brand, animTimeSec: fromTimeSec });
+    return;
+  }
+
+  const [bufA, bufB] = getTransitionBuffers();
+  const ctxA = bufA.getContext('2d');
+  const ctxB = bufB.getContext('2d');
+  if (!ctxA || !ctxB) {
+    renderStoryCanvas(ctx, toStory, { isExport: true, brand, animTimeSec: toTimeSec });
+    return;
+  }
+
+  renderStoryCanvas(ctxA, fromStory, { isExport: true, brand, animTimeSec: fromTimeSec });
+  renderStoryCanvas(ctxB, toStory, { isExport: true, brand, animTimeSec: toTimeSec });
+
+  const e = easeOutCubic(p);
+
+  ctx.save();
+  ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+
+  if (transition === 'fade') {
+    ctx.drawImage(bufA, 0, 0);
+    ctx.globalAlpha = e;
+    ctx.drawImage(bufB, 0, 0);
+  } else if (transition === 'slide-left') {
+    const offset = Math.round(e * CANVAS_W);
+    ctx.drawImage(bufA, -offset * 0.45, 0);
+    ctx.fillStyle = `rgba(0,0,0,${e * 0.35})`;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.drawImage(bufB, CANVAS_W - offset, 0);
+  } else if (transition === 'zoom') {
+    const scaleOut = 1 + e * 0.14;
+    ctx.save();
+    ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+    ctx.scale(scaleOut, scaleOut);
+    ctx.globalAlpha = 1 - e;
+    ctx.drawImage(bufA, -CANVAS_W / 2, -CANVAS_H / 2);
+    ctx.restore();
+
+    const scaleIn = 0.9 + e * 0.1;
+    ctx.save();
+    ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+    ctx.scale(scaleIn, scaleIn);
+    ctx.globalAlpha = e;
+    ctx.drawImage(bufB, -CANVAS_W / 2, -CANVAS_H / 2);
+    ctx.restore();
+  } else if (transition === 'wipe-up') {
+    ctx.drawImage(bufA, 0, 0);
+    const revealY = Math.round(CANVAS_H * (1 - e));
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, revealY, CANVAS_W, CANVAS_H - revealY);
+    ctx.clip();
+    ctx.drawImage(bufB, 0, 0);
+    ctx.restore();
+    // Subtle luminous seam line
+    ctx.fillStyle = 'rgba(255,255,255,0.42)';
+    ctx.fillRect(0, revealY - 2, CANVAS_W, 4);
+  }
+
+  ctx.restore();
+}
+

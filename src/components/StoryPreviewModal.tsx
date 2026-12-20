@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Film,
   Heart,
   Pause,
   Pencil,
@@ -11,24 +12,24 @@ import {
   Send,
   X,
 } from 'lucide-react';
-import { CANVAS_H, CANVAS_W, renderStoryCanvas } from '../canvasEngine/renderer';
+import {
+  CANVAS_H,
+  CANVAS_W,
+  computeStoryDurationSec,
+  renderStoryCanvas,
+  renderStoryTransitionFrame,
+} from '../canvasEngine/renderer';
 import { useStudio } from '../store/useStudioStore';
 import { StoryDoc } from '../types/studio';
 
-function getStoryDurationSec(story: StoryDoc): number {
-  let maxAnimEnd = 0;
-  for (const layer of story.layers) {
-    if (
-      layer.visible &&
-      layer.type === 'sticker' &&
-      layer.animation &&
-      layer.animation.type !== 'none'
-    ) {
-      const end = (layer.animation.delay || 0) + (layer.animation.duration || 0.8);
-      if (end > maxAnimEnd) maxAnimEnd = end;
-    }
-  }
-  return maxAnimEnd > 0 ? Math.max(4.5, maxAnimEnd + 1.5) : 5.0;
+const TRANSITION_SEC = 0.55;
+
+function hasAnyMotion(story: StoryDoc): boolean {
+  const hasAnimLayer = story.layers.some(
+    (l) => l.visible && l.animation && l.animation.type !== 'none'
+  );
+  const hasGrain = Boolean(story.effects.grain && story.effects.grainAmount > 0);
+  return hasAnimLayer || hasGrain;
 }
 
 export const StoryPreviewModal: React.FC = () => {
@@ -41,17 +42,22 @@ export const StoryPreviewModal: React.FC = () => {
     brand,
     assetRevision,
     showToast,
+    isExportingVideo,
+    videoExportProgress,
+    videoExportLabel,
+    exportStoryVideo,
   } = useStudio();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [prevIdx, setPrevIdx] = useState<number | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [paused, setPaused] = useState(false);
   const [isHolding, setIsHolding] = useState(false);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [heartBurstKey, setHeartBurstKey] = useState(0);
   const [replyDraft, setReplyDraft] = useState('');
-  const [exporting, setExporting] = useState(false);
+  const [exportingPng, setExportingPng] = useState(false);
 
   const holdTimerRef = useRef<number | null>(null);
   const pointerDownAtRef = useRef<number>(0);
@@ -62,6 +68,7 @@ export const StoryPreviewModal: React.FC = () => {
     if (!storyPreviewOpen) return;
     const idx = stories.findIndex((s) => s.id === currentStoryId);
     setActiveIdx(idx >= 0 ? idx : 0);
+    setPrevIdx(null);
     setElapsedSec(0);
     setPaused(false);
     setIsHolding(false);
@@ -70,40 +77,49 @@ export const StoryPreviewModal: React.FC = () => {
 
   const safeIdx = Math.min(Math.max(0, activeIdx), Math.max(0, stories.length - 1));
   const activeStory = stories[safeIdx] || stories[0];
+  const fromStory = prevIdx !== null && stories[prevIdx] ? stories[prevIdx] : null;
 
   const durationSec = useMemo(
-    () => (activeStory ? getStoryDurationSec(activeStory) : 5),
+    () => (activeStory ? computeStoryDurationSec(activeStory) : 5),
     [activeStory]
   );
 
   const goToIndex = useCallback(
-    (nextIdx: number) => {
+    (nextIdx: number, withTransition = true) => {
       if (stories.length === 0) return;
       const clamped = ((nextIdx % stories.length) + stories.length) % stories.length;
+      if (withTransition && clamped !== safeIdx) {
+        setPrevIdx(safeIdx);
+      } else {
+        setPrevIdx(null);
+      }
       setActiveIdx(clamped);
       setElapsedSec(0);
     },
-    [stories.length]
+    [stories.length, safeIdx]
   );
 
   const goPrev = useCallback(() => {
     if (elapsedSec > 1.2 && stories.length > 1) {
+      setPrevIdx(null);
       setElapsedSec(0);
       return;
     }
     if (safeIdx > 0) {
-      goToIndex(safeIdx - 1);
+      goToIndex(safeIdx - 1, true);
     } else {
+      setPrevIdx(null);
       setElapsedSec(0);
     }
   }, [elapsedSec, goToIndex, safeIdx, stories.length]);
 
   const goNext = useCallback(() => {
     if (stories.length <= 1) {
+      setPrevIdx(null);
       setElapsedSec(0);
       return;
     }
-    goToIndex(safeIdx + 1);
+    goToIndex(safeIdx + 1, true);
   }, [goToIndex, safeIdx, stories.length]);
 
   // Keyboard navigation inside preview
@@ -125,6 +141,7 @@ export const StoryPreviewModal: React.FC = () => {
         setPaused((p) => !p);
       } else if (e.key.toLowerCase() === 'r') {
         e.preventDefault();
+        setPrevIdx(null);
         setElapsedSec(0);
       }
     };
@@ -133,7 +150,7 @@ export const StoryPreviewModal: React.FC = () => {
   }, [storyPreviewOpen, goNext, goPrev]);
 
   // 60fps playback timer
-  const isEffectivePaused = paused || isHolding;
+  const isEffectivePaused = paused || isHolding || isExportingVideo;
   const elapsedRef = useRef(elapsedSec);
   elapsedRef.current = elapsedSec;
 
@@ -148,7 +165,10 @@ export const StoryPreviewModal: React.FC = () => {
       const next = elapsedRef.current + dt;
       if (next >= durationSec) {
         if (stories.length > 1) {
+          setPrevIdx(safeIdx);
           setActiveIdx((i) => (i + 1) % stories.length);
+        } else {
+          setPrevIdx(null);
         }
         setElapsedSec(0);
         return;
@@ -159,9 +179,9 @@ export const StoryPreviewModal: React.FC = () => {
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [storyPreviewOpen, activeStory, isEffectivePaused, durationSec, stories.length]);
+  }, [storyPreviewOpen, activeStory, isEffectivePaused, durationSec, stories.length, safeIdx]);
 
-  // Render active story frame into 1080x1920 preview canvas
+  // Render active story frame (or cinematic transition) into 1080x1920 canvas
   useEffect(() => {
     if (!storyPreviewOpen || !activeStory) return;
     const canvas = canvasRef.current;
@@ -169,17 +189,35 @@ export const StoryPreviewModal: React.FC = () => {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const hasAnimatedText = activeStory.layers.some(
-      (l) => l.visible && l.type === 'sticker' && l.animation && l.animation.type !== 'none'
-    );
-    const hasGrain = Boolean(activeStory.effects.grain && activeStory.effects.grainAmount > 0);
+    const transType = activeStory.transition || 'fade';
+    const inTransition =
+      fromStory &&
+      fromStory.id !== activeStory.id &&
+      transType !== 'none' &&
+      elapsedSec < TRANSITION_SEC;
+
+    if (inTransition && fromStory) {
+      const p = Math.max(0, Math.min(1, elapsedSec / TRANSITION_SEC));
+      const fromEndT = computeStoryDurationSec(fromStory);
+      renderStoryTransitionFrame(
+        ctx,
+        fromStory,
+        activeStory,
+        transType,
+        p,
+        brand,
+        hasAnyMotion(fromStory) ? fromEndT : null,
+        hasAnyMotion(activeStory) ? elapsedSec : null
+      );
+      return;
+    }
 
     renderStoryCanvas(ctx, activeStory, {
       isExport: true,
       brand,
-      animTimeSec: hasAnimatedText || hasGrain ? elapsedSec : null,
+      animTimeSec: hasAnyMotion(activeStory) ? elapsedSec : null,
     });
-  }, [storyPreviewOpen, activeStory, brand, assetRevision, elapsedSec]);
+  }, [storyPreviewOpen, activeStory, fromStory, brand, assetRevision, elapsedSec]);
 
   // Cleanup hold timer on unmount
   useEffect(() => {
@@ -250,7 +288,7 @@ export const StoryPreviewModal: React.FC = () => {
   };
 
   const handleExportCurrentPreview = async () => {
-    setExporting(true);
+    setExportingPng(true);
     try {
       const off = document.createElement('canvas');
       off.width = CANVAS_W;
@@ -273,7 +311,7 @@ export const StoryPreviewModal: React.FC = () => {
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       showToast(`"${activeStory.name}" exportado em HD (1080×1920)`);
     } finally {
-      setExporting(false);
+      setExportingPng(false);
     }
   };
 
@@ -333,8 +371,27 @@ export const StoryPreviewModal: React.FC = () => {
             title="Toque na esquerda/direita para navegar ou segure para pausar"
           />
 
+          {/* Video Export Live Progress Overlay */}
+          {isExportingVideo && (
+            <div className="absolute inset-x-4 top-24 z-30 p-3 rounded-2xl bg-[#070A13]/90 backdrop-blur-md border border-[#845EF7]/50 shadow-2xl space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-white">
+                <span className="flex items-center gap-1.5 truncate">
+                  <Film className="w-3.5 h-3.5 text-[#FF6B8B] animate-pulse shrink-0" />
+                  <span className="truncate">{videoExportLabel || 'Renderizando vídeo HD...'}</span>
+                </span>
+                <span className="font-mono tabular-nums text-purple-200 ml-2">{videoExportProgress}%</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full accent-grad transition-all duration-150"
+                  style={{ width: `${videoExportProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {/* Hold-to-pause subtle badge */}
-          {isHolding && (
+          {isHolding && !isExportingVideo && (
             <div className="absolute top-24 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-3 py-1 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-white/90">
               Pausado
             </div>
@@ -361,7 +418,7 @@ export const StoryPreviewModal: React.FC = () => {
                   <button
                     key={st.id}
                     type="button"
-                    onClick={() => goToIndex(idx)}
+                    onClick={() => goToIndex(idx, true)}
                     title={`Ir para ${st.name}`}
                     className="flex-1 h-1 rounded-full bg-white/30 overflow-hidden cursor-pointer"
                   >
@@ -389,7 +446,7 @@ export const StoryPreviewModal: React.FC = () => {
                 </div>
                 <div className="min-w-0 leading-tight">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-bold text-white truncate max-w-[130px] drop-shadow">
+                    <span className="text-xs font-bold text-white truncate max-w-[120px] drop-shadow">
                       {brand.handle || '@seu.usuario'}
                     </span>
                     <span className="text-[11px] text-white/70 shrink-0">agora</span>
@@ -403,7 +460,10 @@ export const StoryPreviewModal: React.FC = () => {
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setElapsedSec(0)}
+                  onClick={() => {
+                    setPrevIdx(null);
+                    setElapsedSec(0);
+                  }}
                   title="Reiniciar Story (R)"
                   className="w-7 h-7 rounded-full bg-black/35 hover:bg-black/60 text-white/90 flex items-center justify-center transition"
                 >
@@ -438,10 +498,10 @@ export const StoryPreviewModal: React.FC = () => {
             </div>
           </div>
 
-          {/* BOTTOM IG CHROME: Reply Input + Heart + Export HD */}
+          {/* BOTTOM IG CHROME: Reply Input + Heart + Video Export + PNG HD */}
           <div className="absolute inset-x-0 bottom-0 z-20 pt-8 pb-3.5 px-3 bg-gradient-to-t from-black/80 via-black/40 to-transparent">
-            <div className="flex items-center gap-2">
-              <form onSubmit={handleSendReply} className="flex-1 flex items-center relative">
+            <div className="flex items-center gap-1.5">
+              <form onSubmit={handleSendReply} className="flex-1 flex items-center relative min-w-0">
                 <input
                   type="text"
                   value={replyDraft}
@@ -449,7 +509,7 @@ export const StoryPreviewModal: React.FC = () => {
                   onFocus={() => setPaused(true)}
                   onBlur={() => setPaused(false)}
                   placeholder="Enviar mensagem..."
-                  className="w-full h-9 rounded-full bg-black/35 border border-white/35 pl-3.5 pr-9 text-xs text-white placeholder:text-white/75 outline-none focus:border-white/75 backdrop-blur-sm"
+                  className="w-full h-9 rounded-full bg-black/35 border border-white/35 pl-3 pr-8 text-xs text-white placeholder:text-white/75 outline-none focus:border-white/75 backdrop-blur-sm"
                 />
                 {replyDraft.trim() && (
                   <button
@@ -469,7 +529,7 @@ export const StoryPreviewModal: React.FC = () => {
                 className="w-9 h-9 rounded-full bg-black/30 hover:bg-black/50 border border-white/20 flex items-center justify-center transition shrink-0"
               >
                 <Heart
-                  className={`w-4.5 h-4.5 transition-transform ${
+                  className={`w-4 h-4 transition-transform ${
                     isLiked
                       ? 'text-[#FF6B8B] fill-[#FF6B8B] scale-110'
                       : 'text-white'
@@ -479,13 +539,28 @@ export const StoryPreviewModal: React.FC = () => {
 
               <button
                 type="button"
+                disabled={isExportingVideo}
+                onClick={() => exportStoryVideo(stories.length > 1 ? 'all' : 'current')}
+                title={
+                  stories.length > 1
+                    ? `Exportar vídeo animado da sequência completa (${stories.length} Stories + transições)`
+                    : 'Exportar este Story como vídeo animado 1080×1920'
+                }
+                className="h-9 px-2.5 rounded-full bg-black/45 hover:bg-black/65 border border-white/25 text-[11px] font-bold text-white flex items-center gap-1 transition shrink-0 disabled:opacity-50"
+              >
+                <Film className="w-3.5 h-3.5 text-[#FF6B8B]" />
+                <span>{isExportingVideo ? `${videoExportProgress}%` : 'Vídeo'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleExportCurrentPreview}
-                disabled={exporting}
+                disabled={exportingPng}
                 title="Baixar este Story em PNG HD (1080×1920)"
-                className="h-9 px-3 rounded-full accent-grad hover:opacity-95 text-xs font-bold text-white flex items-center gap-1.5 shadow-lg shadow-[#845EF7]/30 transition shrink-0 disabled:opacity-60"
+                className="h-9 px-2.5 rounded-full accent-grad hover:opacity-95 text-[11px] font-bold text-white flex items-center gap-1 shadow-lg shadow-[#845EF7]/30 transition shrink-0 disabled:opacity-60"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{exporting ? '...' : 'HD'}</span>
+                <span>{exportingPng ? '...' : 'PNG'}</span>
               </button>
             </div>
           </div>
