@@ -4,6 +4,7 @@ import {
   CanvasFormatId,
   DemoPhotoItem,
   ProjectAudioConfig,
+  ProjectCaptionData,
   ProjectRecord,
   SavedSticker,
   StoryDoc,
@@ -26,6 +27,7 @@ export interface WorkspacePayload {
   activeProjectId?: string;
   canvasFormat?: CanvasFormatId;
   audio?: ProjectAudioConfig | null;
+  captionData?: ProjectCaptionData;
   stories: StoryDoc[];
   currentStoryId: string;
   brand: BrandKit;

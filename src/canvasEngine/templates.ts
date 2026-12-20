@@ -1,14 +1,17 @@
 import {
   BrandKit,
+  CanvasFormatId,
   DemoPhotoItem,
   GridLayer,
   ImageLayer,
+  ShapeLayer,
   StickerTextLayer,
   StoryDoc,
   TextEffectStyle,
   WidgetLayer,
 } from '../types/studio';
 import { CANVAS_H, CANVAS_W, renderIsolatedLayerCanvas, trimTransparentCanvas } from './renderer';
+import { adaptStoryToFormat } from './magicResize';
 
 export function createDefaultStory(name = 'Story 1'): StoryDoc {
   return {
@@ -1012,3 +1015,378 @@ export function renderTextStickerToPng(
     height: trimmed.height,
   };
 }
+
+// ==================== MULTI-SLIDE SEQUENCE PACKS (4–5 SLIDES) ====================
+export type SequencePackId =
+  | 'carrossel-educativo'
+  | 'lancamento-5'
+  | 'bastidores-4'
+  | 'estudo-caso-4';
+
+export interface SequencePackMeta {
+  id: SequencePackId;
+  title: string;
+  subtitle: string;
+  slideCount: number;
+  recommendedFormat: CanvasFormatId;
+  accentFrom: string;
+  accentTo: string;
+}
+
+export const SEQUENCE_PACKS: SequencePackMeta[] = [
+  {
+    id: 'carrossel-educativo',
+    title: 'Carrossel Educativo',
+    subtitle: '5 slides: Capa magnética, 3 passos com formas e CTA final',
+    slideCount: 5,
+    recommendedFormat: 'carousel-4-5',
+    accentFrom: '#845EF7',
+    accentTo: '#FF6B8B',
+  },
+  {
+    id: 'lancamento-5',
+    title: 'Lançamento & Oferta',
+    subtitle: '5 slides: Teaser, dor, revelação, prova social 5★ e link',
+    slideCount: 5,
+    recommendedFormat: 'story-9-16',
+    accentFrom: '#6D28D9',
+    accentTo: '#EC4899',
+  },
+  {
+    id: 'bastidores-4',
+    title: 'Rotina & Bastidores',
+    subtitle: '4 slides: Bom dia, bastidores, checklist e caixinha aberta',
+    slideCount: 4,
+    recommendedFormat: 'story-9-16',
+    accentFrom: '#D97706',
+    accentTo: '#5A3820',
+  },
+  {
+    id: 'estudo-caso-4',
+    title: 'Estudo de Caso / Antes & Depois',
+    subtitle: '4 slides: Gancho, comparativo, depoimento e convite CTA',
+    slideCount: 4,
+    recommendedFormat: 'carousel-4-5',
+    accentFrom: '#059669',
+    accentTo: '#1E293B',
+  },
+];
+
+export function buildSequencePack(
+  packId: SequencePackId,
+  demos: DemoPhotoItem[],
+  brand: BrandKit
+): { format: CanvasFormatId; stories: StoryDoc[] } {
+  const uid = () => `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const primary = brand.colors[0] || '#845EF7';
+  const secondary = brand.colors[1] || '#FF6B8B';
+  const accent = brand.colors[2] || '#F59E0B';
+  const light = brand.colors[3] || '#FDF6EC';
+  const dark = brand.colors[4] || '#0F172A';
+  const p0 = demos[0]?.assetId || 'demo_cafe_manha';
+  const p1 = demos[1]?.assetId || 'demo_golden_hour';
+  const p3 = demos[3]?.assetId || 'demo_dark_studio';
+
+  const makeShape = (partial: Partial<ShapeLayer> & { shapeKind: ShapeLayer['shapeKind']; name: string }): ShapeLayer => ({
+    id: `shp_${uid()}`,
+    type: 'shape',
+    x: 540,
+    y: 675,
+    w: 360,
+    h: 120,
+    scale: 100,
+    rotation: 0,
+    opacity: 100,
+    blend: 'source-over',
+    shadowPreset: 'soft',
+    shadowBlur: 18,
+    visible: true,
+    locked: false,
+    fillMode: 'solid',
+    fillColor: primary,
+    fillColor2: secondary,
+    strokeColor: '#FFFFFF',
+    strokeWidth: 0,
+    radius: 26,
+    ...partial,
+  });
+
+  const makeTxt = (partial: Partial<StickerTextLayer> & { text: string }): StickerTextLayer => ({
+    id: `stk_${uid()}`,
+    type: 'sticker',
+    name: partial.text.slice(0, 22),
+    x: 540,
+    y: 600,
+    w: 840,
+    h: 180,
+    scale: 100,
+    rotation: 0,
+    opacity: 100,
+    blend: 'source-over',
+    shadowPreset: 'soft',
+    shadowBlur: 14,
+    visible: true,
+    locked: false,
+    fontFamily: brand.primaryFont || 'Playfair Display',
+    fontSize: 66,
+    fontWeight: 700,
+    align: 'left',
+    letterSpacing: 1,
+    lineHeight: 1.22,
+    color: '#FFFFFF',
+    color2: primary,
+    effect: 'clean',
+    curveRadius: 250,
+    maxWidth: 820,
+    outlineColor: '#FFFFFF',
+    outlineWidth: 0,
+    ...partial,
+  });
+
+  if (packId === 'carrossel-educativo') {
+    const slideConfigs = [
+      {
+        name: '01 · Capa',
+        badge: 'GUIA PRÁTICO',
+        title: '3 Passos Para\nStories Que\nConectam',
+        body: 'Um método direto para aumentar respostas e salvamentos ainda esta semana.',
+        photo: p3,
+      },
+      {
+        name: '02 · Passo 01',
+        badge: 'PASSO 01',
+        title: 'Comece Com Um\nGancho Visual',
+        body: 'Nos primeiros 2 segundos, contraste limpo e título legível seguram a atenção.',
+        photo: p0,
+      },
+      {
+        name: '03 · Passo 02',
+        badge: 'PASSO 02',
+        title: 'Use Ritmo &\nRespiro Visual',
+        body: 'Alterne fotos, caixas de destaque e divisores sem poluir a Zona Segura.',
+        photo: p1,
+      },
+      {
+        name: '04 · Passo 03',
+        badge: 'PASSO 03',
+        title: 'Convide Para\nInteragir',
+        body: 'Enquetes, checklists e perguntas transformam visualizações em conversas reais.',
+        photo: p3,
+      },
+      {
+        name: '05 · CTA Final',
+        badge: 'SALVE AGORA',
+        title: 'Gostou Desse\nConteúdo?',
+        body: `Salve este carrossel para consultar depois e siga ${brand.handle || '@seu.usuario'}.`,
+        photo: p0,
+      },
+    ];
+
+    const stories: StoryDoc[] = slideConfigs.map((cfg, i) => {
+      const s = createDefaultStory(cfg.name);
+      s.bg = dark;
+      s.transition = 'slide-left';
+      s.bgConfig = {
+        mode: 'gradient',
+        color1: dark,
+        color2: i % 2 === 0 ? primary : secondary,
+        angle: 140,
+        pattern: 'grid',
+        patternColor: '#FFFFFF',
+        patternOpacity: 10,
+        patternScale: 100,
+      };
+      const isLast = i === slideConfigs.length - 1;
+      const layers: StoryDoc['layers'] = [
+        // Decorative accent circle crossing edges for continuous panorama feel
+        makeShape({
+          shapeKind: 'circle',
+          name: 'Orbe Contínuo',
+          x: i % 2 === 0 ? 1020 : 60,
+          y: i % 2 === 0 ? 320 : 1040,
+          w: 360,
+          h: 360,
+          fillMode: 'gradient',
+          fillColor: primary,
+          fillColor2: secondary,
+          opacity: 32,
+          shadowPreset: 'none',
+          shadowBlur: 0,
+        }),
+        makeShape({
+          shapeKind: 'pill',
+          name: 'Numeração Slide',
+          autoRole: 'slide-number',
+          x: 165,
+          y: 120,
+          w: 160,
+          h: 58,
+          fillMode: 'solid',
+          fillColor: 'rgba(15,23,42,0.72)',
+          strokeColor: 'rgba(255,255,255,0.28)',
+          strokeWidth: 2,
+          labelText: `${String(i + 1).padStart(2, '0')}/${String(slideConfigs.length).padStart(2, '0')}`,
+          labelColor: '#FFFFFF',
+        }),
+        makeShape({
+          shapeKind: 'badge',
+          name: 'Tag Tema',
+          x: 245,
+          y: 320,
+          w: 320,
+          h: 64,
+          fillMode: 'gradient',
+          fillColor: primary,
+          fillColor2: secondary,
+          radius: 18,
+          labelText: cfg.badge,
+          labelColor: '#FFFFFF',
+        }),
+        makeTxt({
+          text: cfg.title,
+          fontFamily: brand.primaryFont || 'Playfair Display',
+          fontSize: i === 0 ? 86 : 74,
+          align: 'left',
+          x: 525,
+          y: 585,
+          w: 880,
+          h: 310,
+          maxWidth: 860,
+          color: light,
+          animation: { type: 'slide-up', duration: 0.7, delay: 0.1 },
+        }),
+        makeShape({
+          shapeKind: 'line',
+          name: 'Divisor Editorial',
+          x: 235,
+          y: 785,
+          w: 300,
+          h: 16,
+          fillMode: 'gradient',
+          fillColor: accent,
+          fillColor2: secondary,
+          strokeWidth: 8,
+          shadowPreset: 'none',
+          shadowBlur: 0,
+        }),
+        makeTxt({
+          text: cfg.body,
+          fontFamily: brand.secondaryFont || 'Montserrat',
+          fontSize: 38,
+          fontWeight: 500,
+          align: 'left',
+          x: 525,
+          y: 930,
+          w: 880,
+          h: 180,
+          maxWidth: 860,
+          color: '#E2E8F0',
+          animation: { type: 'fade', duration: 0.8, delay: 0.25 },
+        }),
+        makeTxt({
+          text: brand.handle || '@seu.usuario',
+          fontFamily: brand.secondaryFont || 'Montserrat',
+          fontSize: 28,
+          fontWeight: 700,
+          align: 'left',
+          x: 260,
+          y: 1220,
+          w: 360,
+          h: 64,
+          color: '#CBD5E1',
+          shadowPreset: 'none',
+          shadowBlur: 0,
+        }),
+      ];
+
+      if (!isLast) {
+        layers.push(
+          makeShape({
+            shapeKind: 'swipe-tag',
+            name: 'Seta Arraste',
+            autoRole: 'swipe-arrow',
+            x: 840,
+            y: 1220,
+            w: 270,
+            h: 68,
+            fillMode: 'gradient',
+            fillColor: primary,
+            fillColor2: secondary,
+            labelText: 'ARRASTE',
+            labelColor: '#FFFFFF',
+          })
+        );
+      } else {
+        layers.push(
+          makeShape({
+            shapeKind: 'pill',
+            name: 'Botão Salvar',
+            x: 830,
+            y: 1220,
+            w: 290,
+            h: 68,
+            fillMode: 'solid',
+            fillColor: accent,
+            labelText: 'SALVAR POST',
+            labelColor: '#0F172A',
+          })
+        );
+      }
+
+      s.layers = layers;
+      return s;
+    });
+
+    return { format: 'carousel-4-5', stories };
+  }
+
+  if (packId === 'lancamento-5') {
+    const plan: Array<{ name: string; tpl: BuiltInTemplateId }> = [
+      { name: '01 · Aviso', tpl: 'bom-dia-lembrete' },
+      { name: '02 · Contexto', tpl: 'informativo' },
+      { name: '03 · Revelação', tpl: 'lancamento' },
+      { name: '04 · Prova Social', tpl: 'depoimento' },
+      { name: '05 · Agenda & Link', tpl: 'agenda-semana' },
+    ];
+    const stories = plan.map((item) => {
+      const base = createDefaultStory(item.name);
+      const built = buildTemplateStory(item.tpl, base, demos, brand);
+      built.transition = 'fade';
+      return built;
+    });
+    return { format: 'story-9-16', stories };
+  }
+
+  if (packId === 'bastidores-4') {
+    const plan: Array<{ name: string; tpl: BuiltInTemplateId }> = [
+      { name: '01 · Bom Dia', tpl: 'rotina' },
+      { name: '02 · Treino & Café', tpl: 'treino-cafe' },
+      { name: '03 · Look & Enquete', tpl: 'look' },
+      { name: '04 · Caixinha', tpl: 'caixinha' },
+    ];
+    const stories = plan.map((item) => {
+      const base = createDefaultStory(item.name);
+      const built = buildTemplateStory(item.tpl, base, demos, brand);
+      built.transition = 'slide-left';
+      return built;
+    });
+    return { format: 'story-9-16', stories };
+  }
+
+  // estudo-caso-4 (4:5 Carousel adapted cleanly!)
+  const plan: Array<{ name: string; tpl: BuiltInTemplateId }> = [
+    { name: '01 · Capa', tpl: 'informativo' },
+    { name: '02 · Antes & Depois', tpl: 'antes-depois' },
+    { name: '03 · Depoimento', tpl: 'depoimento' },
+    { name: '04 · Convite CTA', tpl: 'lancamento' },
+  ];
+  const stories = plan.map((item) => {
+    const base = createDefaultStory(item.name);
+    const built916 = buildTemplateStory(item.tpl, base, demos, brand);
+    const adapted = adaptStoryToFormat(built916, 'story-9-16', 'carousel-4-5');
+    adapted.transition = 'slide-left';
+    return adapted;
+  });
+  return { format: 'carousel-4-5', stories };
+}
+

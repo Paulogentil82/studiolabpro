@@ -59,6 +59,49 @@ export const QuickEditModal: React.FC = () => {
           </div>
         )}
 
+        {/* Vector Shape */}
+        {layer.type === 'shape' && (
+          <div className="space-y-3 text-xs">
+            {layer.shapeKind !== 'line' && layer.shapeKind !== 'arrow' && (
+              <div>
+                <label className="text-slate-300 font-semibold block mb-1">Texto da Forma</label>
+                <input
+                  autoFocus
+                  type="text"
+                  value={layer.labelText || ''}
+                  onChange={(e) =>
+                    updateLayer(layer.id, (l) => (l.type === 'shape' ? { ...l, labelText: e.target.value } : l))
+                  }
+                  placeholder="Ex: DICA 01, ARRASTE..."
+                  className="w-full bg-[#090D18] border border-white/15 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#845EF7]"
+                />
+              </div>
+            )}
+            <div className="flex items-center justify-between">
+              <span className="text-slate-300 font-semibold">Cor Principal</span>
+              <div className="flex items-center gap-1.5">
+                {brand.colors.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => updateLayer(layer.id, (l) => (l.type === 'shape' ? { ...l, fillColor: c } : l))}
+                    className="w-6 h-6 rounded-full border border-white/30 hover:scale-110 transition"
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={layer.fillColor.startsWith('#') ? layer.fillColor : '#845EF7'}
+                  onChange={(e) =>
+                    updateLayer(layer.id, (l) => (l.type === 'shape' ? { ...l, fillColor: e.target.value } : l))
+                  }
+                  className="w-7 h-7 rounded-lg bg-transparent border border-white/20 cursor-pointer"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Text / Sticker */}
         {layer.type === 'sticker' && (
           <div className="space-y-3 text-xs">

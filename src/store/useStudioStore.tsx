@@ -10,9 +10,11 @@ import { probeAudioFileDuration, startAudioPreview, stopAudioPreview } from '../
 import { exportStoriesToVideo } from '../canvasEngine/videoExporter';
 import {
   BuiltInTemplateId,
+  buildSequencePack,
   buildTemplateStory,
   createDefaultStory,
   renderTextStickerToPng,
+  SequencePackId,
 } from '../canvasEngine/templates';
 import {
   extractDominantPalette,
@@ -48,8 +50,10 @@ import {
   ImageLayer,
   InspectorTab,
   ProjectAudioConfig,
+  ProjectCaptionData,
   ProjectRecord,
   SavedSticker,
+  ShapeLayer,
   StickerCategory,
   StickerTextLayer,
   StoryDoc,
@@ -57,9 +61,16 @@ import {
   TextEffectStyle,
   ToolMode,
   UserTemplate,
+  VectorShapeKind,
   WidgetLayer,
   WidgetType,
 } from '../types/studio';
+
+const DEFAULT_CAPTION: ProjectCaptionData = {
+  caption: '',
+  hashtags: '',
+  bio: '',
+};
 
 const DEFAULT_BRAND: BrandKit = {
   handle: '@seu.usuario',
@@ -99,6 +110,7 @@ interface StudioContextValue {
   currentStory: StoryDoc;
   currentStoryId: string;
   selectedLayerId: string | null;
+  selectedLayerIds: string[];
   selectedLayer: StudioLayer | null;
   activeGridCellIdx: number | null;
   setActiveGridCellIdx: (idx: number | null) => void;
@@ -110,6 +122,12 @@ interface StudioContextValue {
   setBypassFilters: (v: boolean) => void;
   storyPreviewOpen: boolean;
   setStoryPreviewOpen: (v: boolean) => void;
+  panoramaMode: boolean;
+  setPanoramaMode: (v: boolean) => void;
+  feedPlannerOpen: boolean;
+  setFeedPlannerOpen: (v: boolean) => void;
+  captionData: ProjectCaptionData;
+  updateCaptionData: (patch: Partial<ProjectCaptionData>) => void;
   zoom: number;
   setZoom: (z: number) => void;
   activeTab: InspectorTab;
@@ -202,12 +220,16 @@ interface StudioContextValue {
   deleteStory: (id: string) => void;
   updateCurrentStory: (updater: (story: StoryDoc) => StoryDoc, commit?: boolean) => void;
 
-  // Layers
-  selectLayer: (id: string | null) => void;
+  // Layers & Grouping
+  selectLayer: (id: string | null, opts?: { additive?: boolean }) => void;
+  groupSelectedLayers: () => void;
+  ungroupSelectedLayers: () => void;
+  moveLayersPositions: (updates: Array<{ id: string; x: number; y: number }>, commit?: boolean) => void;
   updateLayer: (id: string, updater: (layer: StudioLayer) => StudioLayer, commit?: boolean) => void;
   addImageLayer: (assetId: string, name?: string, opts?: Partial<ImageLayer>) => void;
   addGridLayer: (preset: GridPreset) => void;
   addWidgetLayer: (widgetType: WidgetType, opts?: Partial<WidgetLayer>) => void;
+  addShapeLayer: (shapeKind: VectorShapeKind, opts?: Partial<ShapeLayer>) => void;
   addStickerTextLayer: (opts: Partial<StickerTextLayer> & { text: string }) => void;
   addBrushLayer: (layer: StudioLayer) => void;
   deleteLayer: (id: string) => void;
@@ -218,8 +240,10 @@ interface StudioContextValue {
   reorderLayer: (fromId: string, toId: string) => void;
   clearBrushLayers: () => void;
 
-  // Templates
+  // Templates & Carousel Sequence Tools
   applyBuiltInTemplate: (id: BuiltInTemplateId) => void;
+  applySequencePack: (packId: SequencePackId) => void;
+  applyCarouselAutoBadges: (mode: 'both' | 'numbers' | 'arrows' | 'clear') => void;
   saveCurrentAsTemplate: (name: string) => Promise<void>;
   applyUserTemplate: (tpl: UserTemplate) => void;
   deleteUserTemplate: (id: string) => Promise<void>;
@@ -284,11 +308,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [stories, setStories] = useState<StoryDoc[]>([createDefaultStory('Story 1')]);
   const [currentStoryId, setCurrentStoryId] = useState<string>('');
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [selectedLayerIds, setSelectedLayerIds] = useState<string[]>([]);
   const [activeGridCellIdx, setActiveGridCellIdx] = useState<number | null>(null);
   const [toolMode, setToolMode] = useState<ToolMode>('select');
   const [showSafeZone, setShowSafeZone] = useState(false);
   const [bypassFilters, setBypassFilters] = useState(false);
   const [storyPreviewOpen, setStoryPreviewOpen] = useState(false);
+  const [panoramaMode, setPanoramaMode] = useState(false);
+  const [feedPlannerOpen, setFeedPlannerOpen] = useState(false);
+  const [captionData, setCaptionData] = useState<ProjectCaptionData>(DEFAULT_CAPTION);
   const [zoom, setZoom] = useState(1);
   const [activeTab, setActiveTab] = useState<InspectorTab>('modelos');
   const [brand, setBrand] = useState<BrandKit>(DEFAULT_BRAND);
@@ -317,6 +345,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const canvasFormatSpec = useMemo(() => getCanvasFormatSpec(canvasFormat), [canvasFormat]);
 
+  const setSelectionIds = useCallback((ids: string[]) => {
+    const unique = Array.from(new Set(ids));
+    setSelectedLayerIds(unique);
+    setSelectedLayerId(unique[0] || null);
+  }, []);
+
   const historyRef = useRef<string[]>([]);
   const historyIdxRef = useRef<number>(-1);
   const [historyMeta, setHistoryMeta] = useState({ idx: -1, len: 0 });
@@ -327,11 +361,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     stories,
     currentStoryId,
     selectedLayerId,
+    selectedLayerIds,
     brand,
     canvasFormat,
     projectAudio,
+    captionData,
     storyPreviewOpen,
     projectsModalOpen,
+    feedPlannerOpen,
     magicCutoutLayerId,
     activeProjectId,
     projects,
@@ -340,11 +377,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     stories,
     currentStoryId,
     selectedLayerId,
+    selectedLayerIds,
     brand,
     canvasFormat,
     projectAudio,
+    captionData,
     storyPreviewOpen,
     projectsModalOpen,
+    feedPlannerOpen,
     magicCutoutLayerId,
     activeProjectId,
     projects,
@@ -403,6 +443,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let initCurrentId: string;
       let initFormat: CanvasFormatId = 'story-9-16';
       let initAudio: ProjectAudioConfig | null = null;
+      let initCaption: ProjectCaptionData = { ...DEFAULT_CAPTION };
       let initProjects: ProjectRecord[] = [...savedProjects];
       let initProjectId = '';
 
@@ -414,6 +455,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           : savedWs.stories[0].id;
         initFormat = savedWs.canvasFormat || 'story-9-16';
         initAudio = savedWs.audio || null;
+        if (savedWs.captionData) initCaption = { ...DEFAULT_CAPTION, ...savedWs.captionData };
       } else {
         const base = createDefaultStory('Story 1 · Rotina');
         const built = buildTemplateStory('rotina', base, demos, initBrand);
@@ -428,6 +470,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           name: 'Campanha Principal',
           canvasFormat: initFormat,
           audio: initAudio ? clone(initAudio) : null,
+          captionData: clone(initCaption),
           stories: clone(initStories),
           currentStoryId: initCurrentId,
           brand: clone(initBrand),
@@ -442,6 +485,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         initProjectId = matched.id;
         if (matched.canvasFormat && !savedWs?.canvasFormat) initFormat = matched.canvasFormat;
         if (matched.audio && !savedWs?.audio) initAudio = matched.audio;
+        if (matched.captionData && !savedWs?.captionData) initCaption = { ...DEFAULT_CAPTION, ...matched.captionData };
         // Keep active workspace synced with active project
         if (!savedWs?.stories?.length && matched.stories?.length) {
           initStories = matched.stories;
@@ -451,6 +495,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           initBrand = { ...DEFAULT_BRAND, ...(matched.brand || {}) };
           initFormat = matched.canvasFormat || 'story-9-16';
           initAudio = matched.audio || null;
+          initCaption = { ...DEFAULT_CAPTION, ...(matched.captionData || {}) };
         }
       }
 
@@ -535,6 +580,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveProjectId(initProjectId);
       setCanvasFormat(initFormat);
       setProjectAudio(initAudio);
+      setCaptionData(initCaption);
       setBrand(initBrand);
       setStories(initStories);
       setCurrentStoryId(initCurrentId);
@@ -568,6 +614,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeProjectId,
         canvasFormat,
         audio: projectAudio,
+        captionData,
         stories,
         currentStoryId,
         brand,
@@ -581,6 +628,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ...existing,
             canvasFormat,
             audio: projectAudio ? clone(projectAudio) : null,
+            captionData: clone(captionData),
             stories: clone(stories),
             currentStoryId,
             brand: clone(brand),
@@ -594,7 +642,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     };
-  }, [ready, stories, currentStoryId, brand, activeProjectId, canvasFormat, projectAudio]);
+  }, [ready, stories, currentStoryId, brand, activeProjectId, canvasFormat, projectAudio, captionData]);
 
   const currentStory = useMemo(
     () => stories.find((s) => s.id === currentStoryId) || stories[0],
@@ -652,10 +700,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const parsed = JSON.parse(historyRef.current[historyIdxRef.current]) as HistorySnapshot;
     setStories(parsed.stories);
     setCurrentStoryId(parsed.currentStoryId);
-    setSelectedLayerId(parsed.selectedLayerId);
+    setSelectionIds(parsed.selectedLayerId ? [parsed.selectedLayerId] : []);
     setHistoryMeta({ idx: historyIdxRef.current, len: historyRef.current.length });
     showToast('Ação desfeita');
-  }, [showToast]);
+  }, [setSelectionIds, showToast]);
 
   const redo = useCallback(() => {
     if (historyIdxRef.current >= historyRef.current.length - 1) return;
@@ -663,12 +711,65 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const parsed = JSON.parse(historyRef.current[historyIdxRef.current]) as HistorySnapshot;
     setStories(parsed.stories);
     setCurrentStoryId(parsed.currentStoryId);
-    setSelectedLayerId(parsed.selectedLayerId);
+    setSelectionIds(parsed.selectedLayerId ? [parsed.selectedLayerId] : []);
     setHistoryMeta({ idx: historyIdxRef.current, len: historyRef.current.length });
     showToast('Ação refeita');
-  }, [showToast]);
+  }, [setSelectionIds, showToast]);
 
-  // Global keyboard shortcuts (Undo/Redo, Duplicate, Delete, Arrow Nudge, Layer Order, Lock, Safe Zone, Preview)
+  const groupSelectedLayers = useCallback(() => {
+    const ids = stateRef.current.selectedLayerIds;
+    if (ids.length < 2) {
+      showToast('Segure Shift e clique em 2 ou mais camadas para agrupar.');
+      return;
+    }
+    const gid = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    const idSet = new Set(ids);
+    setStories((prev) => {
+      const next = prev.map((st) =>
+        st.id === stateRef.current.currentStoryId
+          ? {
+              ...st,
+              layers: st.layers.map((l) => (idSet.has(l.id) ? ({ ...l, groupId: gid } as StudioLayer) : l)),
+            }
+          : st
+      );
+      pushSnapshot(next, stateRef.current.currentStoryId, ids[0]);
+      return next;
+    });
+    showToast(`${ids.length} camadas agrupadas (Ctrl+G)!`);
+  }, [pushSnapshot, showToast]);
+
+  const ungroupSelectedLayers = useCallback(() => {
+    const ids = stateRef.current.selectedLayerIds;
+    const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+    if (!cur || ids.length === 0) return;
+    const targetGroups = new Set<string>();
+    cur.layers.forEach((l) => {
+      if (ids.includes(l.id) && l.groupId) targetGroups.add(l.groupId);
+    });
+    if (targetGroups.size === 0) {
+      showToast('As camadas selecionadas não estão agrupadas.');
+      return;
+    }
+    setStories((prev) => {
+      const next = prev.map((st) =>
+        st.id === stateRef.current.currentStoryId
+          ? {
+              ...st,
+              layers: st.layers.map((l) =>
+                l.groupId && targetGroups.has(l.groupId) ? ({ ...l, groupId: undefined } as StudioLayer) : l
+              ),
+            }
+          : st
+      );
+      pushSnapshot(next, stateRef.current.currentStoryId, ids[0]);
+      return next;
+    });
+    setSelectionIds(ids[0] ? [ids[0]] : []);
+    showToast('Grupo desfeito (Ctrl+Shift+G)');
+  }, [pushSnapshot, setSelectionIds, showToast]);
+
+  // Global keyboard shortcuts (Undo/Redo, Group/Ungroup, Duplicate, Delete, Arrow Nudge, Layer Order, Lock, Safe Zone, Preview)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -685,6 +786,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setMagicCutoutLayerId(null);
           return;
         }
+        if (stateRef.current.feedPlannerOpen) {
+          setFeedPlannerOpen(false);
+          return;
+        }
         if (stateRef.current.projectsModalOpen) {
           setProjectsModalOpen(false);
           return;
@@ -693,7 +798,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setStoryPreviewOpen(false);
           return;
         }
-        setSelectedLayerId(null);
+        setSelectionIds([]);
         setActiveGridCellIdx(null);
         setToolMode('select');
         return;
@@ -703,6 +808,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (
         stateRef.current.storyPreviewOpen ||
         stateRef.current.projectsModalOpen ||
+        stateRef.current.feedPlannerOpen ||
         stateRef.current.magicCutoutLayerId
       ) {
         return;
@@ -720,7 +826,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
 
+      if (mod && lower === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) ungroupSelectedLayers();
+        else groupSelectedLayers();
+        return;
+      }
+
       const selId = stateRef.current.selectedLayerId;
+      const selIds = stateRef.current.selectedLayerIds;
       const curStory = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
       const selLayer = curStory?.layers.find((l) => l.id === selId) || null;
 
@@ -730,6 +844,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const copy = {
           ...clone(selLayer),
           id: `dup_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          groupId: undefined,
           name: `${selLayer.name} (cópia)`,
           x: Math.min(spec.width - 60, selLayer.x + 36),
           y: Math.min(spec.height - 60, selLayer.y + 36),
@@ -741,46 +856,53 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           pushSnapshot(next, stateRef.current.currentStoryId, copy.id);
           return next;
         });
-        setSelectedLayerId(copy.id);
+        setSelectionIds([copy.id]);
         showToast('Camada duplicada (Ctrl+D)');
         return;
       }
 
-      if ((key === 'Delete' || key === 'Backspace') && selLayer) {
+      if ((key === 'Delete' || key === 'Backspace') && selIds.length > 0 && curStory) {
         e.preventDefault();
-        if (selLayer.locked) {
+        const delSet = new Set(
+          curStory.layers.filter((l) => selIds.includes(l.id) && !l.locked).map((l) => l.id)
+        );
+        if (delSet.size === 0) {
           showToast('Camada travada. Destrave (L) para excluir.');
           return;
         }
         setStories((prev) => {
           const next = prev.map((st) =>
             st.id === stateRef.current.currentStoryId
-              ? { ...st, layers: st.layers.filter((l) => l.id !== selLayer.id) }
+              ? { ...st, layers: st.layers.filter((l) => !delSet.has(l.id)) }
               : st
           );
           pushSnapshot(next, stateRef.current.currentStoryId, null);
           return next;
         });
-        setSelectedLayerId(null);
+        setSelectionIds([]);
         return;
       }
 
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key) && selLayer && selLayer.type !== 'brush') {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(key) && selIds.length > 0) {
         e.preventDefault();
-        if (selLayer.locked) return;
         const step = e.shiftKey ? 24 : 4;
         const dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
         const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
+        const idSet = new Set(selIds);
         setStories((prev) => {
           const next = prev.map((st) =>
             st.id === stateRef.current.currentStoryId
               ? {
                   ...st,
-                  layers: st.layers.map((l) => (l.id === selLayer.id ? { ...l, x: l.x + dx, y: l.y + dy } : l)),
+                  layers: st.layers.map((l) =>
+                    idSet.has(l.id) && !l.locked && l.type !== 'brush'
+                      ? ({ ...l, x: l.x + dx, y: l.y + dy } as StudioLayer)
+                      : l
+                  ),
                 }
               : st
           );
-          pushSnapshot(next, stateRef.current.currentStoryId, selLayer.id);
+          pushSnapshot(next, stateRef.current.currentStoryId, selId);
           return next;
         });
         return;
@@ -837,7 +959,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [undo, redo, pushSnapshot, showToast]);
+  }, [undo, redo, groupSelectedLayers, ungroupSelectedLayers, setSelectionIds, pushSnapshot, showToast]);
 
   const updateCurrentStory = useCallback(
     (updater: (story: StoryDoc) => StoryDoc, commit = false) => {
@@ -852,20 +974,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const selectStory = useCallback((id: string) => {
     setCurrentStoryId(id);
-    setSelectedLayerId(null);
+    setSelectionIds([]);
     setActiveGridCellIdx(null);
     setIsPlayingAnim(false);
-  }, []);
+  }, [setSelectionIds]);
 
   const addStory = useCallback(() => {
     const fresh = createDefaultStory(`Story ${stateRef.current.stories.length + 1}`);
     const next = [...stateRef.current.stories, fresh];
     setStories(next);
     setCurrentStoryId(fresh.id);
-    setSelectedLayerId(null);
+    setSelectionIds([]);
     pushSnapshot(next, fresh.id, null);
     showToast(`${fresh.name} criado`);
-  }, [pushSnapshot, showToast]);
+  }, [pushSnapshot, setSelectionIds, showToast]);
 
   const duplicateStory = useCallback(
     (id: string) => {
@@ -881,11 +1003,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       next.splice(idx + 1, 0, copy);
       setStories(next);
       setCurrentStoryId(copy.id);
-      setSelectedLayerId(null);
+      setSelectionIds([]);
       pushSnapshot(next, copy.id, null);
       showToast('Story duplicado');
     },
-    [pushSnapshot, showToast]
+    [pushSnapshot, setSelectionIds, showToast]
   );
 
   const renameStory = useCallback(
@@ -911,17 +1033,65 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextId = stateRef.current.currentStoryId === id ? next[0].id : stateRef.current.currentStoryId;
       setStories(next);
       setCurrentStoryId(nextId);
-      setSelectedLayerId(null);
+      setSelectionIds([]);
       pushSnapshot(next, nextId, null);
       showToast('Story removido');
     },
-    [pushSnapshot, showToast]
+    [pushSnapshot, setSelectionIds, showToast]
   );
 
-  const selectLayer = useCallback((id: string | null) => {
-    setSelectedLayerId(id);
-    if (!id) setActiveGridCellIdx(null);
-  }, []);
+  const selectLayer = useCallback(
+    (id: string | null, opts?: { additive?: boolean }) => {
+      if (!id) {
+        setSelectionIds([]);
+        setActiveGridCellIdx(null);
+        return;
+      }
+      const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+      const clicked = cur?.layers.find((l) => l.id === id);
+      const groupPeers =
+        clicked?.groupId && cur
+          ? cur.layers.filter((l) => l.groupId === clicked.groupId && l.id !== id).map((l) => l.id)
+          : [];
+      const clickedBundle = [id, ...groupPeers];
+
+      if (opts?.additive) {
+        const currentIds = stateRef.current.selectedLayerIds;
+        const alreadyIn = currentIds.includes(id);
+        if (alreadyIn) {
+          const remaining = currentIds.filter((x) => !clickedBundle.includes(x));
+          setSelectionIds(remaining);
+        } else {
+          setSelectionIds([id, ...currentIds, ...groupPeers]);
+        }
+      } else {
+        setSelectionIds(clickedBundle);
+      }
+    },
+    [setSelectionIds]
+  );
+
+  const moveLayersPositions = useCallback(
+    (updates: Array<{ id: string; x: number; y: number }>, commit = false) => {
+      const map = new Map(updates.map((u) => [u.id, u]));
+      setStories((prev) => {
+        const next = prev.map((st) =>
+          st.id === stateRef.current.currentStoryId
+            ? {
+                ...st,
+                layers: st.layers.map((l) => {
+                  const u = map.get(l.id);
+                  return u ? ({ ...l, x: u.x, y: u.y } as StudioLayer) : l;
+                }),
+              }
+            : st
+        );
+        if (commit) pushSnapshot(next, stateRef.current.currentStoryId, stateRef.current.selectedLayerId);
+        return next;
+      });
+    },
+    [pushSnapshot]
+  );
 
   const updateLayer = useCallback(
     (id: string, updater: (layer: StudioLayer) => StudioLayer, commit = false) => {
@@ -969,9 +1139,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushSnapshot(next, stateRef.current.currentStoryId, layer.id);
         return next;
       });
-      setSelectedLayerId(layer.id);
+      setSelectionIds([layer.id]);
     },
-    [pushSnapshot]
+    [pushSnapshot, setSelectionIds]
   );
 
   const addGridLayer = useCallback(
@@ -1013,11 +1183,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushSnapshot(next, stateRef.current.currentStoryId, layer.id);
         return next;
       });
-      setSelectedLayerId(layer.id);
+      setSelectionIds([layer.id]);
       setActiveGridCellIdx(0);
       showToast(`Grade de ${count} fotos adicionada — clique nas células para editar`);
     },
-    [demoPhotos, pushSnapshot, showToast]
+    [demoPhotos, pushSnapshot, setSelectionIds, showToast]
   );
 
   const addWidgetLayer = useCallback(
@@ -1145,10 +1315,160 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushSnapshot(next, stateRef.current.currentStoryId, layer.id);
         return next;
       });
-      setSelectedLayerId(layer.id);
+      setSelectionIds([layer.id]);
       showToast(`${layer.name} adicionado`);
     },
-    [demoPhotos, pushSnapshot, showToast]
+    [demoPhotos, pushSnapshot, setSelectionIds, showToast]
+  );
+
+  const addShapeLayer = useCallback(
+    (shapeKind: VectorShapeKind, opts: Partial<ShapeLayer> = {}) => {
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
+      const br = stateRef.current.brand;
+      const primary = br.colors[0] || '#845EF7';
+      const secondary = br.colors[1] || '#FF6B8B';
+      const accent = br.colors[2] || '#F59E0B';
+
+      const presets: Record<VectorShapeKind, Partial<ShapeLayer>> = {
+        rect: {
+          name: 'Caixa Vetorial',
+          w: 480,
+          h: 220,
+          fillMode: 'solid',
+          fillColor: primary,
+          fillColor2: secondary,
+          strokeColor: '#FFFFFF',
+          strokeWidth: 0,
+          radius: 32,
+        },
+        circle: {
+          name: 'Círculo Vetorial',
+          w: 280,
+          h: 280,
+          fillMode: 'gradient',
+          fillColor: primary,
+          fillColor2: secondary,
+          strokeColor: '#FFFFFF',
+          strokeWidth: 0,
+          radius: 140,
+        },
+        pill: {
+          name: 'Etiqueta Pílula',
+          w: 360,
+          h: 84,
+          fillMode: 'gradient',
+          fillColor: primary,
+          fillColor2: secondary,
+          strokeColor: '#FFFFFF',
+          strokeWidth: 0,
+          radius: 42,
+          labelText: 'DESTAQUE',
+          labelColor: '#FFFFFF',
+        },
+        line: {
+          name: 'Divisor Editorial',
+          w: 620,
+          h: 36,
+          fillMode: 'solid',
+          fillColor: accent,
+          fillColor2: secondary,
+          strokeColor: '#FFFFFF',
+          strokeWidth: 6,
+          dashed: false,
+          radius: 0,
+        },
+        arrow: {
+          name: 'Seta Vetorial →',
+          w: 320,
+          h: 88,
+          fillMode: 'solid',
+          fillColor: '#FFFFFF',
+          fillColor2: primary,
+          strokeColor: '#FFFFFF',
+          strokeWidth: 10,
+          radius: 0,
+        },
+        star: {
+          name: 'Selo Estrela ★',
+          w: 240,
+          h: 240,
+          fillMode: 'gradient',
+          fillColor: accent,
+          fillColor2: secondary,
+          strokeColor: '#FFFFFF',
+          strokeWidth: 4,
+          radius: 0,
+          labelText: 'NOVO',
+          labelColor: '#FFFFFF',
+        },
+        badge: {
+          name: 'Badge Contorno',
+          w: 320,
+          h: 86,
+          fillMode: 'outline',
+          fillColor: primary,
+          fillColor2: secondary,
+          strokeColor: '#FFFFFF',
+          strokeWidth: 4,
+          radius: 43,
+          labelText: 'DICA PRO',
+          labelColor: '#FFFFFF',
+        },
+        'swipe-tag': {
+          name: 'Selo Arraste →',
+          w: 270,
+          h: 66,
+          fillMode: 'gradient',
+          fillColor: primary,
+          fillColor2: secondary,
+          strokeColor: '#FFFFFF',
+          strokeWidth: 0,
+          radius: 33,
+          labelText: 'ARRASTE',
+          labelColor: '#FFFFFF',
+        },
+      };
+
+      const d = presets[shapeKind];
+      const layer: ShapeLayer = {
+        id: `shp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        type: 'shape',
+        shapeKind,
+        name: d.name || 'Forma',
+        x: spec.width / 2,
+        y: spec.height / 2,
+        w: d.w || 360,
+        h: d.h || 140,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'soft',
+        shadowBlur: 18,
+        visible: true,
+        locked: false,
+        fillMode: d.fillMode || 'solid',
+        fillColor: d.fillColor || primary,
+        fillColor2: d.fillColor2 || secondary,
+        strokeColor: d.strokeColor || '#FFFFFF',
+        strokeWidth: d.strokeWidth ?? 0,
+        dashed: d.dashed ?? false,
+        radius: d.radius ?? 24,
+        labelText: d.labelText,
+        labelColor: d.labelColor,
+        ...opts,
+      };
+      setStories((prev) => {
+        const next = prev.map((st) =>
+          st.id === stateRef.current.currentStoryId ? { ...st, layers: [...st.layers, layer] } : st
+        );
+        pushSnapshot(next, stateRef.current.currentStoryId, layer.id);
+        return next;
+      });
+      setSelectionIds([layer.id]);
+      showToast(`${layer.name} adicionada ao canvas!`);
+    },
+    [pushSnapshot, setSelectionIds, showToast]
   );
 
   const addStickerTextLayer = useCallback(
@@ -1194,9 +1514,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushSnapshot(next, stateRef.current.currentStoryId, layer.id);
         return next;
       });
-      setSelectedLayerId(layer.id);
+      setSelectionIds([layer.id]);
     },
-    [pushSnapshot]
+    [pushSnapshot, setSelectionIds]
   );
 
   const addBrushLayer = useCallback(
@@ -1224,9 +1544,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushSnapshot(next, stateRef.current.currentStoryId, nextSel);
         return next;
       });
-      if (stateRef.current.selectedLayerId === id) setSelectedLayerId(null);
+      if (stateRef.current.selectedLayerIds.includes(id)) {
+        setSelectionIds(stateRef.current.selectedLayerIds.filter((x) => x !== id));
+      }
     },
-    [pushSnapshot]
+    [pushSnapshot, setSelectionIds]
   );
 
   const duplicateLayer = useCallback(
@@ -1238,6 +1560,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const copy = {
         ...clone(src),
         id: `dup_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        groupId: undefined,
         name: `${src.name} (cópia)`,
         x: Math.min(spec.width - 60, src.x + 36),
         y: Math.min(spec.height - 60, src.y + 36),
@@ -1249,10 +1572,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushSnapshot(next, stateRef.current.currentStoryId, copy.id);
         return next;
       });
-      setSelectedLayerId(copy.id);
+      setSelectionIds([copy.id]);
       showToast('Camada duplicada');
     },
-    [pushSnapshot, showToast]
+    [pushSnapshot, setSelectionIds, showToast]
   );
 
   const cloneLayerForAltDrag = useCallback((id: string): StudioLayer | null => {
@@ -1262,6 +1585,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const copy: StudioLayer = {
       ...clone(src),
       id: `altdup_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      groupId: undefined,
       name: `${src.name} (cópia)`,
     };
     setStories((prev) =>
@@ -1269,9 +1593,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         st.id === stateRef.current.currentStoryId ? { ...st, layers: [...st.layers, copy] } : st
       )
     );
-    setSelectedLayerId(copy.id);
+    setSelectionIds([copy.id]);
     return copy;
-  }, []);
+  }, [setSelectionIds]);
 
   const alignLayer = useCallback(
     (id: string, align: LayerAlignMode) => {
@@ -1286,23 +1610,38 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const sc = (layer.scale ?? 100) / 100;
       const hw = (layer.w * sc) / 2;
       const hh = (layer.h * sc) / 2;
-      let patch: { x?: number; y?: number; rotation?: number } = {};
+      let nextX = layer.x;
+      let nextY = layer.y;
+      let resetRot = false;
 
-      if (align === 'left') patch = { x: Math.round(spec.safeSide + hw) };
-      else if (align === 'center-h') patch = { x: spec.width / 2 };
-      else if (align === 'right') patch = { x: Math.round(spec.width - spec.safeSide - hw) };
-      else if (align === 'top') patch = { y: Math.round(spec.safeTop + hh) };
-      else if (align === 'center-v') patch = { y: spec.height / 2 };
-      else if (align === 'bottom') patch = { y: Math.round(spec.height - spec.safeBottom - hh) };
-      else if (align === 'center-both') patch = { x: spec.width / 2, y: spec.height / 2 };
-      else if (align === 'reset-rotation') patch = { rotation: 0 };
+      if (align === 'left') nextX = Math.round(spec.safeSide + hw);
+      else if (align === 'center-h') nextX = spec.width / 2;
+      else if (align === 'right') nextX = Math.round(spec.width - spec.safeSide - hw);
+      else if (align === 'top') nextY = Math.round(spec.safeTop + hh);
+      else if (align === 'center-v') nextY = spec.height / 2;
+      else if (align === 'bottom') nextY = Math.round(spec.height - spec.safeBottom - hh);
+      else if (align === 'center-both') {
+        nextX = spec.width / 2;
+        nextY = spec.height / 2;
+      } else if (align === 'reset-rotation') {
+        resetRot = true;
+      }
+
+      const dx = nextX - layer.x;
+      const dy = nextY - layer.y;
+      const selIds = stateRef.current.selectedLayerIds;
+      const targetSet = new Set(selIds.includes(id) ? selIds : [id]);
 
       setStories((prev) => {
         const next: StoryDoc[] = prev.map((st) =>
           st.id === stateRef.current.currentStoryId
             ? {
                 ...st,
-                layers: st.layers.map((l) => (l.id === id ? ({ ...l, ...patch } as StudioLayer) : l)),
+                layers: st.layers.map((l) => {
+                  if (!targetSet.has(l.id) || l.locked || l.type === 'brush') return l;
+                  if (resetRot) return { ...l, rotation: 0 } as StudioLayer;
+                  return { ...l, x: l.x + dx, y: l.y + dy } as StudioLayer;
+                }),
               }
             : st
         );
@@ -1371,10 +1710,118 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushSnapshot(next, cur.id, null);
         return next;
       });
-      setSelectedLayerId(null);
+      setSelectionIds([]);
       showToast('Modelo aplicado — todos os elementos são editáveis');
     },
-    [demoPhotos, pushSnapshot, showToast]
+    [demoPhotos, pushSnapshot, setSelectionIds, showToast]
+  );
+
+  const applySequencePack = useCallback(
+    (packId: SequencePackId) => {
+      const built = buildSequencePack(packId, demoPhotos, stateRef.current.brand);
+      if (!built.stories.length) return;
+      setCanvasFormat(built.format);
+      setStories(built.stories);
+      setCurrentStoryId(built.stories[0].id);
+      setSelectionIds([]);
+      setActiveGridCellIdx(null);
+      pushSnapshot(built.stories, built.stories[0].id, null);
+      const spec = getCanvasFormatSpec(built.format);
+      showToast(`Sequência completa aplicada (${built.stories.length} slides · ${spec.shortLabel})!`);
+    },
+    [demoPhotos, pushSnapshot, setSelectionIds, showToast]
+  );
+
+  const applyCarouselAutoBadges = useCallback(
+    (mode: 'both' | 'numbers' | 'arrows' | 'clear') => {
+      const list = stateRef.current.stories;
+      if (!list.length) return;
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
+      const br = stateRef.current.brand;
+      const primary = br.colors[0] || '#845EF7';
+      const secondary = br.colors[1] || '#FF6B8B';
+      const total = list.length;
+
+      setStories((prev) => {
+        const next: StoryDoc[] = prev.map((st, idx) => {
+          const cleaned = st.layers.filter(
+            (l) => !(l.type === 'shape' && (l.autoRole === 'slide-number' || l.autoRole === 'swipe-arrow'))
+          );
+          if (mode === 'clear') {
+            return { ...st, layers: cleaned };
+          }
+          const added: ShapeLayer[] = [];
+          const numStr = `${String(idx + 1).padStart(2, '0')}/${String(total).padStart(2, '0')}`;
+          if (mode === 'both' || mode === 'numbers') {
+            added.push({
+              id: `auto_num_${st.id}_${Date.now()}`,
+              type: 'shape',
+              shapeKind: 'badge',
+              autoRole: 'slide-number',
+              name: `Slide ${numStr}`,
+              x: Math.round(spec.width - spec.safeSide - 84),
+              y: Math.round(spec.safeTop + 42),
+              w: 152,
+              h: 58,
+              scale: 100,
+              rotation: 0,
+              opacity: 94,
+              blend: 'source-over',
+              shadowPreset: 'soft',
+              shadowBlur: 12,
+              visible: true,
+              locked: false,
+              fillMode: 'solid',
+              fillColor: 'rgba(15,23,42,0.72)',
+              fillColor2: primary,
+              strokeColor: 'rgba(255,255,255,0.45)',
+              strokeWidth: 2,
+              radius: 29,
+              labelText: numStr,
+              labelColor: '#FFFFFF',
+            });
+          }
+          if ((mode === 'both' || mode === 'arrows') && idx < total - 1) {
+            added.push({
+              id: `auto_swipe_${st.id}_${Date.now()}`,
+              type: 'shape',
+              shapeKind: 'swipe-tag',
+              autoRole: 'swipe-arrow',
+              name: 'Arraste pro lado →',
+              x: Math.round(spec.width - spec.safeSide - 128),
+              y: Math.round(spec.height - spec.safeBottom - 44),
+              w: 244,
+              h: 58,
+              scale: 100,
+              rotation: 0,
+              opacity: 96,
+              blend: 'source-over',
+              shadowPreset: 'float',
+              shadowBlur: 16,
+              visible: true,
+              locked: false,
+              fillMode: 'gradient',
+              fillColor: primary,
+              fillColor2: secondary,
+              strokeColor: '#FFFFFF',
+              strokeWidth: 0,
+              radius: 29,
+              labelText: 'ARRASTE',
+              labelColor: '#FFFFFF',
+            });
+          }
+          return { ...st, layers: [...cleaned, ...added] };
+        });
+        pushSnapshot(next, stateRef.current.currentStoryId, stateRef.current.selectedLayerId);
+        return next;
+      });
+
+      if (mode === 'clear') showToast('Numeração e setas automáticas removidas.');
+      else if (mode === 'numbers') showToast(`Numeração automática (01/${String(total).padStart(2, '0')}) aplicada!`);
+      else if (mode === 'arrows') showToast('Setas "ARRASTE →" aplicadas nos slides!');
+      else showToast(`Numeração 01/${String(total).padStart(2, '0')} + setas "ARRASTE →" aplicadas em todos os slides!`);
+    },
+    [pushSnapshot, showToast]
   );
 
   const saveCurrentAsTemplate = useCallback(
@@ -1428,10 +1875,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         pushSnapshot(next, curId, null);
         return next;
       });
-      setSelectedLayerId(null);
+      setSelectionIds([]);
       showToast(`Template "${tpl.name}" aplicado`);
     },
-    [pushSnapshot, showToast]
+    [pushSnapshot, setSelectionIds, showToast]
   );
 
   const deleteUserTemplate = useCallback(
@@ -1505,6 +1952,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBrush((prev) => ({ ...prev, ...patch }));
   }, []);
 
+  const updateCaptionData = useCallback((patch: Partial<ProjectCaptionData>) => {
+    setCaptionData((prev) => ({ ...prev, ...patch }));
+  }, []);
+
   const applySampledColor = useCallback(
     (hex: string) => {
       setLastSampledColor(hex);
@@ -1513,6 +1964,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (sel && (sel.type === 'sticker' || sel.type === 'widget')) {
         updateLayer(sel.id, (l) => ({ ...l, color: hex } as StudioLayer), true);
         showToast(`Cor ${hex} aplicada à camada "${sel.name}"`);
+      } else if (sel && sel.type === 'shape') {
+        updateLayer(sel.id, (l) => (l.type === 'shape' ? { ...l, fillColor: hex } : l), true);
+        showToast(`Cor ${hex} aplicada à forma "${sel.name}"`);
       } else {
         setBrush((prev) => ({ ...prev, color: hex }));
         showToast(`Cor ${hex} capturada (aplicada ao Pincel)`);
@@ -1528,6 +1982,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       activeProjectId: stateRef.current.activeProjectId,
       canvasFormat: stateRef.current.canvasFormat,
       audio: stateRef.current.projectAudio,
+      captionData: stateRef.current.captionData,
       stories: stateRef.current.stories,
       currentStoryId: stateRef.current.currentStoryId,
       brand: stateRef.current.brand,
@@ -1730,10 +2185,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const assetsMap = assetStore.exportAssetsMap(ids);
     const payload = {
       app: 'StoryLab Studio Pro',
-      version: '3.1',
+      version: '3.2',
       exportedAt: new Date().toISOString(),
       canvasFormat: stateRef.current.canvasFormat,
       audio: stateRef.current.projectAudio,
+      captionData: stateRef.current.captionData,
       stories: stateRef.current.stories,
       brand: stateRef.current.brand,
       stickers,
@@ -1765,12 +2221,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const restoredBrand: BrandKit = { ...DEFAULT_BRAND, ...(data.brand || {}) };
         const restoredFormat: CanvasFormatId = data.canvasFormat || 'story-9-16';
         const restoredAudio: ProjectAudioConfig | null = data.audio || null;
+        const restoredCaption: ProjectCaptionData = { ...DEFAULT_CAPTION, ...(data.captionData || {}) };
         setBrand(restoredBrand);
         setCanvasFormat(restoredFormat);
         setProjectAudio(restoredAudio);
+        setCaptionData(restoredCaption);
         setStories(data.stories);
         setCurrentStoryId(data.stories[0].id);
-        setSelectedLayerId(null);
+        setSelectionIds([]);
 
         if (Array.isArray(data.stickers)) {
           for (const st of data.stickers as SavedSticker[]) await saveStickerDB(st);
@@ -1787,6 +2245,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           activeProjectId: stateRef.current.activeProjectId,
           canvasFormat: restoredFormat,
           audio: restoredAudio,
+          captionData: restoredCaption,
           stories: data.stories,
           currentStoryId: data.stories[0].id,
           brand: restoredBrand,
@@ -1798,7 +2257,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Não foi possível ler o arquivo JSON.');
       }
     },
-    [pushSnapshot, showToast]
+    [pushSnapshot, setSelectionIds, showToast]
   );
 
   const extractPaletteFromCurrentStory = useCallback(() => {
@@ -2003,6 +2462,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               color: primary,
             };
           }
+          if (l.type === 'shape') {
+            return {
+              ...l,
+              fillColor: primary,
+              fillColor2: secondary,
+            };
+          }
           if (l.type === 'image' && (l.borderWidth ?? 0) > 0) {
             return {
               ...l,
@@ -2079,6 +2545,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         style.imageRadius = layer.radius;
         style.borderWidth = layer.borderWidth;
         style.borderColor = layer.borderColor;
+      } else if (layer.type === 'shape') {
+        style.shapeFillMode = layer.fillMode;
+        style.shapeFillColor = layer.fillColor;
+        style.shapeFillColor2 = layer.fillColor2;
+        style.shapeStrokeColor = layer.strokeColor;
+        style.shapeStrokeWidth = layer.strokeWidth;
+        style.shapeRadius = layer.radius;
       }
       setCopiedLayerStyle(style);
       showToast(`Estilo de "${layer.name}" copiado!`);
@@ -2137,6 +2610,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               radius: copiedLayerStyle.imageRadius ?? l.radius,
               borderWidth: copiedLayerStyle.borderWidth ?? l.borderWidth,
               borderColor: copiedLayerStyle.borderColor ?? l.borderColor,
+            };
+          }
+          if (l.type === 'shape' && copiedLayerStyle.sourceType === 'shape') {
+            return {
+              ...l,
+              ...common,
+              fillMode: copiedLayerStyle.shapeFillMode ?? l.fillMode,
+              fillColor: copiedLayerStyle.shapeFillColor ?? l.fillColor,
+              fillColor2: copiedLayerStyle.shapeFillColor2 ?? l.fillColor2,
+              strokeColor: copiedLayerStyle.shapeStrokeColor ?? l.strokeColor,
+              strokeWidth: copiedLayerStyle.shapeStrokeWidth ?? l.strokeWidth,
+              radius: copiedLayerStyle.shapeRadius ?? l.radius,
             };
           }
           return { ...l, ...common } as StudioLayer;
@@ -2223,6 +2708,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       brand: br,
       canvasFormat: fmt,
       projectAudio: aud,
+      captionData: cap,
     } = stateRef.current;
     if (!curPid) return;
     const existing = list.find((p) => p.id === curPid);
@@ -2231,6 +2717,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ...existing,
       canvasFormat: fmt,
       audio: aud ? clone(aud) : null,
+      captionData: clone(cap),
       stories: clone(st),
       currentStoryId: curSid,
       brand: clone(br),
@@ -2256,6 +2743,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         name,
         canvasFormat: 'story-9-16',
         audio: null,
+        captionData: { ...DEFAULT_CAPTION },
         stories: [built],
         currentStoryId: built.id,
         brand: clone(stateRef.current.brand),
@@ -2267,16 +2755,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveProjectId(newProj.id);
       setCanvasFormat('story-9-16');
       setProjectAudio(null);
+      setCaptionData({ ...DEFAULT_CAPTION });
       setStories(clone(newProj.stories));
       setCurrentStoryId(newProj.currentStoryId);
-      setSelectedLayerId(null);
+      setSelectionIds([]);
       setActiveGridCellIdx(null);
       historyRef.current = [];
       historyIdxRef.current = -1;
       pushSnapshot(newProj.stories, newProj.currentStoryId, null);
       showToast(`Projeto "${name}" criado!`);
     },
-    [demoPhotos, flushActiveProjectSnapshot, pushSnapshot, showToast]
+    [demoPhotos, flushActiveProjectSnapshot, pushSnapshot, setSelectionIds, showToast]
   );
 
   const switchProject = useCallback(
@@ -2294,10 +2783,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveProjectId(target.id);
       setCanvasFormat(target.canvasFormat || 'story-9-16');
       setProjectAudio(target.audio ? clone(target.audio) : null);
+      setCaptionData({ ...DEFAULT_CAPTION, ...(target.captionData || {}) });
       setStories(restoredStories);
       setCurrentStoryId(restoredCurrentId);
       setBrand(restoredBrand);
-      setSelectedLayerId(null);
+      setSelectionIds([]);
       setActiveGridCellIdx(null);
       setIsPlayingAnim(false);
       setScrubTimeSec(null);
@@ -2307,7 +2797,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setAssetRevision((v) => v + 1);
       showToast(`Projeto "${target.name}" aberto!`);
     },
-    [flushActiveProjectSnapshot, pushSnapshot, showToast]
+    [flushActiveProjectSnapshot, pushSnapshot, setSelectionIds, showToast]
   );
 
   const duplicateProject = useCallback(
@@ -2360,17 +2850,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setActiveProjectId(next.id);
         setCanvasFormat(next.canvasFormat || 'story-9-16');
         setProjectAudio(next.audio ? clone(next.audio) : null);
+        setCaptionData({ ...DEFAULT_CAPTION, ...(next.captionData || {}) });
         setStories(clone(next.stories));
         setCurrentStoryId(next.currentStoryId);
         setBrand({ ...DEFAULT_BRAND, ...(next.brand || {}) });
-        setSelectedLayerId(null);
+        setSelectionIds([]);
         historyRef.current = [];
         historyIdxRef.current = -1;
         pushSnapshot(next.stories, next.currentStoryId, null);
       }
       showToast('Projeto excluído.');
     },
-    [pushSnapshot, showToast]
+    [pushSnapshot, setSelectionIds, showToast]
   );
 
   // ==================== MAGIC BACKGROUND REMOVER APPLY ====================
@@ -2454,6 +2945,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     currentStory,
     currentStoryId,
     selectedLayerId,
+    selectedLayerIds,
     selectedLayer,
     activeGridCellIdx,
     setActiveGridCellIdx,
@@ -2465,6 +2957,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setBypassFilters,
     storyPreviewOpen,
     setStoryPreviewOpen,
+    panoramaMode,
+    setPanoramaMode,
+    feedPlannerOpen,
+    setFeedPlannerOpen,
+    captionData,
+    updateCaptionData,
     zoom,
     setZoom,
     activeTab,
@@ -2539,10 +3037,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     deleteStory,
     updateCurrentStory,
     selectLayer,
+    groupSelectedLayers,
+    ungroupSelectedLayers,
+    moveLayersPositions,
     updateLayer,
     addImageLayer,
     addGridLayer,
     addWidgetLayer,
+    addShapeLayer,
     addStickerTextLayer,
     addBrushLayer,
     deleteLayer,
@@ -2553,6 +3055,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     reorderLayer,
     clearBrushLayers,
     applyBuiltInTemplate,
+    applySequencePack,
+    applyCarouselAutoBadges,
     saveCurrentAsTemplate,
     applyUserTemplate,
     deleteUserTemplate,

@@ -7,6 +7,7 @@ import {
   FolderArchive,
   FolderKanban,
   GalleryHorizontalEnd,
+  Grid3x3,
   Layers,
   LayoutGrid,
   Pencil,
@@ -18,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useStudio } from '../store/useStudioStore';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   onOpenMobileLayers: () => void;
@@ -42,6 +44,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
     exportMultiFormatZip,
     canvasFormatSpec,
     setStoryPreviewOpen,
+    setFeedPlannerOpen,
     activeProjectName,
     setProjectsModalOpen,
   } = useStudio();
@@ -251,13 +254,25 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
 
         <button
           type="button"
+          onClick={() => setFeedPlannerOpen(true)}
+          title="Prévia da grade Feed 3×3 do Instagram e Bloco de Legenda + Hashtags"
+          className="px-2.5 sm:px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-100 flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+        >
+          <Grid3x3 className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="hidden lg:inline">Feed 3×3</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setStoryPreviewOpen(true)}
           title="Prévia em tela cheia estilo Instagram Stories (P)"
           className="px-2.5 sm:px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-100 flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
         >
           <Smartphone className="w-3.5 h-3.5 text-[#845EF7]" />
-          <span className="hidden lg:inline">Prévia IG</span>
+          <span className="hidden xl:inline">Prévia IG</span>
         </button>
+
+        <PWAInstallButton />
 
         <div className="relative hidden md:block" ref={packMenuRef}>
           <button

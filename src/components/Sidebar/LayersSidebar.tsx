@@ -13,6 +13,7 @@ import {
   EyeOff,
   Film,
   GripVertical,
+  Group,
   Image as ImageIcon,
   Layers,
   LayoutGrid,
@@ -21,16 +22,19 @@ import {
   PaintBucket,
   Pencil,
   Play,
+  Shapes,
   SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
   Type,
+  Ungroup,
   Unlock,
   X,
 } from 'lucide-react';
 import { useStudio } from '../../store/useStudioStore';
-import { BlendMode, ShadowPreset, StudioLayer, TextAnimationType } from '../../types/studio';
+import { BlendMode, ShadowPreset, ShapeFillMode, StudioLayer, TextAnimationType } from '../../types/studio';
+import { BrandSwatches } from '../Inspector/BrandSwatches';
 
 interface LayersSidebarProps {
   mobileOpen: boolean;
@@ -66,8 +70,11 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
     currentStory,
     brand,
     selectedLayerId,
+    selectedLayerIds,
     selectedLayer,
     selectLayer,
+    groupSelectedLayers,
+    ungroupSelectedLayers,
     updateLayer,
     deleteLayer,
     duplicateLayer,
@@ -104,6 +111,8 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
         return <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />;
       case 'sticker':
         return <Type className="w-3.5 h-3.5 text-sky-400 shrink-0" />;
+      case 'shape':
+        return <Shapes className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
       case 'brush':
         return <Paintbrush className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
     }
@@ -142,15 +151,46 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
           </button>
         </div>
 
-        {/* Layers Stack (Drag-and-drop enabled) */}
+        {/* Multi-Selection / Group Action Bar */}
+        {(selectedLayerIds.length >= 2 || selectedLayer?.groupId) && (
+          <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-[11px]">
+            <span className="font-semibold text-emerald-200 truncate">
+              {selectedLayer?.groupId
+                ? `Grupo (${selectedLayerIds.length})`
+                : `${selectedLayerIds.length} selecionadas`}
+            </span>
+            {selectedLayer?.groupId ? (
+              <button
+                type="button"
+                onClick={ungroupSelectedLayers}
+                className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-200 font-bold flex items-center gap-1 shrink-0 transition"
+                title="Desagrupar camadas (Ctrl+Shift+G)"
+              >
+                <Ungroup className="w-3 h-3" /> Desagrupar
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={groupSelectedLayers}
+                className="px-2 py-0.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold flex items-center gap-1 shrink-0 transition"
+                title="Agrupar camadas (Ctrl+G)"
+              >
+                <Group className="w-3 h-3" /> Agrupar
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Layers Stack (Drag-and-drop + Shift-click multi-select enabled) */}
         <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-0.5">
           {reversedLayers.length === 0 ? (
             <div className="py-6 px-3 rounded-xl bg-[#090D18]/70 border border-white/5 text-center text-xs text-slate-400">
-              Nenhuma camada ainda. Adicione fotos, textos, widgets ou escolha um modelo.
+              Nenhuma camada ainda. Adicione fotos, textos, formas, widgets ou escolha um modelo.
             </div>
           ) : (
             reversedLayers.map((layer) => {
-              const isSelected = layer.id === selectedLayerId;
+              const isPrimary = layer.id === selectedLayerId;
+              const isSelected = selectedLayerIds.includes(layer.id);
               return (
                 <div
                   key={layer.id}
@@ -163,10 +203,13 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
                     }
                     setDragLayerId(null);
                   }}
-                  onClick={() => selectLayer(layer.id)}
+                  onClick={(e) => selectLayer(layer.id, { additive: e.shiftKey })}
+                  title="Clique para selecionar · Shift+Clique para selecionar várias e agrupar"
                   className={`px-2 py-2 rounded-xl border text-xs flex items-center justify-between gap-1.5 cursor-pointer transition ${
-                    isSelected
+                    isPrimary
                       ? 'bg-[#845EF7]/20 border-[#845EF7] text-white'
+                      : isSelected
+                      ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-100'
                       : 'bg-[#0B1020]/80 border-white/5 text-slate-300 hover:bg-slate-800/80'
                   }`}
                 >
@@ -176,6 +219,11 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
                     <span className={`truncate font-medium ${!layer.visible ? 'opacity-45 line-through' : ''}`}>
                       {layer.name}
                     </span>
+                    {layer.groupId && (
+                      <span title="Camada agrupada">
+                        <Group className="w-3 h-3 text-emerald-400 shrink-0" />
+                      </span>
+                    )}
                     {layer.animation && layer.animation.type !== 'none' && (
                       <Play className="w-3 h-3 text-[#FF6B8B] fill-current shrink-0" />
                     )}
@@ -270,9 +318,10 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
               </div>
             </div>
 
-            {/* Quick Content Edit Button for Text / Widget / Polaroid */}
+            {/* Quick Content Edit Button for Text / Widget / Shape / Polaroid */}
             {(selectedLayer.type === 'sticker' ||
               selectedLayer.type === 'widget' ||
+              selectedLayer.type === 'shape' ||
               (selectedLayer.type === 'image' && selectedLayer.shape === 'polaroid')) && (
               <button
                 type="button"
@@ -282,6 +331,241 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
                 <Pencil className="w-3.5 h-3.5" />
                 Editar Conteúdo da Camada
               </button>
+            )}
+
+            {/* Vector Shape Properties Card */}
+            {selectedLayer.type === 'shape' && (
+              <div className="p-2.5 rounded-xl bg-[#090D18] border border-emerald-400/30 space-y-2.5 text-xs">
+                <span className="font-bold text-emerald-300 flex items-center gap-1.5">
+                  <Shapes className="w-3.5 h-3.5" /> Forma Vetorial Editável
+                </span>
+
+                {/* Fill Mode */}
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'solid', label: 'Sólido' },
+                      { id: 'gradient', label: 'Degradê' },
+                      { id: 'outline', label: 'Contorno' },
+                    ] as Array<{ id: ShapeFillMode; label: string }>
+                  ).map((fm) => (
+                    <button
+                      key={fm.id}
+                      type="button"
+                      onClick={() =>
+                        updateLayer(
+                          selectedLayer.id,
+                          (l) =>
+                            l.type === 'shape'
+                              ? {
+                                  ...l,
+                                  fillMode: fm.id,
+                                  strokeWidth: fm.id === 'outline' ? Math.max(4, l.strokeWidth) : l.strokeWidth,
+                                }
+                              : l,
+                          true
+                        )
+                      }
+                      className={`py-1 rounded-lg text-[10.5px] font-semibold transition ${
+                        selectedLayer.fillMode === fm.id
+                          ? 'bg-[#845EF7] text-white'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {fm.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Fill Colors */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-400 text-[11px]">Cor Principal</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={selectedLayer.fillColor.startsWith('#') ? selectedLayer.fillColor : '#845EF7'}
+                        onChange={(e) =>
+                          updateLayer(selectedLayer.id, (l) =>
+                            l.type === 'shape' ? { ...l, fillColor: e.target.value } : l
+                          )
+                        }
+                        onBlur={commitHistory}
+                        className="w-6 h-6 bg-transparent cursor-pointer"
+                      />
+                      {selectedLayer.fillMode === 'gradient' && (
+                        <input
+                          type="color"
+                          value={selectedLayer.fillColor2?.startsWith('#') ? selectedLayer.fillColor2 : '#FF6B8B'}
+                          onChange={(e) =>
+                            updateLayer(selectedLayer.id, (l) =>
+                              l.type === 'shape' ? { ...l, fillColor2: e.target.value } : l
+                            )
+                          }
+                          onBlur={commitHistory}
+                          className="w-6 h-6 bg-transparent cursor-pointer"
+                          title="Cor 2 do degradê"
+                        />
+                      )}
+                    </div>
+                  </div>
+                  <BrandSwatches
+                    activeColor={selectedLayer.fillColor}
+                    onPick={(hex) =>
+                      updateLayer(
+                        selectedLayer.id,
+                        (l) => (l.type === 'shape' ? { ...l, fillColor: hex } : l),
+                        true
+                      )
+                    }
+                  />
+                </div>
+
+                {/* Inner Label Text */}
+                {selectedLayer.shapeKind !== 'line' && selectedLayer.shapeKind !== 'arrow' && (
+                  <div className="space-y-1">
+                    <label className="text-slate-400 text-[10.5px] block">Texto Interno (opcional)</label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={selectedLayer.labelText || ''}
+                        onChange={(e) =>
+                          updateLayer(selectedLayer.id, (l) =>
+                            l.type === 'shape' ? { ...l, labelText: e.target.value } : l
+                          )
+                        }
+                        onBlur={commitHistory}
+                        placeholder="Ex: DICA 01, ARRASTE..."
+                        className="flex-1 bg-[#131A2E] border border-white/10 rounded-lg px-2 py-1 text-[11px] text-white outline-none focus:border-[#845EF7]"
+                      />
+                      <input
+                        type="color"
+                        value={selectedLayer.labelColor || '#FFFFFF'}
+                        onChange={(e) =>
+                          updateLayer(selectedLayer.id, (l) =>
+                            l.type === 'shape' ? { ...l, labelColor: e.target.value } : l
+                          )
+                        }
+                        onBlur={commitHistory}
+                        className="w-6 h-6 bg-transparent cursor-pointer shrink-0"
+                        title="Cor do texto"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Stroke & Dashed */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-400">
+                    <span>Contorno / Espessura</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={selectedLayer.strokeColor.startsWith('#') ? selectedLayer.strokeColor : '#FFFFFF'}
+                        onChange={(e) =>
+                          updateLayer(selectedLayer.id, (l) =>
+                            l.type === 'shape' ? { ...l, strokeColor: e.target.value } : l
+                          )
+                        }
+                        onBlur={commitHistory}
+                        className="w-5 h-5 bg-transparent cursor-pointer"
+                      />
+                      <span className="font-mono text-slate-200">{selectedLayer.strokeWidth}px</span>
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={24}
+                    value={selectedLayer.strokeWidth}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) =>
+                        l.type === 'shape' ? { ...l, strokeWidth: Number(e.target.value) } : l
+                      )
+                    }
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                  <label className="flex items-center gap-2 text-[10.5px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedLayer.dashed)}
+                      onChange={(e) =>
+                        updateLayer(
+                          selectedLayer.id,
+                          (l) => (l.type === 'shape' ? { ...l, dashed: e.target.checked } : l),
+                          true
+                        )
+                      }
+                      className="accent-[#845EF7]"
+                    />
+                    Linha tracejada
+                  </label>
+                </div>
+
+                {/* Width, Height & Radius */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+                      <span>Largura</span>
+                      <span className="font-mono text-slate-200">{selectedLayer.w}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={60}
+                      max={1020}
+                      step={10}
+                      value={selectedLayer.w}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) => ({ ...l, w: Number(e.target.value) }))
+                      }
+                      onMouseUp={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+                      <span>Altura</span>
+                      <span className="font-mono text-slate-200">{selectedLayer.h}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={24}
+                      max={1020}
+                      step={10}
+                      value={selectedLayer.h}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) => ({ ...l, h: Number(e.target.value) }))
+                      }
+                      onMouseUp={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                </div>
+
+                {selectedLayer.shapeKind === 'rect' && (
+                  <div>
+                    <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
+                      <span>Cantos Arredondados</span>
+                      <span className="font-mono text-slate-200">{selectedLayer.radius}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={120}
+                      value={selectedLayer.radius}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) =>
+                          l.type === 'shape' ? { ...l, radius: Number(e.target.value) } : l
+                        )
+                      }
+                      onMouseUp={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                )}
+              </div>
             )}
 
             {/* Copy / Paste Layer Style */}

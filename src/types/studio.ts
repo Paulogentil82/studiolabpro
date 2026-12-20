@@ -171,9 +171,22 @@ export type LightLeakStyle = 'warm' | 'prism' | 'rose' | 'vintage';
 
 export type GridPreset = '2-split-v' | '2-split-h' | '3-editorial' | '4-quad';
 
+export type VectorShapeKind =
+  | 'rect'
+  | 'circle'
+  | 'pill'
+  | 'line'
+  | 'arrow'
+  | 'star'
+  | 'badge'
+  | 'swipe-tag';
+
+export type ShapeFillMode = 'solid' | 'gradient' | 'outline';
+
 export interface BaseLayer {
   id: string;
   name: string;
+  groupId?: string;
   x: number;
   y: number;
   w: number;
@@ -283,12 +296,28 @@ export interface BrushLayer extends BaseLayer {
   glyphs: BrushGlyph[];
 }
 
+export interface ShapeLayer extends BaseLayer {
+  type: 'shape';
+  shapeKind: VectorShapeKind;
+  fillMode: ShapeFillMode;
+  fillColor: string;
+  fillColor2?: string;
+  strokeColor: string;
+  strokeWidth: number;
+  radius: number;
+  dashed?: boolean;
+  labelText?: string;
+  labelColor?: string;
+  autoRole?: 'slide-number' | 'swipe-arrow';
+}
+
 export type StudioLayer =
   | ImageLayer
   | GridLayer
   | WidgetLayer
   | StickerTextLayer
-  | BrushLayer;
+  | BrushLayer
+  | ShapeLayer;
 
 export interface StoryFilterConfig {
   preset: string;
@@ -361,11 +390,18 @@ export interface StoryDoc {
   effects: StoryEffectsConfig;
 }
 
+export interface ProjectCaptionData {
+  caption: string;
+  hashtags: string;
+  bio?: string;
+}
+
 export interface ProjectRecord {
   id: string;
   name: string;
   canvasFormat?: CanvasFormatId;
   audio?: ProjectAudioConfig | null;
+  captionData?: ProjectCaptionData;
   stories: StoryDoc[];
   currentStoryId: string;
   brand: BrandKit;
@@ -412,6 +448,13 @@ export interface CopiedLayerStyle {
   imageRadius?: number;
   borderWidth?: number;
   borderColor?: string;
+  // Shape-specific
+  shapeFillMode?: ShapeFillMode;
+  shapeFillColor?: string;
+  shapeFillColor2?: string;
+  shapeStrokeColor?: string;
+  shapeStrokeWidth?: number;
+  shapeRadius?: number;
 }
 
 export interface CopiedStoryStyle {

@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { CanvasStage } from './components/CanvasStage/CanvasStage';
+import { FeedPlannerModal } from './components/FeedPlannerModal';
 import { RightInspector } from './components/Inspector/RightInspector';
 import { MagicCutoutModal } from './components/MagicCutoutModal';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { ProjectsModal } from './components/ProjectsModal';
 import { QuickEditModal } from './components/QuickEditModal';
 import { StoryPreviewModal } from './components/StoryPreviewModal';
@@ -39,7 +41,9 @@ const StudioWorkspace: React.FC = () => {
       <QuickEditModal />
       <StoryPreviewModal />
       <ProjectsModal />
+      <FeedPlannerModal />
       <MagicCutoutModal />
+      <OfflineIndicator />
 
       {/* Non-blocking Toast */}
       <div

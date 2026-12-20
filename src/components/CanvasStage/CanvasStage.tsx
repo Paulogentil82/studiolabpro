@@ -11,10 +11,14 @@ import {
   ClipboardCopy,
   ClipboardPaste,
   Clock,
+  Columns2,
   Copy,
   Crosshair,
   Download,
   Film,
+  GalleryHorizontalEnd,
+  Group,
+  Hash,
   Keyboard,
   Lock,
   Magnet,
@@ -26,12 +30,14 @@ import {
   Pencil,
   Pipette,
   Play,
+  Plus,
   RotateCcw,
   Shield,
   Signature,
   Smartphone,
   Square,
   Trash2,
+  Ungroup,
   Unlock,
   Upload,
   Volume2,
@@ -47,13 +53,55 @@ import {
 } from '../../canvasEngine/renderer';
 import { LayerAlignMode, useStudio } from '../../store/useStudioStore';
 import {
+  BrandKit,
   BrushLayer,
   CANVAS_FORMATS,
+  CanvasFormatId,
+  CanvasFormatSpec,
   SnapGuides,
+  StoryDoc,
   StoryTransitionType,
   StudioLayer,
   ToolMode,
 } from '../../types/studio';
+
+interface PanoramaSlideCanvasProps {
+  story: StoryDoc;
+  brand: BrandKit;
+  canvasFormat: CanvasFormatId;
+  canvasFormatSpec: CanvasFormatSpec;
+  assetRevision: number;
+}
+
+const PanoramaSlideCanvas: React.FC<PanoramaSlideCanvasProps> = ({
+  story,
+  brand,
+  canvasFormat,
+  canvasFormatSpec,
+  assetRevision,
+}) => {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const c = ref.current;
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    const scale = 360 / canvasFormatSpec.width;
+    c.width = 360;
+    c.height = Math.round(canvasFormatSpec.height * scale);
+    ctx.save();
+    ctx.scale(scale, scale);
+    renderStoryCanvas(ctx, story, {
+      isExport: true,
+      brand,
+      canvasFormat,
+    });
+    ctx.restore();
+  }, [story, brand, canvasFormat, canvasFormatSpec, assetRevision]);
+
+  return <canvas ref={ref} className="w-full h-full block object-cover" />;
+};
 
 const EMPTY_GUIDES: SnapGuides = {
   vCenter: false,
@@ -74,9 +122,16 @@ export const CanvasStage: React.FC = () => {
   const {
     stories,
     currentStory,
+    currentStoryId,
+    selectStory,
+    addStory,
     selectedLayerId,
+    selectedLayerIds,
     selectedLayer,
     selectLayer,
+    groupSelectedLayers,
+    ungroupSelectedLayers,
+    moveLayersPositions,
     activeGridCellIdx,
     setActiveGridCellIdx,
     toolMode,
@@ -85,6 +140,10 @@ export const CanvasStage: React.FC = () => {
     setShowSafeZone,
     bypassFilters,
     setStoryPreviewOpen,
+    panoramaMode,
+    setPanoramaMode,
+    applyCarouselAutoBadges,
+    exportCarouselStripPng,
     zoom,
     setZoom,
     brand,
@@ -160,7 +219,8 @@ export const CanvasStage: React.FC = () => {
     type: 'drag' | 'resize' | 'rotate' | 'brush' | null;
     startPt: PointerCoord;
     origLayer: StudioLayer | null;
-  }>({ type: null, startPt: { x: 0, y: 0 }, origLayer: null });
+    origPeers: Array<{ id: string; x: number; y: number }>;
+  }>({ type: null, startPt: { x: 0, y: 0 }, origLayer: null, origPeers: [] });
 
   const lastTapRef = useRef<{ time: number; layerId: string | null }>({ time: 0, layerId: null });
 
@@ -172,6 +232,7 @@ export const CanvasStage: React.FC = () => {
     renderStoryCanvas(ctx, currentStory, {
       isExport: false,
       selectedLayerId: animTimeSec !== null ? null : toolMode === 'select' ? selectedLayerId : null,
+      selectedLayerIds: animTimeSec !== null ? [] : toolMode === 'select' ? selectedLayerIds : [],
       activeGridCellIdx,
       showSafeZone,
       guides: animTimeSec !== null ? EMPTY_GUIDES : guidesRef.current,
@@ -270,7 +331,7 @@ export const CanvasStage: React.FC = () => {
 
     // Brush draw or curved text brush mode
     if (toolMode === 'brush-draw' || toolMode === 'brush-text') {
-      actionRef.current = { type: 'brush', startPt: pt, origLayer: null };
+      actionRef.current = { type: 'brush', startPt: pt, origLayer: null, origPeers: [] };
       activeBrushRef.current = {
         id: `br_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         type: 'brush',
@@ -308,7 +369,7 @@ export const CanvasStage: React.FC = () => {
 
       // Top rotation handle
       if (Math.hypot(loc.x, loc.y - (-hh - 62)) < 42) {
-        actionRef.current = { type: 'rotate', startPt: pt, origLayer: { ...selectedLayer } };
+        actionRef.current = { type: 'rotate', startPt: pt, origLayer: { ...selectedLayer }, origPeers: [] };
         return;
       }
 
@@ -320,7 +381,7 @@ export const CanvasStage: React.FC = () => {
         [-hw, hh],
       ];
       if (corners.some(([cx, cy]) => Math.hypot(loc.x - cx, loc.y - cy) < 42)) {
-        actionRef.current = { type: 'resize', startPt: pt, origLayer: { ...selectedLayer } };
+        actionRef.current = { type: 'resize', startPt: pt, origLayer: { ...selectedLayer }, origPeers: [] };
         return;
       }
     }
@@ -339,7 +400,11 @@ export const CanvasStage: React.FC = () => {
     }
 
     if (hit) {
-      selectLayer(hit.id);
+      const isAdditive = e.shiftKey;
+      const alreadySelectedInMulti = !isAdditive && selectedLayerIds.includes(hit.id) && selectedLayerIds.length > 1;
+      if (!alreadySelectedInMulti) {
+        selectLayer(hit.id, { additive: isAdditive });
+      }
 
       // If hitting a Grid layer, detect which cell was clicked
       if (hit.type === 'grid') {
@@ -362,9 +427,14 @@ export const CanvasStage: React.FC = () => {
 
       // Double-tap / double-click detection -> Quick Edit
       const now = Date.now();
-      if (lastTapRef.current.layerId === hit.id && now - lastTapRef.current.time < 340) {
+      if (!isAdditive && lastTapRef.current.layerId === hit.id && now - lastTapRef.current.time < 340) {
         lastTapRef.current = { time: 0, layerId: null };
-        if (hit.type === 'sticker' || hit.type === 'widget' || (hit.type === 'image' && hit.shape === 'polaroid')) {
+        if (
+          hit.type === 'sticker' ||
+          hit.type === 'widget' ||
+          hit.type === 'shape' ||
+          (hit.type === 'image' && hit.shape === 'polaroid')
+        ) {
           setQuickEditLayerId(hit.id);
           return;
         }
@@ -376,18 +446,33 @@ export const CanvasStage: React.FC = () => {
         lastTapRef.current = { time: now, layerId: hit.id };
       }
 
-      if (!hit.locked) {
+      if (!hit.locked && !isAdditive) {
         if (e.altKey) {
           const cloned = cloneLayerForAltDrag(hit.id);
           if (cloned) {
-            actionRef.current = { type: 'drag', startPt: pt, origLayer: { ...cloned } };
+            actionRef.current = {
+              type: 'drag',
+              startPt: pt,
+              origLayer: { ...cloned },
+              origPeers: [{ id: cloned.id, x: cloned.x, y: cloned.y }],
+            };
             showToast('Cópia criada (Alt + Arrastar)');
           }
         } else {
-          actionRef.current = { type: 'drag', startPt: pt, origLayer: { ...hit } };
+          // Gather all layers that should move together (group members or active multi-selection)
+          let dragIds: string[] = [hit.id];
+          if (alreadySelectedInMulti) {
+            dragIds = [...selectedLayerIds];
+          } else if (hit.groupId) {
+            dragIds = currentStory.layers.filter((l) => l.groupId === hit!.groupId).map((l) => l.id);
+          }
+          const origPeers = currentStory.layers
+            .filter((l) => dragIds.includes(l.id) && !l.locked && l.type !== 'brush')
+            .map((l) => ({ id: l.id, x: l.x, y: l.y }));
+          actionRef.current = { type: 'drag', startPt: pt, origLayer: { ...hit }, origPeers };
         }
       }
-    } else {
+    } else if (!e.shiftKey) {
       selectLayer(null);
       setActiveGridCellIdx(null);
       setShowAlignTray(false);
@@ -512,7 +597,15 @@ export const CanvasStage: React.FC = () => {
       snap.label = labels.join(' · ');
       guidesRef.current = snap;
       setGuides(snap);
-      updateLayer(orig.id, (l) => ({ ...l, x: Math.round(nx), y: Math.round(ny) }));
+      const finalX = Math.round(nx);
+      const finalY = Math.round(ny);
+      const dx = finalX - orig.x;
+      const dy = finalY - orig.y;
+      if (act.origPeers.length > 1) {
+        moveLayersPositions(act.origPeers.map((p) => ({ id: p.id, x: p.x + dx, y: p.y + dy })));
+      } else {
+        updateLayer(orig.id, (l) => ({ ...l, x: finalX, y: finalY }));
+      }
     } else if (act.type === 'resize') {
       const d0 = Math.max(20, Math.hypot(act.startPt.x - orig.x, act.startPt.y - orig.y));
       const d1 = Math.max(20, Math.hypot(pt.x - orig.x, pt.y - orig.y));
@@ -552,7 +645,7 @@ export const CanvasStage: React.FC = () => {
       commitHistory();
     }
 
-    actionRef.current = { type: null, startPt: { x: 0, y: 0 }, origLayer: null };
+    actionRef.current = { type: null, startPt: { x: 0, y: 0 }, origLayer: null, origPeers: [] };
     guidesRef.current = EMPTY_GUIDES;
     setGuides(EMPTY_GUIDES);
     drawNow();
@@ -687,7 +780,7 @@ export const CanvasStage: React.FC = () => {
         </button>
       </div>
 
-      {/* Quick Multi-Format Switcher Strip (with Magic Resize) */}
+      {/* Quick Multi-Format Switcher Strip (with Magic Resize) + Panorama Carousel Mode */}
       <div className="flex items-center justify-center gap-1.5 flex-wrap max-w-full shrink-0">
         <div className="studio-panel rounded-full px-1 py-0.5 flex items-center gap-0.5 border border-white/10 shadow-md">
           {CANVAS_FORMATS.map((fmt) => {
@@ -709,6 +802,24 @@ export const CanvasStage: React.FC = () => {
             );
           })}
         </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (isPlayingAnim) stopAnimations();
+            setPanoramaMode(!panoramaMode);
+          }}
+          title="Alternar Modo Panorama lado a lado para revisar e montar carrosséis contínuos"
+          className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold flex items-center gap-1 border transition whitespace-nowrap ${
+            panoramaMode
+              ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200 shadow'
+              : 'studio-panel border-white/10 text-slate-300 hover:text-white hover:bg-white/10'
+          }`}
+        >
+          <Columns2 className="w-3 h-3" />
+          <span>{panoramaMode ? 'Sair Panorama' : `Panorama (${stories.length})`}</span>
+        </button>
+
         <span className="hidden sm:inline text-[10px] font-mono tabular-nums text-slate-400">
           {canvasFormatSpec.width}×{canvasFormatSpec.height}
         </span>
@@ -745,6 +856,9 @@ export const CanvasStage: React.FC = () => {
             </button>
           </div>
           {[
+            ['Shift + Clique', 'Selecionar várias camadas'],
+            ['Ctrl + G', 'Agrupar selecionadas'],
+            ['Ctrl + Shift + G', 'Desagrupar camadas'],
             ['Alt + Arrastar', 'Clonar camada no local'],
             ['Ctrl + D', 'Duplicar camada'],
             ['Ctrl + Z / Y', 'Desfazer / Refazer'],
@@ -779,55 +893,162 @@ export const CanvasStage: React.FC = () => {
         </div>
       )}
 
-      {/* Responsive Multi-Format Stage */}
-      <div className="flex-1 w-full min-h-0 flex items-center justify-center px-2 overflow-hidden relative">
-        <div
-          className="relative rounded-2xl shadow-2xl border border-white/15 bg-[#0C101C] transition-all duration-200"
-          style={{
-            aspectRatio: `${canvasFormatSpec.width} / ${canvasFormatSpec.height}`,
-            height:
-              canvasFormatSpec.height >= 1600
-                ? 'min(100%, calc(100vh - 236px))'
-                : 'min(94%, calc(100vh - 252px))',
-            maxWidth: '100%',
-            transform: `scale(${zoom})`,
-          }}
-        >
-          <canvas
-            ref={canvasRef}
-            width={canvasFormatSpec.width}
-            height={canvasFormatSpec.height}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
-            className={`w-full h-full block rounded-2xl touch-none ${cursorClass}`}
-          />
-
-          {/* Live Reels Animation Playback Bar */}
-          {isPlayingAnim && (
-            <div className="absolute inset-x-3 bottom-3 px-3 py-2 rounded-xl bg-[#070A13]/85 backdrop-blur-md border border-white/15 flex items-center gap-2.5 pointer-events-auto">
-              <button
-                type="button"
-                onClick={stopAnimations}
-                className="w-6 h-6 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 flex items-center justify-center shrink-0 transition"
-                title="Parar prévia"
-              >
-                <Square className="w-3 h-3 fill-current" />
-              </button>
-              <div className="flex-1 h-1.5 rounded-full bg-white/15 overflow-hidden">
-                <div
-                  className="h-full accent-grad rounded-full"
-                  style={{ width: `${Math.min(100, (animProgress / Math.max(0.1, animTotalDuration)) * 100)}%` }}
-                />
-              </div>
-              <span className="text-[10.5px] font-mono tabular-nums text-slate-200 shrink-0">
-                {animProgress.toFixed(1)}s / {animTotalDuration.toFixed(1)}s
+      {/* Responsive Multi-Format Stage OR Panorama Side-by-Side Carousel Strip */}
+      {panoramaMode ? (
+        <div className="flex-1 w-full min-h-0 flex flex-col items-center justify-center gap-3 px-2 overflow-hidden">
+          {/* Panorama Action Bar */}
+          <div className="studio-panel rounded-2xl px-3 py-2 border border-emerald-400/30 flex items-center justify-between gap-2 flex-wrap max-w-full shadow-xl text-xs">
+            <div className="flex items-center gap-1.5">
+              <Columns2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="font-bold text-white">Modo Panorama Contínuo</span>
+              <span className="text-[11px] text-slate-400 hidden md:inline">
+                · Clique no slide para selecionar ou clique duas vezes para editar
               </span>
             </div>
-          )}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => applyCarouselAutoBadges('both')}
+                className="px-2.5 py-1 rounded-lg bg-[#845EF7]/25 hover:bg-[#845EF7]/40 border border-[#845EF7]/45 text-[11px] font-bold text-purple-100 flex items-center gap-1 transition"
+                title="Adicionar numeração 01/N e setas ARRASTE → em todos os slides"
+              >
+                <Hash className="w-3 h-3" /> 01/{String(stories.length).padStart(2, '0')} + Arraste →
+              </button>
+              <button
+                type="button"
+                onClick={() => applyCarouselAutoBadges('clear')}
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-300 transition"
+                title="Remover numeração e setas automáticas"
+              >
+                Limpar Selos
+              </button>
+              <button
+                type="button"
+                onClick={exportCarouselStripPng}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-[11px] font-bold text-emerald-200 flex items-center gap-1 transition"
+              >
+                <GalleryHorizontalEnd className="w-3 h-3" /> Baixar Faixa PNG
+              </button>
+            </div>
+          </div>
+
+          {/* Continuous Edge-to-Edge Scrollable Strip */}
+          <div className="w-full flex-1 min-h-0 overflow-x-auto overflow-y-hidden flex items-center px-3 py-2">
+            <div className="flex items-stretch mx-auto">
+              {stories.map((st, idx) => {
+                const isActive = st.id === currentStoryId;
+                return (
+                  <div
+                    key={st.id}
+                    onClick={() => selectStory(st.id)}
+                    onDoubleClick={() => {
+                      selectStory(st.id);
+                      setPanoramaMode(false);
+                    }}
+                    className={`relative shrink-0 cursor-pointer transition-all group border-y-2 ${
+                      idx === 0 ? 'rounded-l-2xl border-l-2' : 'border-l border-l-dashed border-l-white/25'
+                    } ${
+                      idx === stories.length - 1 ? 'rounded-r-2xl border-r-2' : ''
+                    } ${
+                      isActive
+                        ? 'border-[#845EF7] ring-2 ring-[#845EF7]/70 z-10'
+                        : 'border-white/15 hover:border-white/35'
+                    } overflow-hidden bg-[#0C101C] shadow-2xl`}
+                    style={{
+                      aspectRatio: `${canvasFormatSpec.width} / ${canvasFormatSpec.height}`,
+                      height: 'min(56vh, 420px)',
+                    }}
+                  >
+                    <PanoramaSlideCanvas
+                      story={st}
+                      brand={brand}
+                      canvasFormat={canvasFormat}
+                      canvasFormatSpec={canvasFormatSpec}
+                      assetRevision={assetRevision}
+                    />
+                    <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-sm border border-white/15 text-[10px] font-bold text-white flex items-center gap-1">
+                      <span className="font-mono text-[#FF6B8B]">{String(idx + 1).padStart(2, '0')}</span>
+                      <span className="max-w-[90px] truncate">{st.name}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectStory(st.id);
+                        setPanoramaMode(false);
+                      }}
+                      className="absolute bottom-2 right-2 px-2 py-1 rounded-lg bg-[#845EF7] text-white text-[10px] font-bold opacity-0 group-hover:opacity-100 transition shadow-lg"
+                    >
+                      Editar Slide
+                    </button>
+                  </div>
+                );
+              })}
+
+              {/* Add Slide Card at end of Panorama */}
+              <button
+                type="button"
+                onClick={addStory}
+                className="ml-3 shrink-0 w-24 rounded-2xl border-2 border-dashed border-white/15 hover:border-[#845EF7] bg-[#0B1020]/70 hover:bg-[#845EF7]/10 flex flex-col items-center justify-center gap-2 text-slate-400 hover:text-white transition"
+                style={{ height: 'min(56vh, 420px)' }}
+                title="Adicionar novo slide ao carrossel"
+              >
+                <Plus className="w-6 h-6 text-[#845EF7]" />
+                <span className="text-[11px] font-bold text-center px-2">Novo Slide</span>
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex-1 w-full min-h-0 flex items-center justify-center px-2 overflow-hidden relative">
+          <div
+            className="relative rounded-2xl shadow-2xl border border-white/15 bg-[#0C101C] transition-all duration-200"
+            style={{
+              aspectRatio: `${canvasFormatSpec.width} / ${canvasFormatSpec.height}`,
+              height:
+                canvasFormatSpec.height >= 1600
+                  ? 'min(100%, calc(100vh - 236px))'
+                  : 'min(94%, calc(100vh - 252px))',
+              maxWidth: '100%',
+              transform: `scale(${zoom})`,
+            }}
+          >
+            <canvas
+              ref={canvasRef}
+              width={canvasFormatSpec.width}
+              height={canvasFormatSpec.height}
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              className={`w-full h-full block rounded-2xl touch-none ${cursorClass}`}
+            />
+
+            {/* Live Reels Animation Playback Bar */}
+            {isPlayingAnim && (
+              <div className="absolute inset-x-3 bottom-3 px-3 py-2 rounded-xl bg-[#070A13]/85 backdrop-blur-md border border-white/15 flex items-center gap-2.5 pointer-events-auto">
+                <button
+                  type="button"
+                  onClick={stopAnimations}
+                  className="w-6 h-6 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 flex items-center justify-center shrink-0 transition"
+                  title="Parar prévia"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                </button>
+                <div className="flex-1 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div
+                    className="h-full accent-grad rounded-full"
+                    style={{ width: `${Math.min(100, (animProgress / Math.max(0.1, animTotalDuration)) * 100)}%` }}
+                  />
+                </div>
+                <span className="text-[10.5px] font-mono tabular-nums text-slate-200 shrink-0">
+                  {animProgress.toFixed(1)}s / {animTotalDuration.toFixed(1)}s
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Compact Motion Timeline & Story Transition Drawer */}
       {timelineOpen && currentStory && (
@@ -1217,10 +1438,11 @@ export const CanvasStage: React.FC = () => {
 
       {/* Bottom Floating Bar: Selected Layer Quick-Action Bar + Compact Zoom */}
       <div className="flex items-center justify-center gap-2 flex-wrap max-w-full shrink-0">
-        {selectedLayer && !isPlayingAnim ? (
+        {selectedLayer && !isPlayingAnim && !panoramaMode ? (
           <div className="studio-panel rounded-full px-2 py-1 border border-[#845EF7]/35 shadow-xl flex items-center gap-0.5 text-xs max-w-full overflow-x-auto">
             {(selectedLayer.type === 'sticker' ||
               selectedLayer.type === 'widget' ||
+              selectedLayer.type === 'shape' ||
               (selectedLayer.type === 'image' && selectedLayer.shape === 'polaroid')) && (
               <button
                 type="button"
@@ -1229,6 +1451,30 @@ export const CanvasStage: React.FC = () => {
               >
                 <Pencil className="w-3 h-3" /> Editar
               </button>
+            )}
+
+            {(selectedLayerIds.length >= 2 || selectedLayer.groupId) && (
+              selectedLayer.groupId ? (
+                <button
+                  type="button"
+                  onClick={ungroupSelectedLayers}
+                  className="px-2 py-1 rounded-full bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                  title="Desagrupar camadas (Ctrl+Shift+G)"
+                >
+                  <Ungroup className="w-3 h-3" />
+                  <span className="hidden sm:inline">Desagrupar ({selectedLayerIds.length})</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={groupSelectedLayers}
+                  className="px-2 py-1 rounded-full bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                  title="Agrupar camadas selecionadas (Ctrl+G)"
+                >
+                  <Group className="w-3 h-3" />
+                  <span className="hidden sm:inline">Agrupar ({selectedLayerIds.length})</span>
+                </button>
+              )
             )}
 
             {selectedLayer.type === 'image' && (

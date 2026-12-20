@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowRight,
   Bell,
   BookmarkPlus,
   Calendar,
   Camera,
   Check,
+  Circle,
   ClipboardCopy,
   ClipboardPaste,
   Clock,
+  Columns2,
   CopyCheck,
   Eraser,
   Eye,
@@ -16,21 +19,27 @@ import {
   Film,
   FlipHorizontal2,
   FlipVertical2,
+  Hash,
   HelpCircle,
   Image as ImageIcon,
+  Layers,
   LayoutGrid,
   Link2,
   ListChecks,
+  Minus,
   Music,
   Palette,
   Plus,
   RotateCcw,
+  Shapes,
   Sliders,
   Sparkles,
+  Square as SquareIcon,
   SquareStack,
   Stamp,
   Star,
   Sun,
+  Tag,
   Trash2,
   Upload,
   Vote,
@@ -38,7 +47,7 @@ import {
 } from 'lucide-react';
 import { FILTER_PRESETS, FilterCategory } from '../../canvasEngine/renderer';
 import { CURATED_PALETTES } from '../../canvasEngine/stickerCatalog';
-import { BUILTIN_TEMPLATES, TemplateCategory } from '../../canvasEngine/templates';
+import { BUILTIN_TEMPLATES, SEQUENCE_PACKS, TemplateCategory } from '../../canvasEngine/templates';
 import { assetStore } from '../../storage/indexedDB';
 import { useStudio } from '../../store/useStudioStore';
 import {
@@ -53,6 +62,7 @@ import {
   LightLeakStyle,
   StoryBackgroundConfig,
   StoryFrameType,
+  VectorShapeKind,
   WidgetTheme,
   WidgetType,
 } from '../../types/studio';
@@ -70,7 +80,12 @@ const TEMPLATE_CATEGORIES: Array<'Todos' | TemplateCategory> = [
 
 export const ModelosTab: React.FC = () => {
   const {
+    stories,
     applyBuiltInTemplate,
+    applySequencePack,
+    applyCarouselAutoBadges,
+    panoramaMode,
+    setPanoramaMode,
     userTemplates,
     saveCurrentAsTemplate,
     applyUserTemplate,
@@ -99,10 +114,94 @@ export const ModelosTab: React.FC = () => {
 
   return (
     <div className="space-y-4 text-xs">
-      <div className="space-y-2.5">
+      {/* Multi-Slide Sequence Packs (4–5 Slides) */}
+      <div className="space-y-2.5 p-3 rounded-xl bg-[#090D18] border border-[#845EF7]/30">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-bold text-white flex items-center gap-1.5">
+            <Layers className="w-3.5 h-3.5 text-[#845EF7]" />
+            Sequências Completas (4–5 Slides)
+          </h2>
+          <span className="text-[10px] text-purple-300 font-semibold">Carrossel & Stories</span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2">
+          {SEQUENCE_PACKS.map((pack) => (
+            <button
+              key={pack.id}
+              type="button"
+              onClick={() => applySequencePack(pack.id)}
+              className="p-2.5 rounded-xl bg-[#0B1020] hover:bg-slate-800/90 border border-white/10 text-left flex items-center gap-2.5 transition group"
+            >
+              <div
+                className="w-11 h-12 rounded-lg border border-white/15 flex flex-col items-center justify-center text-white font-extrabold shrink-0 shadow"
+                style={{
+                  background: `linear-gradient(135deg, ${pack.accentFrom}, ${pack.accentTo})`,
+                }}
+              >
+                <span className="text-sm leading-none">{pack.slideCount}x</span>
+                <span className="text-[8.5px] opacity-90 mt-0.5">
+                  {pack.recommendedFormat === 'carousel-4-5' ? '4:5' : '9:16'}
+                </span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="font-bold text-white truncate group-hover:text-purple-200 transition">
+                  {pack.title}
+                </div>
+                <div className="text-[10.5px] text-slate-400 leading-snug mt-0.5">{pack.subtitle}</div>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* Auto Slide Numbering & Swipe Arrows + Panorama Quick Bar */}
+        <div className="pt-2 border-t border-white/10 space-y-1.5">
+          <span className="text-[10.5px] font-bold text-slate-300 block">
+            Ferramentas de Carrossel ({stories.length} slides)
+          </span>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => applyCarouselAutoBadges('both')}
+              className="py-1.5 px-2 rounded-lg bg-[#845EF7]/25 hover:bg-[#845EF7]/40 border border-[#845EF7]/45 text-[10.5px] font-bold text-purple-100 flex items-center justify-center gap-1 transition"
+              title="Aplica numeração 01/N no topo e selo ARRASTE → em todos os slides"
+            >
+              <Hash className="w-3 h-3" /> 01/{String(stories.length).padStart(2, '0')} + Arraste →
+            </button>
+            <button
+              type="button"
+              onClick={() => setPanoramaMode(!panoramaMode)}
+              className={`py-1.5 px-2 rounded-lg border text-[10.5px] font-bold flex items-center justify-center gap-1 transition ${
+                panoramaMode
+                  ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200'
+                  : 'bg-slate-800 hover:bg-slate-700 border-white/10 text-slate-200'
+              }`}
+              title="Visualizar todos os slides lado a lado"
+            >
+              <Columns2 className="w-3 h-3 text-emerald-400" />
+              {panoramaMode ? 'Voltar ao Editor' : 'Modo Panorama'}
+            </button>
+            <button
+              type="button"
+              onClick={() => applyCarouselAutoBadges('numbers')}
+              className="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold text-slate-200 transition"
+            >
+              Só Numeração 01/N
+            </button>
+            <button
+              type="button"
+              onClick={() => applyCarouselAutoBadges('clear')}
+              className="py-1.5 px-2 rounded-lg bg-slate-800/70 hover:bg-rose-500/20 text-[10.5px] font-semibold text-slate-400 hover:text-rose-200 transition"
+            >
+              Limpar Selos Auto
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-2.5 border-t border-white/10 pt-3">
         <div className="flex items-center justify-between">
           <h2 className="font-bold text-slate-200">
-            Modelos Prontos ({visibleTemplates.length})
+            Modelos Individuais ({visibleTemplates.length})
           </h2>
           <span className="text-[11px] text-slate-400">1-clique · editáveis</span>
         </div>
@@ -2021,8 +2120,23 @@ const WIDGET_CATALOG: Array<{ type: WidgetType; title: string; desc: string; ico
   { type: 'glasscard', title: 'Card Glassmorphism', desc: 'Cartão translúcido editorial com selo', icon: <SquareStack className="w-4 h-4 text-sky-400" /> },
 ];
 
+const VECTOR_SHAPES_CATALOG: Array<{
+  kind: VectorShapeKind;
+  label: string;
+  icon: React.ReactNode;
+}> = [
+  { kind: 'rect', label: 'Caixa', icon: <SquareIcon className="w-4 h-4 text-[#845EF7]" /> },
+  { kind: 'circle', label: 'Círculo', icon: <Circle className="w-4 h-4 text-[#FF6B8B]" /> },
+  { kind: 'pill', label: 'Pílula', icon: <Tag className="w-4 h-4 text-sky-400" /> },
+  { kind: 'line', label: 'Divisor', icon: <Minus className="w-4 h-4 text-amber-400" /> },
+  { kind: 'arrow', label: 'Seta →', icon: <ArrowRight className="w-4 h-4 text-emerald-400" /> },
+  { kind: 'star', label: 'Estrela ★', icon: <Star className="w-4 h-4 text-amber-300" /> },
+  { kind: 'badge', label: 'Badge', icon: <Shapes className="w-4 h-4 text-purple-300" /> },
+  { kind: 'swipe-tag', label: 'Arraste →', icon: <ArrowRight className="w-4 h-4 text-[#FF6B8B]" /> },
+];
+
 export const WidgetsTab: React.FC = () => {
-  const { selectedLayer, addWidgetLayer, updateLayer, commitHistory, showToast } = useStudio();
+  const { selectedLayer, addWidgetLayer, addShapeLayer, updateLayer, commitHistory, showToast } = useStudio();
   const activeWidget = selectedLayer?.type === 'widget' ? selectedLayer : null;
 
   const handleMusicCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2036,6 +2150,32 @@ export const WidgetsTab: React.FC = () => {
 
   return (
     <div className="space-y-4 text-xs">
+      {/* Editable Vector Shapes Section */}
+      <div className="p-3 rounded-xl bg-[#090D18] border border-emerald-400/25 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="font-bold text-white flex items-center gap-1.5">
+            <Shapes className="w-3.5 h-3.5 text-emerald-400" />
+            Formas Vetoriais Editáveis
+          </span>
+          <span className="text-[10px] text-slate-400">cor · borda · texto</span>
+        </div>
+        <div className="grid grid-cols-4 gap-1.5">
+          {VECTOR_SHAPES_CATALOG.map((sh) => (
+            <button
+              key={sh.kind}
+              type="button"
+              onClick={() => addShapeLayer(sh.kind)}
+              className="py-2 px-1 rounded-xl bg-[#0B1020] hover:bg-slate-800 border border-white/10 hover:border-emerald-400/50 flex flex-col items-center justify-center gap-1 transition"
+            >
+              {sh.icon}
+              <span className="text-[10px] font-semibold text-slate-200 truncate w-full text-center">
+                {sh.label}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Live Widget Editor when a Widget layer is selected */}
       {activeWidget && (
         <div className="p-3 rounded-xl bg-[#090D18] border border-[#845EF7]/45 space-y-3">

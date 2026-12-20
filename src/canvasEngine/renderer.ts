@@ -12,6 +12,7 @@ import {
   LayerAnimationConfig,
   LightLeakStyle,
   ShadowPreset,
+  ShapeLayer,
   SnapGuides,
   StickerTextLayer,
   StoryDoc,
@@ -2010,10 +2011,152 @@ function drawSelectionHandles(ctx: CanvasRenderingContext2D, layer: StudioLayer)
   ctx.restore();
 }
 
+// ==================== VECTOR SHAPE LAYER RENDERER ====================
+function drawShapeLayer(ctx: CanvasRenderingContext2D, layer: ShapeLayer): void {
+  const hw = layer.w / 2;
+  const hh = layer.h / 2;
+  const fillMode = layer.fillMode || 'solid';
+  const strokeW = Math.max(0, layer.strokeWidth ?? 0);
+
+  const getFillStyle = (): string | CanvasGradient => {
+    if (fillMode === 'gradient') {
+      const grad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+      grad.addColorStop(0, layer.fillColor || '#845EF7');
+      grad.addColorStop(1, layer.fillColor2 || '#FF6B8B');
+      return grad;
+    }
+    return layer.fillColor || '#845EF7';
+  };
+
+  ctx.save();
+  if (layer.dashed) {
+    ctx.setLineDash([Math.max(10, strokeW * 2.4), Math.max(8, strokeW * 1.6)]);
+  }
+
+  if (layer.shapeKind === 'line') {
+    const lineW = Math.max(4, strokeW || 6);
+    ctx.strokeStyle = fillMode === 'outline' ? layer.strokeColor || '#FFFFFF' : getFillStyle();
+    ctx.lineWidth = lineW;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-hw, 0);
+    ctx.lineTo(hw, 0);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (layer.shapeKind === 'arrow') {
+    const lineW = Math.max(6, strokeW || 10);
+    const headLen = Math.min(layer.w * 0.34, Math.max(28, lineW * 3.6));
+    const headSpread = Math.min(layer.h * 0.44, headLen * 0.72);
+    ctx.strokeStyle = fillMode === 'outline' ? layer.strokeColor || '#FFFFFF' : getFillStyle();
+    ctx.lineWidth = lineW;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-hw + lineW, 0);
+    ctx.lineTo(hw - lineW, 0);
+    ctx.moveTo(hw - lineW - headLen, -headSpread);
+    ctx.lineTo(hw - lineW, 0);
+    ctx.lineTo(hw - lineW - headLen, headSpread);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // Closed path shapes
+  ctx.beginPath();
+  if (layer.shapeKind === 'circle') {
+    ctx.ellipse(0, 0, Math.max(4, hw), Math.max(4, hh), 0, 0, Math.PI * 2);
+  } else if (layer.shapeKind === 'star') {
+    const spikes = 10;
+    const outerR = Math.min(hw, hh);
+    const innerR = outerR * 0.62;
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = i % 2 === 0 ? outerR : innerR;
+      const a = (i * Math.PI) / spikes - Math.PI / 2;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  } else if (layer.shapeKind === 'pill' || layer.shapeKind === 'swipe-tag' || layer.shapeKind === 'badge') {
+    const r = layer.shapeKind === 'badge' ? Math.min(hw, hh, layer.radius ?? 22) : Math.min(hw, hh);
+    roundRectPath(ctx, -hw, -hh, layer.w, layer.h, r);
+  } else {
+    // rect
+    const r = Math.min(hw, hh, Math.max(0, layer.radius ?? 24));
+    roundRectPath(ctx, -hw, -hh, layer.w, layer.h, r);
+  }
+
+  if (fillMode !== 'outline') {
+    ctx.fillStyle = getFillStyle();
+    ctx.fill();
+  }
+
+  if (strokeW > 0 || fillMode === 'outline') {
+    ctx.lineWidth = Math.max(fillMode === 'outline' ? 4 : 0, strokeW);
+    ctx.strokeStyle = layer.strokeColor || '#FFFFFF';
+    ctx.stroke();
+  }
+
+  ctx.setLineDash([]);
+
+  // Optional label text inside pill / badge / swipe-tag / star / rect
+  const label = (layer.labelText || '').trim();
+  if (label) {
+    const textCol = layer.labelColor || '#FFFFFF';
+    const fontSize = Math.max(18, Math.min(46, Math.round(layer.h * 0.42)));
+    ctx.fillStyle = textCol;
+    ctx.font = `800 ${fontSize}px "Montserrat", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (layer.shapeKind === 'swipe-tag') {
+      ctx.fillText(label, -18, 1);
+      // Integrated crisp arrow on the right
+      const ax = hw - 38;
+      ctx.strokeStyle = textCol;
+      ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.14));
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ax - 18, 0);
+      ctx.lineTo(ax + 8, 0);
+      ctx.moveTo(ax - 2, -10);
+      ctx.lineTo(ax + 8, 0);
+      ctx.lineTo(ax - 2, 10);
+      ctx.stroke();
+    } else {
+      ctx.fillText(label, 0, 1);
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawSecondarySelectionBox(ctx: CanvasRenderingContext2D, layer: StudioLayer): void {
+  const sc = (layer.scale ?? 100) / 100;
+  const hw = (layer.w * sc) / 2;
+  const hh = (layer.h * sc) / 2;
+
+  ctx.save();
+  ctx.translate(layer.x, layer.y);
+  ctx.rotate(((layer.rotation || 0) * Math.PI) / 180);
+  ctx.strokeStyle = layer.groupId ? '#10B981' : '#FF6B8B';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([12, 8]);
+  ctx.strokeRect(-hw - 6, -hh - 6, hw * 2 + 12, hh * 2 + 12);
+  ctx.restore();
+}
+
 // ==================== MAIN RENDER ENTRYPOINT ====================
 export interface RenderOptions {
   isExport?: boolean;
   selectedLayerId?: string | null;
+  selectedLayerIds?: string[];
   activeGridCellIdx?: number | null;
   showSafeZone?: boolean;
   guides?: SnapGuides;
@@ -2089,6 +2232,8 @@ export function renderStoryCanvas(
         drawWidgetLayer(ctx, layer, opts.brand);
       } else if (layer.type === 'sticker') {
         drawStickerTextLayer(ctx, layer, opts.animTimeSec);
+      } else if (layer.type === 'shape') {
+        drawShapeLayer(ctx, layer);
       }
     }
     ctx.restore();
@@ -2296,6 +2441,17 @@ export function renderStoryCanvas(
       ctx.restore();
     }
 
+    // Secondary selection / Group member outlines
+    if (opts.selectedLayerIds && opts.selectedLayerIds.length > 0) {
+      for (const sid of opts.selectedLayerIds) {
+        if (sid === opts.selectedLayerId) continue;
+        const peer = story.layers.find((l) => l.id === sid && l.visible);
+        if (peer && peer.type !== 'brush') {
+          drawSecondarySelectionBox(ctx, peer);
+        }
+      }
+    }
+
     if (opts.selectedLayerId) {
       const sel = story.layers.find((l) => l.id === opts.selectedLayerId && l.visible);
       if (sel && sel.type !== 'brush') {
@@ -2374,6 +2530,7 @@ export function renderIsolatedLayerCanvas(
     else if (layer.type === 'grid') drawGridLayer(oCtx, layer, story, null, false, true);
     else if (layer.type === 'widget') drawWidgetLayer(oCtx, layer, brand);
     else if (layer.type === 'sticker') drawStickerTextLayer(oCtx, layer);
+    else if (layer.type === 'shape') drawShapeLayer(oCtx, layer);
   }
   oCtx.restore();
 
