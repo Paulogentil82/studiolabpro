@@ -2,7 +2,16 @@ export type ToolMode = 'select' | 'eyedropper' | 'brush-draw' | 'brush-text';
 
 export type BlendMode = 'source-over' | 'multiply' | 'screen' | 'overlay' | 'soft-light';
 
-export type ShadowPreset = 'none' | 'soft' | 'strong' | 'float' | 'neon';
+export type ShadowPreset =
+  | 'none'
+  | 'soft'
+  | 'strong'
+  | 'float'
+  | 'neon'
+  | 'hard'
+  | 'bottom'
+  | 'warm'
+  | 'glow';
 
 export type ImageShape =
   | 'none'
@@ -42,9 +51,35 @@ export type TextEffectStyle =
   | 'extrude'
   | 'pill';
 
+export type TextAnimationType =
+  | 'none'
+  | 'fade'
+  | 'typewriter'
+  | 'pop'
+  | 'slide-up'
+  | 'bounce'
+  | 'wave';
+
+export interface TextAnimationConfig {
+  type: TextAnimationType;
+  duration: number; // seconds (0.4 - 3.0)
+  delay: number; // seconds (0 - 3.0)
+}
+
 export type BrushStyle = 'solid' | 'neon' | 'marker' | 'sparkles';
 
-export type GoboType = 'none' | 'persiana' | 'folhas' | 'janela' | 'spotlight';
+export type GoboType =
+  | 'none'
+  | 'persiana'
+  | 'folhas'
+  | 'janela'
+  | 'spotlight'
+  | 'palmeira'
+  | 'arco'
+  | 'veneziana'
+  | 'grades'
+  | 'monstera'
+  | 'diagonal';
 
 export type GridPreset = '2-split-v' | '2-split-h' | '3-editorial' | '4-quad';
 
@@ -127,6 +162,7 @@ export interface StickerTextLayer extends BaseLayer {
   maxWidth: number;
   outlineColor: string;
   outlineWidth: number;
+  animation?: TextAnimationConfig;
 }
 
 export interface BrushPoint {
@@ -175,6 +211,7 @@ export interface StoryGoboConfig {
   opacity: number; // 0 to 100
   blur: number; // 0 to 50
   rotation: number; // -180 to 180
+  color?: string;
 }
 
 export interface StoryEffectsConfig {

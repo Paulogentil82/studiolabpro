@@ -17,9 +17,12 @@ import {
 export const CANVAS_W = 1080;
 export const CANVAS_H = 1920;
 
+export type FilterCategory = 'Quentes' | 'Filme' | 'Aesthetic' | 'Editorial' | 'P&B';
+
 export interface FilterPresetDef {
   id: string;
   name: string;
+  category: FilterCategory;
   dot: string;
   b: number;
   c: number;
@@ -33,19 +36,30 @@ export interface FilterPresetDef {
 }
 
 export const FILTER_PRESETS: FilterPresetDef[] = [
-  { id: 'original', name: 'Original', dot: '#64748b', b: 100, c: 100, s: 100, sepia: 0, hue: 0, vig: 0 },
-  { id: 'vintage', name: 'Vintage', dot: '#d97706', b: 104, c: 94, s: 82, sepia: 36, hue: -5, vig: 24, tint: '#f59e0b', tintBlend: 'soft-light', tintAlpha: 0.2 },
-  { id: 'creamy', name: 'Creamy', dot: '#e7d5c0', b: 108, c: 92, s: 94, sepia: 20, hue: 0, vig: 10, tint: '#fef3c7', tintBlend: 'soft-light', tintAlpha: 0.25 },
-  { id: 'soft', name: 'Soft Glow', dot: '#f5d0fe', b: 112, c: 90, s: 96, sepia: 8, hue: 0, vig: 4, tint: '#fbcfe8', tintBlend: 'screen', tintAlpha: 0.14 },
-  { id: 'cinema', name: 'Cinema', dot: '#0ea5e9', b: 96, c: 122, s: 110, sepia: 8, hue: 6, vig: 35, tint: '#0c4a6e', tintBlend: 'overlay', tintAlpha: 0.22 },
-  { id: 'warm', name: 'Warm Sun', dot: '#f97316', b: 106, c: 106, s: 124, sepia: 24, hue: -2, vig: 12, tint: '#fb923c', tintBlend: 'soft-light', tintAlpha: 0.24 },
-  { id: 'noir', name: 'Classic P&B', dot: '#27272a', b: 100, c: 132, s: 0, sepia: 0, hue: 0, vig: 32 },
-  { id: 'cyber', name: 'Cyber', dot: '#ec4899', b: 98, c: 124, s: 148, sepia: 0, hue: 18, vig: 26, tint: '#a855f7', tintBlend: 'overlay', tintAlpha: 0.22 },
-  { id: 'nordic', name: 'Nordic', dot: '#93c5fd', b: 104, c: 108, s: 70, sepia: 0, hue: -12, vig: 16, tint: '#60a5fa', tintBlend: 'soft-light', tintAlpha: 0.22 },
-  { id: 'golden', name: 'Golden Hour', dot: '#fbbf24', b: 108, c: 112, s: 132, sepia: 32, hue: -5, vig: 18, tint: '#f59e0b', tintBlend: 'overlay', tintAlpha: 0.2 },
-  { id: 'portra', name: 'Kodak Portra', dot: '#f4a261', b: 106, c: 104, s: 114, sepia: 16, hue: -3, vig: 12, tint: '#fed7aa', tintBlend: 'multiply', tintAlpha: 0.14 },
-  { id: 'moody', name: 'Moody Dark', dot: '#334155', b: 86, c: 128, s: 76, sepia: 12, hue: -6, vig: 44, tint: '#0f172a', tintBlend: 'multiply', tintAlpha: 0.25 },
-  { id: 'pastel', name: 'Pastel Rosé', dot: '#fda4af', b: 110, c: 92, s: 104, sepia: 10, hue: -8, vig: 6, tint: '#fda4af', tintBlend: 'screen', tintAlpha: 0.16 },
+  { id: 'original', name: 'Original', category: 'Editorial', dot: '#64748b', b: 100, c: 100, s: 100, sepia: 0, hue: 0, vig: 0 },
+  { id: 'cafe-latte', name: 'Café Latte', category: 'Aesthetic', dot: '#c89f7c', b: 105, c: 96, s: 88, sepia: 28, hue: -4, vig: 14, tint: '#d6b28f', tintBlend: 'soft-light', tintAlpha: 0.28 },
+  { id: 'clean-girl', name: 'Clean Girl', category: 'Aesthetic', dot: '#f5efe6', b: 110, c: 98, s: 94, sepia: 6, hue: 0, vig: 4, tint: '#fffbeb', tintBlend: 'soft-light', tintAlpha: 0.2 },
+  { id: 'creamy', name: 'Creamy', category: 'Aesthetic', dot: '#e7d5c0', b: 108, c: 92, s: 94, sepia: 20, hue: 0, vig: 10, tint: '#fef3c7', tintBlend: 'soft-light', tintAlpha: 0.25 },
+  { id: 'paris', name: 'Paris Chic', category: 'Aesthetic', dot: '#e2d9f3', b: 107, c: 102, s: 90, sepia: 8, hue: -6, vig: 10, tint: '#f3e8ff', tintBlend: 'soft-light', tintAlpha: 0.22 },
+  { id: 'matcha', name: 'Matcha Clean', category: 'Aesthetic', dot: '#a3b18a', b: 106, c: 96, s: 92, sepia: 10, hue: 14, vig: 8, tint: '#d8f3dc', tintBlend: 'soft-light', tintAlpha: 0.2 },
+  { id: 'soft', name: 'Soft Glow', category: 'Aesthetic', dot: '#f5d0fe', b: 112, c: 90, s: 96, sepia: 8, hue: 0, vig: 4, tint: '#fbcfe8', tintBlend: 'screen', tintAlpha: 0.14 },
+  { id: 'pastel', name: 'Pastel Rosé', category: 'Aesthetic', dot: '#fda4af', b: 110, c: 92, s: 104, sepia: 10, hue: -8, vig: 6, tint: '#fda4af', tintBlend: 'screen', tintAlpha: 0.16 },
+  { id: 'golden', name: 'Golden Hour', category: 'Quentes', dot: '#fbbf24', b: 108, c: 112, s: 132, sepia: 32, hue: -5, vig: 18, tint: '#f59e0b', tintBlend: 'overlay', tintAlpha: 0.2 },
+  { id: 'warm', name: 'Warm Sun', category: 'Quentes', dot: '#f97316', b: 106, c: 106, s: 124, sepia: 24, hue: -2, vig: 12, tint: '#fb923c', tintBlend: 'soft-light', tintAlpha: 0.24 },
+  { id: 'rio-verao', name: 'Rio Verão', category: 'Quentes', dot: '#fb7185', b: 109, c: 114, s: 138, sepia: 14, hue: -6, vig: 10, tint: '#fb923c', tintBlend: 'soft-light', tintAlpha: 0.22 },
+  { id: 'terracota', name: 'Terracota', category: 'Quentes', dot: '#c26d4a', b: 102, c: 108, s: 96, sepia: 34, hue: -10, vig: 20, tint: '#ea580c', tintBlend: 'multiply', tintAlpha: 0.14 },
+  { id: 'portra', name: 'Kodak Portra', category: 'Filme', dot: '#f4a261', b: 106, c: 104, s: 114, sepia: 16, hue: -3, vig: 12, tint: '#fed7aa', tintBlend: 'multiply', tintAlpha: 0.14 },
+  { id: 'fuji-pro', name: 'Fuji 400H', category: 'Filme', dot: '#6ee7b7', b: 107, c: 98, s: 106, sepia: 6, hue: 10, vig: 10, tint: '#99f6e4', tintBlend: 'soft-light', tintAlpha: 0.22 },
+  { id: 'cinestill', name: 'CineStill 800T', category: 'Filme', dot: '#22d3ee', b: 96, c: 118, s: 116, sepia: 4, hue: -14, vig: 30, tint: '#0891b2', tintBlend: 'overlay', tintAlpha: 0.24 },
+  { id: 'vintage', name: 'Vintage', category: 'Filme', dot: '#d97706', b: 104, c: 94, s: 82, sepia: 36, hue: -5, vig: 24, tint: '#f59e0b', tintBlend: 'soft-light', tintAlpha: 0.2 },
+  { id: 'sepia-90s', name: 'Anos 90', category: 'Filme', dot: '#a16207', b: 102, c: 90, s: 78, sepia: 44, hue: -8, vig: 28, tint: '#fde68a', tintBlend: 'multiply', tintAlpha: 0.16 },
+  { id: 'cinema', name: 'Cinema', category: 'Editorial', dot: '#0ea5e9', b: 96, c: 122, s: 110, sepia: 8, hue: 6, vig: 35, tint: '#0c4a6e', tintBlend: 'overlay', tintAlpha: 0.22 },
+  { id: 'moody', name: 'Moody Dark', category: 'Editorial', dot: '#334155', b: 86, c: 128, s: 76, sepia: 12, hue: -6, vig: 44, tint: '#0f172a', tintBlend: 'multiply', tintAlpha: 0.25 },
+  { id: 'nordic', name: 'Nordic', category: 'Editorial', dot: '#93c5fd', b: 104, c: 108, s: 70, sepia: 0, hue: -12, vig: 16, tint: '#60a5fa', tintBlend: 'soft-light', tintAlpha: 0.22 },
+  { id: 'velvet', name: 'Velvet Rose', category: 'Editorial', dot: '#be185d', b: 96, c: 114, s: 94, sepia: 10, hue: -16, vig: 28, tint: '#9d174d', tintBlend: 'soft-light', tintAlpha: 0.28 },
+  { id: 'cyber', name: 'Cyber', category: 'Editorial', dot: '#ec4899', b: 98, c: 124, s: 148, sepia: 0, hue: 18, vig: 26, tint: '#a855f7', tintBlend: 'overlay', tintAlpha: 0.22 },
+  { id: 'noir', name: 'Classic P&B', category: 'P&B', dot: '#27272a', b: 100, c: 132, s: 0, sepia: 0, hue: 0, vig: 32 },
+  { id: 'editorial-pb', name: 'Editorial P&B', category: 'P&B', dot: '#94a3b8', b: 108, c: 108, s: 0, sepia: 6, hue: 0, vig: 16, tint: '#e2e8f0', tintBlend: 'soft-light', tintAlpha: 0.14 },
 ];
 
 // ==================== PRE-GENERATED 256×256 FILM GRAIN TILE (60FPS CACHE) ====================
@@ -176,6 +190,27 @@ function applyShadowPreset(ctx: CanvasRenderingContext2D, layer: StudioLayer): v
   } else if (preset === 'neon') {
     ctx.shadowColor = layer.shadowColor || '#845EF7';
     ctx.shadowBlur = Math.max(36, layer.shadowBlur);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+  } else if (preset === 'hard') {
+    ctx.shadowColor = layer.shadowColor || 'rgba(15, 23, 42, 0.92)';
+    ctx.shadowBlur = 0;
+    const dist = Math.max(8, Math.round((layer.shadowBlur || 20) * 0.48));
+    ctx.shadowOffsetX = dist;
+    ctx.shadowOffsetY = dist;
+  } else if (preset === 'bottom') {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+    ctx.shadowBlur = Math.max(16, Math.round((layer.shadowBlur || 20) * 0.9));
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = Math.max(16, Math.round((layer.shadowBlur || 24) * 0.85));
+  } else if (preset === 'warm') {
+    ctx.shadowColor = 'rgba(74, 36, 18, 0.52)';
+    ctx.shadowBlur = Math.max(28, layer.shadowBlur);
+    ctx.shadowOffsetX = 6;
+    ctx.shadowOffsetY = 16;
+  } else if (preset === 'glow') {
+    ctx.shadowColor = layer.shadowColor || 'rgba(255, 255, 255, 0.72)';
+    ctx.shadowBlur = Math.max(32, layer.shadowBlur * 1.2);
     ctx.shadowOffsetX = 0;
     ctx.shadowOffsetY = 0;
   } else if (layer.shadowBlur > 0) {
@@ -798,7 +833,41 @@ export function wrapLines(
   return lines.length ? lines : [''];
 }
 
-function drawStickerTextLayer(ctx: CanvasRenderingContext2D, layer: StickerTextLayer): void {
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function easeOutQuint(t: number): number {
+  return 1 - Math.pow(1 - t, 5);
+}
+
+function easeOutBack(t: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
+
+function easeOutBounce(t: number): number {
+  const n1 = 7.5625;
+  const d1 = 2.75;
+  if (t < 1 / d1) return n1 * t * t;
+  if (t < 2 / d1) {
+    const u = t - 1.5 / d1;
+    return n1 * u * u + 0.75;
+  }
+  if (t < 2.5 / d1) {
+    const u = t - 2.25 / d1;
+    return n1 * u * u + 0.9375;
+  }
+  const u = t - 2.625 / d1;
+  return n1 * u * u + 0.984375;
+}
+
+function drawStickerTextLayer(
+  ctx: CanvasRenderingContext2D,
+  layer: StickerTextLayer,
+  animTimeSec?: number | null
+): void {
   const text = layer.text || 'TEXTO';
   const fontSize = layer.fontSize || 64;
   const fontWeight = layer.fontWeight || 700;
@@ -811,35 +880,114 @@ function drawStickerTextLayer(ctx: CanvasRenderingContext2D, layer: StickerTextL
   const lineHeightPx = fontSize * (layer.lineHeight || 1.24);
   const maxWidth = layer.maxWidth || Math.max(300, layer.w - 40);
 
+  // Evaluate Reels/Stories Animation state when animTimeSec is active
+  const anim = layer.animation;
+  const isAnimating = animTimeSec !== null && animTimeSec !== undefined && anim && anim.type !== 'none';
+  let typewriterChars: number | null = null;
+  let showCaret = false;
+  let wavePhase = 0;
+  let isWave = false;
+
+  ctx.save();
+  if (isAnimating && anim) {
+    const delay = Math.max(0, anim.delay || 0);
+    const duration = Math.max(0.25, anim.duration || 1.1);
+    const elapsed = animTimeSec - delay;
+
+    if (elapsed < 0) {
+      ctx.restore();
+      return;
+    }
+
+    const p = Math.max(0, Math.min(1, elapsed / duration));
+
+    if (anim.type === 'fade') {
+      const e = easeOutCubic(p);
+      ctx.globalAlpha *= e;
+      ctx.translate(0, (1 - e) * 20);
+    } else if (anim.type === 'pop') {
+      const alphaP = Math.min(1, p / 0.28);
+      const sc = Math.max(0.01, easeOutBack(p));
+      ctx.globalAlpha *= alphaP;
+      ctx.scale(sc, sc);
+    } else if (anim.type === 'slide-up') {
+      const e = easeOutQuint(p);
+      ctx.globalAlpha *= Math.min(1, p / 0.45);
+      ctx.translate(0, (1 - e) * 120);
+    } else if (anim.type === 'bounce') {
+      const e = easeOutBounce(p);
+      ctx.globalAlpha *= Math.min(1, p / 0.25);
+      ctx.translate(0, (1 - e) * -150);
+    } else if (anim.type === 'typewriter') {
+      const totalChars = Array.from(text.replace(/\n/g, '')).length;
+      const revealed = Math.floor(p * totalChars);
+      typewriterChars = revealed;
+      // Blinking Instagram caret while typing and 0.65s after finishing
+      const blinkOn = Math.floor(elapsed * 3.5) % 2 === 0;
+      showCaret = (p < 1 || elapsed < duration + 0.65) && blinkOn;
+    } else if (anim.type === 'wave') {
+      const intro = easeOutCubic(Math.min(1, p / 0.6));
+      ctx.globalAlpha *= intro;
+      isWave = true;
+      wavePhase = elapsed * 5.2;
+    }
+  }
+
   if (layer.effect === 'curved') {
     const flat = text.replace(/\n/g, ' ');
-    const chars = Array.from(flat);
+    const allChars = Array.from(flat);
+    const visibleCount = typewriterChars !== null ? Math.min(allChars.length, typewriterChars) : allChars.length;
     const radius = layer.curveRadius || 250;
-    const totalAngle = Math.min(Math.PI * 1.55, Math.max(0.4, chars.length * (fontSize * 0.0022 + spacing * 0.002)));
+    const totalAngle = Math.min(Math.PI * 1.55, Math.max(0.4, allChars.length * (fontSize * 0.0022 + spacing * 0.002)));
     let curAngle = -totalAngle / 2;
-    const step = chars.length > 1 ? totalAngle / (chars.length - 1) : 0;
+    const step = allChars.length > 1 ? totalAngle / (allChars.length - 1) : 0;
 
     ctx.textAlign = 'center';
-    chars.forEach((ch) => {
-      ctx.save();
-      ctx.rotate(curAngle);
-      ctx.translate(0, -radius);
-      if (layer.outlineWidth > 0) {
-        ctx.strokeStyle = layer.outlineColor || '#FFFFFF';
-        ctx.lineWidth = layer.outlineWidth;
-        ctx.lineJoin = 'round';
-        ctx.strokeText(ch, 0, 0);
+    allChars.forEach((ch, idx) => {
+      if (idx < visibleCount) {
+        ctx.save();
+        ctx.rotate(curAngle);
+        const waveOffset = isWave ? Math.sin(wavePhase - idx * 0.55) * 14 : 0;
+        ctx.translate(0, -radius + waveOffset);
+        if (layer.outlineWidth > 0) {
+          ctx.strokeStyle = layer.outlineColor || '#FFFFFF';
+          ctx.lineWidth = layer.outlineWidth;
+          ctx.lineJoin = 'round';
+          ctx.strokeText(ch, 0, 0);
+        }
+        ctx.fillStyle = layer.color || '#FFFFFF';
+        ctx.fillText(ch, 0, 0);
+        ctx.restore();
       }
-      ctx.fillStyle = layer.color || '#FFFFFF';
-      ctx.fillText(ch, 0, 0);
-      ctx.restore();
       curAngle += step;
     });
+    ctx.restore();
     return;
   }
 
-  const lines = wrapLines(ctx, text, maxWidth, spacing);
-  const totalHeight = lines.length * lineHeightPx;
+  const fullLines = wrapLines(ctx, text, maxWidth, spacing);
+  // Slice lines progressively for typewriter without changing line wrap geometry
+  let lines = fullLines;
+  let caretLineIdx = -1;
+  if (typewriterChars !== null) {
+    let rem = typewriterChars;
+    lines = fullLines.map((ln, idx) => {
+      const chars = Array.from(ln);
+      if (rem <= 0) return '';
+      if (rem >= chars.length) {
+        rem -= chars.length;
+        if (rem === 0) caretLineIdx = idx;
+        return ln;
+      }
+      caretLineIdx = idx;
+      const slice = chars.slice(0, rem).join('');
+      rem = 0;
+      return slice;
+    });
+    if (caretLineIdx === -1) caretLineIdx = 0;
+  }
+
+  const totalHeight = fullLines.length * lineHeightPx;
   const startY = -totalHeight / 2 + lineHeightPx / 2;
   const align = layer.align || 'center';
   const anchorX = align === 'left' ? -maxWidth / 2 : align === 'right' ? maxWidth / 2 : 0;
@@ -855,7 +1003,8 @@ function drawStickerTextLayer(ctx: CanvasRenderingContext2D, layer: StickerTextL
 
   // Pill badge enclosure
   if (layer.effect === 'pill') {
-    const maxLineW = Math.max(...lines.map((ln) => measureTextSpaced(ctx, ln, spacing)), 80);
+    const activeLines = lines.some((l) => l.length > 0) ? lines : fullLines;
+    const maxLineW = Math.max(...activeLines.map((ln) => measureTextSpaced(ctx, ln, spacing)), 80);
     const padX = 46;
     const padY = 26;
     ctx.fillStyle = layer.color2 || '#FFFFFF';
@@ -871,7 +1020,8 @@ function drawStickerTextLayer(ctx: CanvasRenderingContext2D, layer: StickerTextL
     lines.forEach((ln, idx) => {
       if (!ln.trim()) return;
       const lw = measureTextSpaced(ctx, ln, spacing);
-      const y = startY + idx * lineHeightPx;
+      const waveY = isWave ? Math.sin(wavePhase - idx * 0.9) * 10 : 0;
+      const y = startY + idx * lineHeightPx + waveY;
       const padX = 24;
       const padY = Math.round(fontSize * 0.18);
       const bx = align === 'left' ? anchorX - padX : align === 'right' ? anchorX - lw - padX : -lw / 2 - padX;
@@ -883,51 +1033,72 @@ function drawStickerTextLayer(ctx: CanvasRenderingContext2D, layer: StickerTextL
 
   // Render each line according to effect
   lines.forEach((ln, idx) => {
-    const y = startY + idx * lineHeightPx;
+    const waveY = isWave ? Math.sin(wavePhase - idx * 0.9) * 10 : 0;
+    const y = startY + idx * lineHeightPx + waveY;
 
-    if (layer.effect === 'extrude') {
+    if (ln.length > 0) {
+      if (layer.effect === 'extrude') {
+        ctx.save();
+        ctx.shadowColor = 'transparent';
+        ctx.fillStyle = layer.color2 || '#1E1B4B';
+        for (let d = 10; d >= 1; d--) {
+          drawTextSpaced(ctx, ln, anchorX + d * 1.6, y + d * 1.6, align, spacing, 'fill');
+        }
+        ctx.restore();
+      }
+
+      if (layer.effect === 'diecut') {
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = layer.outlineColor || '#FFFFFF';
+        ctx.lineWidth = Math.max(18, layer.outlineWidth || 22);
+        drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'stroke');
+        ctx.restore();
+      } else if (layer.outlineWidth > 0) {
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = layer.outlineColor || '#0F172A';
+        ctx.lineWidth = layer.outlineWidth;
+        drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'stroke');
+        ctx.restore();
+      }
+
+      if (layer.effect === 'neon') {
+        ctx.save();
+        ctx.shadowColor = layer.color || '#FF6B8B';
+        ctx.shadowBlur = 32;
+        ctx.strokeStyle = layer.color || '#FF6B8B';
+        ctx.lineWidth = 4;
+        drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'stroke');
+        ctx.fillStyle = '#FFFFFF';
+        drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'fill');
+        ctx.restore();
+      } else {
+        ctx.fillStyle = layer.effect === 'pill' ? (layer.color || '#0F172A') : fillStyle;
+        drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'fill');
+      }
+    }
+
+    // Blinking typewriter caret
+    if (showCaret && idx === caretLineIdx) {
+      const lw = measureTextSpaced(ctx, ln, spacing);
+      const caretX =
+        align === 'left'
+          ? anchorX + lw + 6
+          : align === 'right'
+          ? anchorX + 6
+          : lw / 2 + 6;
       ctx.save();
       ctx.shadowColor = 'transparent';
-      ctx.fillStyle = layer.color2 || '#1E1B4B';
-      for (let d = 10; d >= 1; d--) {
-        drawTextSpaced(ctx, ln, anchorX + d * 1.6, y + d * 1.6, align, spacing, 'fill');
-      }
+      ctx.fillStyle = layer.effect === 'pill' ? (layer.color || '#0F172A') : (layer.color || '#FFFFFF');
+      roundRectPath(ctx, caretX, y - fontSize * 0.44, Math.max(4, Math.round(fontSize * 0.08)), fontSize * 0.88, 3);
+      ctx.fill();
       ctx.restore();
     }
-
-    if (layer.effect === 'diecut') {
-      ctx.save();
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = layer.outlineColor || '#FFFFFF';
-      ctx.lineWidth = Math.max(18, layer.outlineWidth || 22);
-      drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'stroke');
-      ctx.restore();
-    } else if (layer.outlineWidth > 0) {
-      ctx.save();
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = layer.outlineColor || '#0F172A';
-      ctx.lineWidth = layer.outlineWidth;
-      drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'stroke');
-      ctx.restore();
-    }
-
-    if (layer.effect === 'neon') {
-      ctx.save();
-      ctx.shadowColor = layer.color || '#FF6B8B';
-      ctx.shadowBlur = 32;
-      ctx.strokeStyle = layer.color || '#FF6B8B';
-      ctx.lineWidth = 4;
-      drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'stroke');
-      ctx.fillStyle = '#FFFFFF';
-      drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'fill');
-      ctx.restore();
-      return;
-    }
-
-    ctx.fillStyle = layer.effect === 'pill' ? (layer.color || '#0F172A') : fillStyle;
-    drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'fill');
   });
+
+  ctx.restore();
 }
 
 // ==================== BRUSHES ====================
@@ -1016,8 +1187,18 @@ export function drawBrushLayer(ctx: CanvasRenderingContext2D, layer: BrushLayer)
 }
 
 // ==================== GOBO SHADOWS ====================
+function hexToRgba(hex: string | undefined, alpha: number): string {
+  const raw = (hex || '#000000').replace('#', '');
+  if (raw.length !== 6) return `rgba(0, 0, 0, ${alpha})`;
+  const r = parseInt(raw.slice(0, 2), 16);
+  const g = parseInt(raw.slice(2, 4), 16);
+  const b = parseInt(raw.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return `rgba(0, 0, 0, ${alpha})`;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
-  const { type, opacity, blur, rotation } = story.gobo;
+  const { type, opacity, blur, rotation, color } = story.gobo;
   if (type === 'none' || opacity <= 0) return;
 
   ctx.save();
@@ -1028,19 +1209,24 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
     const cx = CANVAS_W / 2 + Math.sin((rotation * Math.PI) / 180) * 180;
     const cy = CANVAS_H * 0.44 + Math.cos((rotation * Math.PI) / 180) * 120;
     const g = ctx.createRadialGradient(cx, cy, 120, cx, cy, 780);
-    g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(0.65, 'rgba(0,0,0,0.45)');
-    g.addColorStop(1, 'rgba(0,0,0,0.88)');
+    g.addColorStop(0, hexToRgba(color, 0));
+    g.addColorStop(0.65, hexToRgba(color, 0.45));
+    g.addColorStop(1, hexToRgba(color, 0.88));
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
   } else {
     ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
     ctx.rotate((rotation * Math.PI) / 180);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+    ctx.fillStyle = hexToRgba(color, 0.74);
 
     if (type === 'persiana') {
       for (let y = -1500; y < 1500; y += 165) {
         ctx.fillRect(-1500, y, 3000, 74);
+      }
+    } else if (type === 'veneziana') {
+      // Fine architectural slatted louvers
+      for (let y = -1500; y < 1500; y += 72) {
+        ctx.fillRect(-1500, y, 3000, 30);
       }
     } else if (type === 'folhas') {
       for (let i = 0; i < 10; i++) {
@@ -1052,6 +1238,65 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
         ctx.fill();
         ctx.restore();
       }
+    } else if (type === 'palmeira') {
+      // Sweeping tropical palm frond shadows from upper corner
+      ctx.save();
+      ctx.translate(-480, -820);
+      ctx.lineWidth = 28;
+      ctx.strokeStyle = hexToRgba(color, 0.78);
+      ctx.beginPath();
+      ctx.moveTo(-120, -120);
+      ctx.quadraticCurveTo(380, 320, 1080, 960);
+      ctx.stroke();
+
+      for (let i = 0; i < 14; i++) {
+        const t = i / 13;
+        const sx = -40 + t * 980;
+        const sy = -40 + t * 880;
+        // Upper leaflet
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(-0.25 + t * 0.35);
+        ctx.beginPath();
+        ctx.ellipse(240, -10, 260, 26, 0.18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        // Lower leaflet
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(1.15 - t * 0.25);
+        ctx.beginPath();
+        ctx.ellipse(220, 12, 240, 24, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    } else if (type === 'monstera') {
+      // Sculptural tropical Monstera leaf shadows
+      const positions = [
+        { x: -340, y: -560, s: 1.15, r: 0.45 },
+        { x: 390, y: -180, s: 1.0, r: -2.45 },
+        { x: -280, y: 580, s: 1.25, r: 0.85 },
+      ];
+      positions.forEach((p) => {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.r);
+        ctx.scale(p.s, p.s);
+        // Heart-like leaf silhouette with finger cutouts via layered lobes
+        for (let k = -3; k <= 3; k++) {
+          ctx.save();
+          ctx.rotate(k * 0.32);
+          ctx.beginPath();
+          ctx.ellipse(0, -180, 52, 220, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.beginPath();
+        ctx.ellipse(0, 60, 130, 140, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
     } else if (type === 'janela') {
       ctx.fillRect(-1200, -1400, 2400, 560);
       ctx.fillRect(-1200, 840, 2400, 560);
@@ -1059,6 +1304,49 @@ function drawGoboOverlay(ctx: CanvasRenderingContext2D, story: StoryDoc): void {
       ctx.fillRect(520, -1400, 680, 2800);
       ctx.fillRect(-32, -1400, 64, 2800);
       ctx.fillRect(-1200, -32, 2400, 64);
+    } else if (type === 'arco') {
+      // Mediterranean arched window light opening surrounded by soft shadow
+      ctx.beginPath();
+      ctx.rect(-1500, -1500, 3000, 3000);
+      // Cutout arch (counter-clockwise via evenodd)
+      const aw = 680;
+      const ah = 1220;
+      const ar = aw / 2;
+      ctx.moveTo(-aw / 2, ah / 2);
+      ctx.lineTo(-aw / 2, -ah / 2 + ar);
+      ctx.arc(0, -ah / 2 + ar, ar, Math.PI, 0, false);
+      ctx.lineTo(aw / 2, ah / 2);
+      ctx.closePath();
+      ctx.fill('evenodd');
+    } else if (type === 'grades') {
+      // Industrial loft mullion grid
+      ctx.fillRect(-1500, -1500, 3000, 520);
+      ctx.fillRect(-1500, 980, 3000, 520);
+      ctx.fillRect(-1500, -1500, 980, 3000);
+      ctx.fillRect(520, -1500, 980, 3000);
+      for (const vx of [-210, 180]) {
+        ctx.fillRect(vx - 18, -1200, 36, 2400);
+      }
+      for (const hy of [-560, -120, 320, 740]) {
+        ctx.fillRect(-1200, hy - 18, 2400, 36);
+      }
+    } else if (type === 'diagonal') {
+      // Dramatic architectural sunbeam slicing diagonally across room
+      ctx.beginPath();
+      ctx.moveTo(-1600, -1600);
+      ctx.lineTo(1600, -1600);
+      ctx.lineTo(1600, -420);
+      ctx.lineTo(-1600, 180);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(-1600, 760);
+      ctx.lineTo(1600, 160);
+      ctx.lineTo(1600, 1600);
+      ctx.lineTo(-1600, 1600);
+      ctx.closePath();
+      ctx.fill();
     }
   }
   ctx.restore();
@@ -1280,6 +1568,7 @@ export interface RenderOptions {
   guides?: SnapGuides;
   activeBrushLayer?: BrushLayer | null;
   brand: BrandKit;
+  animTimeSec?: number | null;
 }
 
 export function renderStoryCanvas(
@@ -1327,7 +1616,7 @@ export function renderStoryCanvas(
       } else if (layer.type === 'widget') {
         drawWidgetLayer(ctx, layer, opts.brand);
       } else if (layer.type === 'sticker') {
-        drawStickerTextLayer(ctx, layer);
+        drawStickerTextLayer(ctx, layer, opts.animTimeSec);
       }
     }
     ctx.restore();

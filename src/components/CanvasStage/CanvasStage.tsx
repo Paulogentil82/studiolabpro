@@ -2,14 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ClipboardCopy,
   Download,
+  Film,
   Magnet,
   Maximize2,
   MousePointer2,
   Paintbrush,
   Pencil,
   Pipette,
+  Play,
   Shield,
   Signature,
+  Square,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -62,6 +65,14 @@ export const CanvasStage: React.FC = () => {
     applySampledColor,
     setActiveTab,
     exportIsolatedLayerPng,
+    isPlayingAnim,
+    animPlayNonce,
+    animTotalDuration,
+    hasAnimatedText,
+    isExportingVideo,
+    playAnimations,
+    stopAnimations,
+    exportStoryVideo,
   } = useStudio();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -74,6 +85,7 @@ export const CanvasStage: React.FC = () => {
 
   const [guides, setGuides] = useState<SnapGuides>(EMPTY_GUIDES);
   const guidesRef = useRef<SnapGuides>(EMPTY_GUIDES);
+  const [animProgress, setAnimProgress] = useState(0);
 
   // Pointer & Multitouch state
   const activePointersRef = useRef<Map<number, PointerCoord>>(new Map());
@@ -93,30 +105,56 @@ export const CanvasStage: React.FC = () => {
 
   const lastTapRef = useRef<{ time: number; layerId: string | null }>({ time: 0, layerId: null });
 
-  const drawNow = () => {
+  const drawNow = (animTimeSec: number | null = null) => {
     const canvas = canvasRef.current;
     if (!canvas || !currentStory) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     renderStoryCanvas(ctx, currentStory, {
       isExport: false,
-      selectedLayerId: toolMode === 'select' ? selectedLayerId : null,
+      selectedLayerId: animTimeSec !== null ? null : toolMode === 'select' ? selectedLayerId : null,
       activeGridCellIdx,
       showSafeZone,
-      guides: guidesRef.current,
+      guides: animTimeSec !== null ? EMPTY_GUIDES : guidesRef.current,
       activeBrushLayer: activeBrushRef.current,
       brand,
+      animTimeSec,
     });
   };
 
   useEffect(() => {
-    drawNow();
+    if (!isPlayingAnim) {
+      drawNow(null);
+    }
   });
 
   // Also re-render on asset hydration revision
   useEffect(() => {
-    drawNow();
-  }, [assetRevision]);
+    if (!isPlayingAnim) {
+      drawNow(null);
+    }
+  }, [assetRevision, isPlayingAnim]);
+
+  // 60fps Reels / Stories Animation Preview Loop
+  useEffect(() => {
+    if (!isPlayingAnim) {
+      setAnimProgress(0);
+      return;
+    }
+    let rafId = 0;
+    const startPerf = performance.now();
+    const total = Math.max(2.0, animTotalDuration);
+
+    const tick = (now: number) => {
+      const elapsedSec = ((now - startPerf) / 1000) % total;
+      setAnimProgress(elapsedSec);
+      drawNow(elapsedSec);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlayingAnim, animPlayNonce, animTotalDuration, currentStory, brand, showSafeZone]);
 
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>): PointerCoord => {
     const canvas = canvasRef.current!;
@@ -139,6 +177,7 @@ export const CanvasStage: React.FC = () => {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.preventDefault();
+    if (isPlayingAnim) stopAnimations();
     const canvas = canvasRef.current;
     if (!canvas || !currentStory) return;
     canvas.setPointerCapture(e.pointerId);
@@ -495,6 +534,37 @@ export const CanvasStage: React.FC = () => {
           <Shield className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Zona Segura IG</span>
         </button>
+
+        <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
+
+        <button
+          type="button"
+          onClick={() => (isPlayingAnim ? stopAnimations() : playAnimations())}
+          className={`px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
+            isPlayingAnim
+              ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/50'
+              : hasAnimatedText
+              ? 'bg-[#845EF7]/25 text-purple-200 border border-[#845EF7]/45 hover:bg-[#845EF7]/40'
+              : 'text-slate-300 hover:text-white hover:bg-white/10'
+          }`}
+          title={isPlayingAnim ? 'Parar prévia da animação' : 'Reproduzir animações dos textos (Reels/Stories)'}
+        >
+          {isPlayingAnim ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
+          <span className="hidden sm:inline">{isPlayingAnim ? 'Parar' : 'Animar'}</span>
+        </button>
+
+        {hasAnimatedText && (
+          <button
+            type="button"
+            disabled={isExportingVideo}
+            onClick={exportStoryVideo}
+            className="px-2.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 text-slate-200 hover:text-white hover:bg-white/10 transition whitespace-nowrap shrink-0 disabled:opacity-50"
+            title="Exportar Story animado como vídeo 1080×1920 (.webm)"
+          >
+            <Film className="w-3.5 h-3.5 text-[#FF6B8B]" />
+            <span className="hidden md:inline">{isExportingVideo ? 'Gravando...' : 'Vídeo'}</span>
+          </button>
+        )}
       </div>
 
       {/* Snap Magnetic Feedback */}
@@ -534,6 +604,29 @@ export const CanvasStage: React.FC = () => {
             onPointerCancel={handlePointerUp}
             className={`w-full h-full block rounded-2xl touch-none ${cursorClass}`}
           />
+
+          {/* Live Reels Animation Playback Bar */}
+          {isPlayingAnim && (
+            <div className="absolute inset-x-3 bottom-3 px-3 py-2 rounded-xl bg-[#070A13]/85 backdrop-blur-md border border-white/15 flex items-center gap-2.5 pointer-events-auto">
+              <button
+                type="button"
+                onClick={stopAnimations}
+                className="w-6 h-6 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-200 flex items-center justify-center shrink-0 transition"
+                title="Parar prévia"
+              >
+                <Square className="w-3 h-3 fill-current" />
+              </button>
+              <div className="flex-1 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                <div
+                  className="h-full accent-grad rounded-full"
+                  style={{ width: `${Math.min(100, (animProgress / Math.max(0.1, animTotalDuration)) * 100)}%` }}
+                />
+              </div>
+              <span className="text-[10.5px] font-mono tabular-nums text-slate-200 shrink-0">
+                {animProgress.toFixed(1)}s / {animTotalDuration.toFixed(1)}s
+              </span>
+            </div>
+          )}
         </div>
       </div>
 

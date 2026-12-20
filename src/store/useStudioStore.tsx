@@ -98,6 +98,16 @@ interface StudioContextValue {
   toastMessage: string | null;
   showToast: (msg: string) => void;
 
+  // Reels / Stories Text Animations
+  isPlayingAnim: boolean;
+  animPlayNonce: number;
+  animTotalDuration: number;
+  hasAnimatedText: boolean;
+  isExportingVideo: boolean;
+  playAnimations: () => void;
+  stopAnimations: () => void;
+  exportStoryVideo: () => Promise<void>;
+
   // History
   canUndo: boolean;
   canRedo: boolean;
@@ -196,6 +206,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [quickEditLayerId, setQuickEditLayerId] = useState<string | null>(null);
   const [lastSampledColor, setLastSampledColor] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isPlayingAnim, setIsPlayingAnim] = useState(false);
+  const [animPlayNonce, setAnimPlayNonce] = useState(0);
+  const [isExportingVideo, setIsExportingVideo] = useState(false);
 
   const historyRef = useRef<string[]>([]);
   const historyIdxRef = useRef<number>(-1);
@@ -350,6 +363,31 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [currentStory, selectedLayerId]
   );
 
+  const { hasAnimatedText, animTotalDuration } = useMemo(() => {
+    let maxEnd = 0;
+    let found = false;
+    for (const l of currentStory?.layers || []) {
+      if (l.visible && l.type === 'sticker' && l.animation && l.animation.type !== 'none') {
+        found = true;
+        const end = Math.max(0, l.animation.delay || 0) + Math.max(0.25, l.animation.duration || 1.1);
+        if (end > maxEnd) maxEnd = end;
+      }
+    }
+    return {
+      hasAnimatedText: found,
+      animTotalDuration: Math.max(3.0, Number((maxEnd + 1.2).toFixed(2))),
+    };
+  }, [currentStory]);
+
+  const playAnimations = useCallback(() => {
+    setIsPlayingAnim(true);
+    setAnimPlayNonce((n) => n + 1);
+  }, []);
+
+  const stopAnimations = useCallback(() => {
+    setIsPlayingAnim(false);
+  }, []);
+
   const undo = useCallback(() => {
     if (historyIdxRef.current <= 0) return;
     historyIdxRef.current -= 1;
@@ -420,6 +458,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setCurrentStoryId(id);
     setSelectedLayerId(null);
     setActiveGridCellIdx(null);
+    setIsPlayingAnim(false);
   }, []);
 
   const addStory = useCallback(() => {
@@ -1223,6 +1262,84 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('5 cores dominantes extraídas da foto para o Kit de Marca!');
   }, [renderCleanOffscreen, showToast]);
 
+  const exportStoryVideo = useCallback(async () => {
+    const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+    if (!cur) return;
+    if (typeof MediaRecorder === 'undefined') {
+      showToast('Seu navegador não suporta gravação de vídeo client-side.');
+      return;
+    }
+
+    setIsExportingVideo(true);
+    setIsPlayingAnim(false);
+    showToast('Gravando vídeo animado 1080×1920...');
+
+    try {
+      const off = document.createElement('canvas');
+      off.width = CANVAS_W;
+      off.height = CANVAS_H;
+      const oCtx = off.getContext('2d');
+      if (!oCtx) throw new Error('no-ctx');
+
+      const mimeCandidates = [
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+      ];
+      const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const stream = off.captureStream(30);
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType, videoBitsPerSecond: 6_000_000 } : undefined);
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      const donePromise = new Promise<Blob>((resolve) => {
+        recorder.onstop = () => {
+          resolve(new Blob(chunks, { type: mimeType || 'video/webm' }));
+        };
+      });
+
+      const totalMs = Math.round(animTotalDuration * 1000);
+      recorder.start();
+
+      await new Promise<void>((resolve) => {
+        const startPerf = performance.now();
+        const step = (now: number) => {
+          const elapsedMs = now - startPerf;
+          const tSec = Math.min(animTotalDuration, elapsedMs / 1000);
+          renderStoryCanvas(oCtx, cur, {
+            isExport: true,
+            brand: stateRef.current.brand,
+            animTimeSec: tSec,
+          });
+          if (elapsedMs < totalMs) {
+            requestAnimationFrame(step);
+          } else {
+            resolve();
+          }
+        };
+        requestAnimationFrame(step);
+      });
+
+      recorder.stop();
+      const videoBlob = await donePromise;
+      stream.getTracks().forEach((tr) => tr.stop());
+
+      const url = URL.createObjectURL(videoBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${cur.name.replace(/[^a-zA-Z0-9_-]/g, '_')}-animado.webm`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast('Vídeo animado (1080×1920) exportado com sucesso!');
+    } catch {
+      showToast('Não foi possível exportar o vídeo neste navegador.');
+    } finally {
+      setIsExportingVideo(false);
+    }
+  }, [animTotalDuration, showToast]);
+
   const value: StudioContextValue = {
     ready,
     assetRevision,
@@ -1254,6 +1371,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     applySampledColor,
     toastMessage,
     showToast,
+    isPlayingAnim,
+    animPlayNonce,
+    animTotalDuration,
+    hasAnimatedText,
+    isExportingVideo,
+    playAnimations,
+    stopAnimations,
+    exportStoryVideo,
     canUndo: historyMeta.idx > 0,
     canRedo: historyMeta.idx < historyMeta.len - 1,
     undo,

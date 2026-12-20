@@ -10,6 +10,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Film,
   GripVertical,
   Image as ImageIcon,
   Layers,
@@ -17,8 +18,10 @@ import {
   Lock,
   Paintbrush,
   Pencil,
+  Play,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   Type,
   Unlock,
@@ -26,7 +29,7 @@ import {
 } from 'lucide-react';
 import { CANVAS_H, CANVAS_W } from '../../canvasEngine/renderer';
 import { useStudio } from '../../store/useStudioStore';
-import { BlendMode, ShadowPreset, StudioLayer } from '../../types/studio';
+import { BlendMode, ShadowPreset, StudioLayer, TextAnimationType } from '../../types/studio';
 
 interface LayersSidebarProps {
   mobileOpen: boolean;
@@ -38,12 +41,27 @@ const SHADOW_PRESETS: Array<{ id: ShadowPreset; label: string }> = [
   { id: 'soft', label: 'Suave' },
   { id: 'strong', label: 'Forte' },
   { id: 'float', label: 'Flutuante' },
+  { id: 'bottom', label: 'Contato' },
+  { id: 'warm', label: 'Quente' },
+  { id: 'hard', label: 'Hard Pop' },
   { id: 'neon', label: 'Neon' },
+  { id: 'glow', label: 'Brilho' },
+];
+
+const TEXT_ANIM_PRESETS: Array<{ id: TextAnimationType; label: string }> = [
+  { id: 'none', label: 'Sem' },
+  { id: 'fade', label: 'Fade' },
+  { id: 'typewriter', label: 'Máquina' },
+  { id: 'pop', label: 'Pop' },
+  { id: 'slide-up', label: 'Subir' },
+  { id: 'bounce', label: 'Quicar' },
+  { id: 'wave', label: 'Onda' },
 ];
 
 export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onCloseMobile }) => {
   const {
     currentStory,
+    brand,
     selectedLayerId,
     selectedLayer,
     selectLayer,
@@ -55,6 +73,11 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
     commitHistory,
     setQuickEditLayerId,
     exportIsolatedLayerPng,
+    isPlayingAnim,
+    isExportingVideo,
+    playAnimations,
+    stopAnimations,
+    exportStoryVideo,
   } = useStudio();
 
   const [dragLayerId, setDragLayerId] = useState<string | null>(null);
@@ -143,6 +166,9 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
                     <span className={`truncate font-medium ${!layer.visible ? 'opacity-45 line-through' : ''}`}>
                       {layer.name}
                     </span>
+                    {layer.type === 'sticker' && layer.animation && layer.animation.type !== 'none' && (
+                      <Play className="w-3 h-3 text-[#FF6B8B] fill-current shrink-0" />
+                    )}
                   </div>
 
                   <div className="flex items-center gap-0.5 shrink-0">
@@ -248,6 +274,133 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
               </button>
             )}
 
+            {/* Quick Reels/Stories Text Animation Panel */}
+            {selectedLayer.type === 'sticker' && (
+              <div className="p-2.5 rounded-xl bg-[#090D18] border border-white/10 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-200 flex items-center gap-1.5">
+                    <Film className="w-3.5 h-3.5 text-[#FF6B8B]" />
+                    Animação Reels
+                  </span>
+                  {selectedLayer.animation && selectedLayer.animation.type !== 'none' && (
+                    <button
+                      type="button"
+                      onClick={() => (isPlayingAnim ? stopAnimations() : playAnimations())}
+                      className="text-[11px] font-semibold text-[#845EF7] hover:text-purple-300 flex items-center gap-1"
+                    >
+                      {isPlayingAnim ? <Square className="w-2.5 h-2.5 fill-current" /> : <Play className="w-2.5 h-2.5 fill-current" />}
+                      {isPlayingAnim ? 'Parar' : 'Testar'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-4 gap-1">
+                  {TEXT_ANIM_PRESETS.map((an) => {
+                    const active = (selectedLayer.animation?.type || 'none') === an.id;
+                    return (
+                      <button
+                        key={an.id}
+                        type="button"
+                        onClick={() => {
+                          updateLayer(
+                            selectedLayer.id,
+                            (l) =>
+                              l.type === 'sticker'
+                                ? {
+                                    ...l,
+                                    animation: {
+                                      type: an.id,
+                                      duration: l.animation?.duration ?? 1.2,
+                                      delay: l.animation?.delay ?? 0,
+                                    },
+                                  }
+                                : l,
+                            true
+                          );
+                          if (an.id !== 'none') {
+                            window.setTimeout(() => playAnimations(), 30);
+                          }
+                        }}
+                        className={`py-1 rounded-lg text-[10px] font-semibold transition truncate ${
+                          active ? 'bg-[#845EF7] text-white' : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {an.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedLayer.animation && selectedLayer.animation.type !== 'none' && (
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
+                          <span>Duração</span>
+                          <span className="font-mono tabular-nums text-slate-200">
+                            {(selectedLayer.animation.duration ?? 1.2).toFixed(1)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.4}
+                          max={3.0}
+                          step={0.1}
+                          value={selectedLayer.animation.duration ?? 1.2}
+                          onChange={(e) => {
+                            const d = Number(e.target.value);
+                            updateLayer(selectedLayer.id, (l) =>
+                              l.type === 'sticker'
+                                ? { ...l, animation: { type: l.animation?.type || 'fade', delay: l.animation?.delay || 0, duration: d } }
+                                : l
+                            );
+                          }}
+                          onMouseUp={commitHistory}
+                          onTouchEnd={commitHistory}
+                          className="studio-slider"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
+                          <span>Atraso</span>
+                          <span className="font-mono tabular-nums text-slate-200">
+                            {(selectedLayer.animation.delay ?? 0).toFixed(1)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={3.0}
+                          step={0.1}
+                          value={selectedLayer.animation.delay ?? 0}
+                          onChange={(e) => {
+                            const dl = Number(e.target.value);
+                            updateLayer(selectedLayer.id, (l) =>
+                              l.type === 'sticker'
+                                ? { ...l, animation: { type: l.animation?.type || 'fade', duration: l.animation?.duration ?? 1.2, delay: dl } }
+                                : l
+                            );
+                          }}
+                          onMouseUp={commitHistory}
+                          onTouchEnd={commitHistory}
+                          className="studio-slider"
+                        />
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isExportingVideo}
+                      onClick={exportStoryVideo}
+                      className="w-full py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[11px] font-semibold text-slate-100 flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                    >
+                      <Film className="w-3.5 h-3.5 text-[#FF6B8B]" />
+                      {isExportingVideo ? 'Gravando Vídeo...' : 'Exportar Vídeo Animado'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Sliders */}
             <div className="space-y-2.5 text-xs">
               <div>
@@ -329,8 +482,8 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
               </div>
 
               <div>
-                <label className="text-slate-400 block mb-1.5">Preset de Sombra</label>
-                <div className="grid grid-cols-5 gap-1">
+                <label className="text-slate-400 block mb-1.5">Preset de Sombra ({SHADOW_PRESETS.length - 1})</label>
+                <div className="grid grid-cols-3 gap-1">
                   {SHADOW_PRESETS.map((sp) => (
                     <button
                       key={sp.id}
@@ -359,23 +512,61 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
               </div>
 
               {selectedLayer.shadowPreset !== 'none' && (
-                <div>
-                  <div className="flex justify-between text-slate-400 mb-1">
-                    <span>Intensidade da Sombra</span>
-                    <span className="font-mono tabular-nums text-slate-200">{selectedLayer.shadowBlur}px</span>
+                <div className="space-y-2">
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-1">
+                      <span>{selectedLayer.shadowPreset === 'hard' ? 'Distância da Sombra' : 'Intensidade da Sombra'}</span>
+                      <span className="font-mono tabular-nums text-slate-200">{selectedLayer.shadowBlur}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={60}
+                      value={selectedLayer.shadowBlur}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) => ({ ...l, shadowBlur: Number(e.target.value) }))
+                      }
+                      onMouseUp={commitHistory}
+                      onTouchEnd={commitHistory}
+                      className="studio-slider"
+                    />
                   </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={60}
-                    value={selectedLayer.shadowBlur}
-                    onChange={(e) =>
-                      updateLayer(selectedLayer.id, (l) => ({ ...l, shadowBlur: Number(e.target.value) }))
-                    }
-                    onMouseUp={commitHistory}
-                    onTouchEnd={commitHistory}
-                    className="studio-slider"
-                  />
+
+                  {(selectedLayer.shadowPreset === 'neon' ||
+                    selectedLayer.shadowPreset === 'hard' ||
+                    selectedLayer.shadowPreset === 'glow') && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-400">Cor da Sombra</span>
+                      <div className="flex items-center gap-1">
+                        {['#0F172A', '#FFFFFF', brand.colors[0], brand.colors[1], brand.colors[2]].map((col, idx) => (
+                          <button
+                            key={`${col}-${idx}`}
+                            type="button"
+                            onClick={() =>
+                              updateLayer(selectedLayer.id, (l) => ({ ...l, shadowColor: col }), true)
+                            }
+                            className={`w-5 h-5 rounded-md border transition ${
+                              selectedLayer.shadowColor === col
+                                ? 'border-[#845EF7] scale-110'
+                                : 'border-white/25 hover:scale-105'
+                            }`}
+                            style={{ backgroundColor: col }}
+                            title={col}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          value={selectedLayer.shadowColor?.startsWith('#') ? selectedLayer.shadowColor : '#845EF7'}
+                          onChange={(e) =>
+                            updateLayer(selectedLayer.id, (l) => ({ ...l, shadowColor: e.target.value }))
+                          }
+                          onBlur={commitHistory}
+                          className="w-6 h-6 rounded-md bg-transparent border border-white/20 cursor-pointer"
+                          title="Cor personalizada"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

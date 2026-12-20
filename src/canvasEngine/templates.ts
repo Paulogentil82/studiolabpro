@@ -44,12 +44,29 @@ export function createDefaultStory(name = 'Story 1'): StoryDoc {
   };
 }
 
-export type BuiltInTemplateId = 'rotina' | 'antes-depois' | 'look' | 'polaroid' | 'informativo';
+export type TemplateCategory = 'Rotina' | 'Vendas' | 'Editorial' | 'Engajamento' | 'Viagem';
+
+export type BuiltInTemplateId =
+  | 'rotina'
+  | 'antes-depois'
+  | 'look'
+  | 'polaroid'
+  | 'informativo'
+  | 'lancamento'
+  | 'review'
+  | 'bom-dia-lembrete'
+  | 'caixinha'
+  | 'agenda-semana'
+  | 'viagem-35mm'
+  | 'depoimento'
+  | 'mural-4'
+  | 'treino-cafe';
 
 export interface BuiltInTemplateMeta {
   id: BuiltInTemplateId;
   title: string;
   subtitle: string;
+  category: TemplateCategory;
   accentFrom: string;
   accentTo: string;
 }
@@ -59,36 +76,113 @@ export const BUILTIN_TEMPLATES: BuiltInTemplateMeta[] = [
     id: 'rotina',
     title: 'Rotina Diária',
     subtitle: 'Foto em arco, checklist interativo e player musical',
+    category: 'Rotina',
     accentFrom: '#D7A97C',
     accentTo: '#5A3820',
   },
   {
-    id: 'antes-depois',
-    title: 'Antes & Depois',
-    subtitle: 'Grade dupla editável com selos de contraste',
+    id: 'bom-dia-lembrete',
+    title: 'Bom Dia Lembrete',
+    subtitle: 'Sombra palmeira, notificação estilo iOS e relógio',
+    category: 'Rotina',
+    accentFrom: '#EA580C',
+    accentTo: '#FACC15',
+  },
+  {
+    id: 'treino-cafe',
+    title: 'Treino & Café',
+    subtitle: 'Moldura REC, grade dupla, checklist e enquete',
+    category: 'Rotina',
+    accentFrom: '#059669',
+    accentTo: '#1E293B',
+  },
+  {
+    id: 'lancamento',
+    title: 'Lançamento & Oferta',
+    subtitle: 'Calendário em destaque, título degradê e botão CTA',
+    category: 'Vendas',
     accentFrom: '#845EF7',
-    accentTo: '#FF6B8B',
+    accentTo: '#360B3F',
+  },
+  {
+    id: 'depoimento',
+    title: 'Prova Social 5★',
+    subtitle: 'Raio solar diagonal, estrelas, depoimento e link',
+    category: 'Vendas',
+    accentFrom: '#F59E0B',
+    accentTo: '#1E1B4B',
+  },
+  {
+    id: 'agenda-semana',
+    title: 'Agenda & Evento',
+    subtitle: 'Sombra arco solar, calendário, pauta e botão CTA',
+    category: 'Vendas',
+    accentFrom: '#B45309',
+    accentTo: '#3C2A21',
   },
   {
     id: 'look',
     title: 'Look do Dia',
     subtitle: 'Editorial vertical, enquete votável e assinatura @',
+    category: 'Editorial',
     accentFrom: '#C99672',
     accentTo: '#3C2A21',
   },
   {
-    id: 'polaroid',
-    title: 'Polaroid Vintage',
-    subtitle: 'Duas polaroids inclinadas com legendas e grão 35mm',
-    accentFrom: '#EA580C',
-    accentTo: '#1B1642',
+    id: 'review',
+    title: 'Review Café Latte',
+    subtitle: 'Polaroid inclinada, filtro Café Latte e nota 5★',
+    category: 'Editorial',
+    accentFrom: '#C89F7C',
+    accentTo: '#4A2C1D',
   },
   {
     id: 'informativo',
     title: 'Card Informativo',
     subtitle: 'Fundo escuro com sombra Gobo, relógio e Glassmorphism',
+    category: 'Editorial',
     accentFrom: '#4C1D95',
     accentTo: '#0F172A',
+  },
+  {
+    id: 'antes-depois',
+    title: 'Antes & Depois',
+    subtitle: 'Grade dupla editável com selos de contraste',
+    category: 'Engajamento',
+    accentFrom: '#845EF7',
+    accentTo: '#FF6B8B',
+  },
+  {
+    id: 'caixinha',
+    title: 'Caixinha Aberta',
+    subtitle: 'Sombra monstera, foto em arco e caixa de pergunta',
+    category: 'Engajamento',
+    accentFrom: '#3D5E46',
+    accentTo: '#A3B18A',
+  },
+  {
+    id: 'viagem-35mm',
+    title: 'Diário 35mm',
+    subtitle: 'Moldura Kodak 35mm, filtro Fuji 400H, grão e clima',
+    category: 'Viagem',
+    accentFrom: '#2D6B84',
+    accentTo: '#EBD6B9',
+  },
+  {
+    id: 'polaroid',
+    title: 'Polaroid Vintage',
+    subtitle: 'Duas polaroids inclinadas com legendas e grão 35mm',
+    category: 'Viagem',
+    accentFrom: '#EA580C',
+    accentTo: '#1B1642',
+  },
+  {
+    id: 'mural-4',
+    title: 'Mural 2×2 Semana',
+    subtitle: 'Grade interativa de 4 fotos, filtro Terracota e música',
+    category: 'Viagem',
+    accentFrom: '#C26D4A',
+    accentTo: '#2A1D17',
   },
 ];
 
@@ -108,6 +202,7 @@ export function buildTemplateStory(
   const p2 = demos[2]?.assetId || 'demo_editorial_arch';
   const p3 = demos[3]?.assetId || 'demo_dark_studio';
   const p4 = demos[4]?.assetId || 'demo_botanico';
+  const p5 = demos[5]?.assetId || 'demo_mar_dourado';
 
   const makeImg = (partial: Partial<ImageLayer> & { assetId: string; name: string }): ImageLayer => ({
     id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -270,6 +365,498 @@ export function buildTemplateStory(
       makeImg({ assetId: p0, name: 'Polaroid 1', caption: 'manhã tranquila', x: 420, y: 650, w: 560, h: 590, shape: 'polaroid', rotation: -6, shadowPreset: 'float', shadowBlur: 32 }),
       makeImg({ assetId: p1, name: 'Polaroid 2', caption: 'pôr do sol dourado', x: 650, y: 1270, w: 560, h: 590, shape: 'polaroid', rotation: 6, shadowPreset: 'float', shadowBlur: 32 }),
       makeText({ text: 'memórias da semana', fontFamily: 'Caveat', fontSize: 88, color: '#FDE68A', y: 210, w: 780, h: 120 }),
+    ];
+  } else if (tplId === 'lancamento') {
+    next.bg = '#070A16';
+    next.frame = 'editorial';
+    next.filter.preset = 'cinema';
+    next.filter.intensity = 70;
+    next.filter.scrimBottom = 45;
+    next.layers = [
+      makeImg({ assetId: p3, name: 'Fundo Neon', x: 540, y: 960, w: 1080, h: 1920 }),
+      makeWidget({
+        widgetType: 'calendar',
+        name: 'Data do Lançamento',
+        x: 540,
+        y: 440,
+        w: 390,
+        h: 248,
+        theme: 'dark',
+        color: brand.colors[0] || '#845EF7',
+        badgeText: 'LANÇAMENTO',
+        title: '20',
+        subtitle: 'Às 19h · Vagas Limitadas',
+      }),
+      makeText({
+        text: 'NOVA COLEÇÃO\nNO AR',
+        effect: 'gradient',
+        fontFamily: 'Syne',
+        fontSize: 82,
+        fontWeight: 800,
+        color: '#FFFFFF',
+        color2: brand.colors[1] || '#FF6B8B',
+        x: 540,
+        y: 940,
+        w: 840,
+        h: 240,
+        shadowPreset: 'neon',
+        shadowColor: brand.colors[0] || '#845EF7',
+      }),
+      makeText({
+        text: 'Condição especial apenas nas primeiras 24 horas',
+        fontFamily: 'Plus Jakarta Sans',
+        fontSize: 34,
+        fontWeight: 500,
+        color: '#E2E8F0',
+        x: 540,
+        y: 1170,
+        w: 760,
+        h: 110,
+      }),
+      makeWidget({
+        widgetType: 'linkcta',
+        name: 'Botão CTA',
+        x: 540,
+        y: 1470,
+        w: 620,
+        h: 124,
+        theme: 'light',
+        color: brand.colors[0] || '#845EF7',
+        title: 'GARANTIR ACESSO',
+        subtitle: 'toque no link para conferir',
+      }),
+    ];
+  } else if (tplId === 'review') {
+    next.bg = '#EFE6DA';
+    next.filter.preset = 'cafe-latte';
+    next.filter.intensity = 80;
+    next.gobo = { type: 'janela', opacity: 32, blur: 24, rotation: -12, color: '#3B2314' };
+    next.layers = [
+      makeImg({
+        assetId: p0,
+        name: 'Foto Review',
+        caption: 'aprovadíssimo!',
+        x: 540,
+        y: 720,
+        w: 640,
+        h: 690,
+        shape: 'polaroid',
+        rotation: -3,
+        shadowPreset: 'warm',
+        shadowBlur: 30,
+      }),
+      makeText({
+        text: 'achado da semana',
+        fontFamily: 'Caveat',
+        fontSize: 92,
+        color: '#4A2C1D',
+        x: 540,
+        y: 200,
+        w: 820,
+        h: 120,
+        shadowPreset: 'none',
+        shadowBlur: 0,
+      }),
+      makeWidget({
+        widgetType: 'rating',
+        name: 'Avaliação 5 Estrelas',
+        x: 540,
+        y: 1420,
+        w: 620,
+        h: 256,
+        theme: 'light',
+        color: '#B45309',
+        badgeText: 'MINHA NOTA REAL',
+        title: 'Café Especial Artesanal',
+        subtitle: '5.0 / 5.0 · Textura cremosa e aroma incrível!',
+        ratingValue: 5,
+      }),
+    ];
+  } else if (tplId === 'bom-dia-lembrete') {
+    next.bg = '#1B1642';
+    next.filter.preset = 'clean-girl';
+    next.filter.intensity = 65;
+    next.filter.scrimTop = 22;
+    next.filter.scrimBottom = 30;
+    next.gobo = { type: 'palmeira', opacity: 42, blur: 16, rotation: 8, color: '#1E1B4B' };
+    next.layers = [
+      makeImg({ assetId: p1, name: 'Amanhecer', x: 540, y: 960, w: 1080, h: 1920 }),
+      makeWidget({
+        widgetType: 'clock',
+        name: 'Hora da Manhã',
+        x: 540,
+        y: 420,
+        w: 500,
+        h: 176,
+        theme: 'glass',
+        color: '#FBBF24',
+        title: '07:30',
+        subtitle: 'Sexta-feira · 24°C · Novo Começo',
+      }),
+      makeWidget({
+        widgetType: 'notification',
+        name: 'Lembrete iOS',
+        x: 540,
+        y: 1260,
+        w: 720,
+        h: 172,
+        theme: 'glass',
+        color: brand.colors[1] || '#FF6B8B',
+        badgeText: 'LEMBRETE DO DIA',
+        title: 'Respire fundo e comece leve:',
+        subtitle: 'Um passo feito hoje vale mais que mil planos perfeitos.',
+        options: ['agora'],
+      }),
+      makeText({
+        text: brand.handle || '@seu.usuario',
+        fontFamily: 'Montserrat',
+        fontSize: 28,
+        letterSpacing: 6,
+        color: '#FEF3C7',
+        x: 540,
+        y: 1620,
+        w: 520,
+        h: 72,
+      }),
+    ];
+  } else if (tplId === 'caixinha') {
+    next.bg = '#E9F2EA';
+    next.filter.preset = 'matcha';
+    next.filter.intensity = 70;
+    next.gobo = { type: 'monstera', opacity: 38, blur: 20, rotation: 0, color: '#1B3A24' };
+    next.layers = [
+      makeImg({
+        assetId: p4,
+        name: 'Foto Botânica',
+        x: 540,
+        y: 720,
+        w: 760,
+        h: 980,
+        shape: 'arch',
+        shadowPreset: 'warm',
+        shadowBlur: 26,
+      }),
+      makeText({
+        text: 'ME PERGUNTE ALGO',
+        effect: 'highlight',
+        fontFamily: 'Montserrat',
+        fontSize: 42,
+        fontWeight: 800,
+        color: '#FFFFFF',
+        color2: '#2D5A3D',
+        x: 540,
+        y: 230,
+        w: 760,
+        h: 110,
+      }),
+      makeWidget({
+        widgetType: 'pergunta',
+        name: 'Caixa de Pergunta',
+        x: 540,
+        y: 1360,
+        w: 660,
+        h: 210,
+        theme: 'light',
+        color: '#2D5A3D',
+        title: 'Vamos conversar hoje?',
+        subtitle: 'Mande sua dúvida sobre rotina, criação ou bastidores...',
+      }),
+    ];
+  } else if (tplId === 'agenda-semana') {
+    next.bg = '#F5EDE3';
+    next.filter.preset = 'terracota';
+    next.filter.intensity = 55;
+    next.gobo = { type: 'arco', opacity: 44, blur: 22, rotation: 0, color: '#3C2314' };
+    next.layers = [
+      makeImg({ assetId: p2, name: 'Fundo Editorial', x: 540, y: 960, w: 1080, h: 1920 }),
+      makeWidget({
+        widgetType: 'calendar',
+        name: 'Data Evento',
+        x: 310,
+        y: 440,
+        w: 360,
+        h: 240,
+        theme: 'light',
+        color: '#B45309',
+        badgeText: 'AGENDA',
+        title: '24',
+        subtitle: 'Horários Abertos',
+      }),
+      makeText({
+        text: 'AGENDA\nDA SEMANA',
+        fontFamily: 'Playfair Display',
+        fontSize: 66,
+        align: 'left',
+        color: '#FFFFFF',
+        x: 740,
+        y: 440,
+        w: 440,
+        h: 210,
+        maxWidth: 420,
+      }),
+      makeWidget({
+        widgetType: 'checklist',
+        name: 'Horários',
+        x: 540,
+        y: 1060,
+        w: 700,
+        h: 340,
+        theme: 'light',
+        color: '#B45309',
+        title: 'HORÁRIOS DISPONÍVEIS',
+        checklistItems: [
+          { text: 'Terça-feira · 10h00 e 15h00', checked: true },
+          { text: 'Quinta-feira · 14h30 (Última vaga)', checked: true },
+          { text: 'Sexta-feira · 09h00 e 16h30', checked: false },
+        ],
+      }),
+      makeWidget({
+        widgetType: 'linkcta',
+        name: 'Agendar',
+        x: 540,
+        y: 1470,
+        w: 620,
+        h: 120,
+        theme: 'dark',
+        color: '#D97706',
+        title: 'RESERVAR HORÁRIO',
+        subtitle: 'clique aqui ou chame no direct',
+      }),
+    ];
+  } else if (tplId === 'viagem-35mm') {
+    next.bg = '#0A0A0C';
+    next.frame = 'film35mm';
+    next.filter.preset = 'fuji-pro';
+    next.filter.intensity = 85;
+    next.filter.scrimBottom = 35;
+    next.effects.grain = true;
+    next.effects.grainAmount = 60;
+    next.effects.lightLeak = true;
+    next.effects.lightLeakAmount = 48;
+    next.layers = [
+      makeImg({ assetId: p5, name: 'Brisa Mar', x: 540, y: 960, w: 1080, h: 1920 }),
+      makeText({
+        text: 'POSTAIS DE VERÃO',
+        fontFamily: 'Playfair Display',
+        italic: true,
+        fontSize: 72,
+        letterSpacing: 4,
+        color: '#FFFFFF',
+        x: 540,
+        y: 340,
+        w: 820,
+        h: 140,
+      }),
+      makeWidget({
+        widgetType: 'clock',
+        name: 'Local & Clima',
+        x: 540,
+        y: 1490,
+        w: 560,
+        h: 170,
+        theme: 'glass',
+        color: '#38BDF8',
+        title: '16:40',
+        subtitle: '29°C · Litoral · Brisa do Mar',
+      }),
+    ];
+  } else if (tplId === 'depoimento') {
+    next.bg = '#0C1120';
+    next.filter.preset = 'moody';
+    next.filter.intensity = 70;
+    next.gobo = { type: 'diagonal', opacity: 46, blur: 20, rotation: -6, color: '#020617' };
+    next.layers = [
+      makeImg({ assetId: p3, name: 'Fundo Dark', x: 540, y: 960, w: 1080, h: 1920 }),
+      makeText({
+        text: 'RESULTADO REAL',
+        effect: 'pill',
+        fontFamily: 'Montserrat',
+        fontSize: 30,
+        color: '#0F172A',
+        color2: '#FBBF24',
+        x: 540,
+        y: 300,
+        w: 440,
+        h: 82,
+      }),
+      makeWidget({
+        widgetType: 'rating',
+        name: 'Nota Cliente',
+        x: 540,
+        y: 620,
+        w: 620,
+        h: 244,
+        theme: 'glass',
+        color: '#FBBF24',
+        badgeText: 'CLIENTE VERIFICADA',
+        title: 'Experiência impecável',
+        subtitle: '5.0 / 5.0 · Superou todas as expectativas!',
+        ratingValue: 5,
+      }),
+      makeWidget({
+        widgetType: 'glasscard',
+        name: 'Depoimento',
+        x: 540,
+        y: 1040,
+        w: 740,
+        h: 340,
+        theme: 'dark',
+        color: brand.colors[0] || '#845EF7',
+        badgeText: 'O QUE ESTÃO DIZENDO',
+        title: '“Transformou meus Stories”',
+        subtitle: 'Em menos de uma semana minhas respostas no direct triplicaram. O visual ficou profissional em minutos!',
+      }),
+      makeWidget({
+        widgetType: 'linkcta',
+        name: 'CTA Prova Social',
+        x: 540,
+        y: 1470,
+        w: 600,
+        h: 120,
+        theme: 'brand',
+        color: brand.colors[0] || '#845EF7',
+        title: 'QUERO CONHECER',
+        subtitle: 'toque aqui e veja os detalhes',
+      }),
+    ];
+  } else if (tplId === 'mural-4') {
+    next.bg = '#1A1412';
+    next.filter.preset = 'terracota';
+    next.filter.intensity = 65;
+    next.effects.grain = true;
+    next.effects.grainAmount = 35;
+    const grid4: GridLayer = {
+      id: `grid4_${Date.now()}`,
+      type: 'grid',
+      name: 'Grade 4 Fotos',
+      x: CANVAS_W / 2,
+      y: 860,
+      w: 960,
+      h: 1220,
+      scale: 100,
+      rotation: 0,
+      opacity: 100,
+      blend: 'source-over',
+      shadowPreset: 'soft',
+      shadowBlur: 20,
+      visible: true,
+      locked: false,
+      gridPreset: '4-quad',
+      gap: 20,
+      radius: 26,
+      cells: [
+        { id: 'm0', assetId: p0, zoom: 1, offsetX: 0, offsetY: 0 },
+        { id: 'm1', assetId: p1, zoom: 1, offsetX: 0, offsetY: 0 },
+        { id: 'm2', assetId: p4, zoom: 1, offsetX: 0, offsetY: 0 },
+        { id: 'm3', assetId: p5, zoom: 1, offsetX: 0, offsetY: 0 },
+      ],
+    };
+    next.layers = [
+      grid4,
+      makeText({
+        text: 'DUMP DA SEMANA',
+        effect: 'diecut',
+        fontFamily: 'Syne',
+        fontSize: 56,
+        fontWeight: 800,
+        color: '#2A1D17',
+        outlineColor: '#FDF6EC',
+        outlineWidth: 24,
+        x: 540,
+        y: 860,
+        w: 760,
+        h: 130,
+        shadowPreset: 'hard',
+        shadowBlur: 20,
+        shadowColor: 'rgba(0,0,0,0.55)',
+      }),
+      makeWidget({
+        widgetType: 'music',
+        name: 'Trilha da Semana',
+        x: 540,
+        y: 1620,
+        w: 680,
+        h: 168,
+        theme: 'dark',
+        color: '#EA580C',
+        title: 'Sunday Mood',
+        subtitle: 'Indie Chill · Playlist da Semana',
+        coverAssetId: p1,
+      }),
+    ];
+  } else if (tplId === 'treino-cafe') {
+    next.bg = '#0B131E';
+    next.frame = 'viewfinder';
+    next.filter.preset = 'rio-verao';
+    next.filter.intensity = 50;
+    const grid2: GridLayer = {
+      id: `grid2_${Date.now()}`,
+      type: 'grid',
+      name: 'Grade Treino & Café',
+      x: CANVAS_W / 2,
+      y: CANVAS_H / 2,
+      w: 940,
+      h: 1620,
+      scale: 100,
+      rotation: 0,
+      opacity: 100,
+      blend: 'source-over',
+      shadowPreset: 'none',
+      shadowBlur: 0,
+      visible: true,
+      locked: false,
+      gridPreset: '2-split-v',
+      gap: 20,
+      radius: 26,
+      cells: [
+        { id: 'tc0', assetId: p4, zoom: 1, offsetX: 0, offsetY: 0 },
+        { id: 'tc1', assetId: p0, zoom: 1, offsetX: 0, offsetY: 0 },
+      ],
+    };
+    next.layers = [
+      grid2,
+      makeText({
+        text: 'TREINO + CAFÉ',
+        effect: 'highlight',
+        fontFamily: 'Montserrat',
+        fontSize: 44,
+        fontWeight: 800,
+        color: '#FFFFFF',
+        color2: '#10B981',
+        x: 540,
+        y: 310,
+        w: 640,
+        h: 104,
+      }),
+      makeWidget({
+        widgetType: 'checklist',
+        name: 'Check Manhã',
+        x: 540,
+        y: 960,
+        w: 640,
+        h: 310,
+        theme: 'glass',
+        color: '#10B981',
+        title: 'MISSÃO MATINAL',
+        checklistItems: [
+          { text: '500ml de água ao acordar', checked: true },
+          { text: '45 min de treino concluído', checked: true },
+          { text: 'Café reforçado pós-treino', checked: true },
+        ],
+      }),
+      makeWidget({
+        widgetType: 'enquete',
+        name: 'Enquete Treino',
+        x: 540,
+        y: 1470,
+        w: 640,
+        h: 260,
+        theme: 'dark',
+        color: '#10B981',
+        title: 'Já se movimentou hoje?',
+        options: ['Tá pago!', 'Vou já já'],
+        pollVotes: [74, 26],
+      }),
     ];
   } else {
     // informativo

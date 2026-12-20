@@ -6,11 +6,14 @@ import {
   BookmarkPlus,
   ClipboardCopy,
   Download,
+  Film,
   ImagePlus,
   Layers,
+  Play,
   Plus,
   Search,
   Sparkles,
+  Square,
   Star,
   Trash2,
   Type,
@@ -27,7 +30,14 @@ import {
 import { PngCustomizerOptions, renderCustomizedPng } from '../../canvasEngine/templates';
 import { assetStore } from '../../storage/indexedDB';
 import { useStudio } from '../../store/useStudioStore';
-import { StickerCategory, StickerTextLayer, TextAlignMode, TextEffectStyle } from '../../types/studio';
+import {
+  StickerCategory,
+  StickerTextLayer,
+  TextAlignMode,
+  TextAnimationConfig,
+  TextAnimationType,
+  TextEffectStyle,
+} from '../../types/studio';
 import { BrandSwatches } from '../Inspector/BrandSwatches';
 
 type StickerSubTab = 'catalogo' | 'texto' | 'png' | 'lote' | 'biblioteca';
@@ -55,6 +65,16 @@ const TEXT_EFFECTS: Array<{ id: TextEffectStyle; label: string }> = [
   { id: 'pill', label: 'Badge' },
 ];
 
+const TEXT_ANIMATIONS: Array<{ id: TextAnimationType; label: string }> = [
+  { id: 'none', label: 'Sem' },
+  { id: 'fade', label: 'Fade' },
+  { id: 'typewriter', label: 'Máquina' },
+  { id: 'pop', label: 'Pop' },
+  { id: 'slide-up', label: 'Subir' },
+  { id: 'bounce', label: 'Quicar' },
+  { id: 'wave', label: 'Onda' },
+];
+
 const CATEGORIES: Array<'Todos' | 'Favoritas' | StickerCategory> = [
   'Todos',
   'Favoritas',
@@ -80,6 +100,11 @@ export const StickerStudio: React.FC = () => {
     deleteSavedSticker,
     generateBatchStickers,
     showToast,
+    isPlayingAnim,
+    isExportingVideo,
+    playAnimations,
+    stopAnimations,
+    exportStoryVideo,
   } = useStudio();
 
   const [subTab, setSubTab] = useState<StickerSubTab>('catalogo');
@@ -154,6 +179,11 @@ export const StickerStudio: React.FC = () => {
   const [draftCurveRadius, setDraftCurveRadius] = useState(250);
   const [draftOutlineColor, setDraftOutlineColor] = useState('#FFFFFF');
   const [draftOutlineWidth, setDraftOutlineWidth] = useState(0);
+  const [draftAnim, setDraftAnim] = useState<TextAnimationConfig>({
+    type: 'none',
+    duration: 1.2,
+    delay: 0,
+  });
 
   // Active values (either live selected layer or draft)
   const textVal = editingTextLayer ? editingTextLayer.text : draftText;
@@ -168,6 +198,9 @@ export const StickerStudio: React.FC = () => {
   const curveVal = editingTextLayer ? editingTextLayer.curveRadius : draftCurveRadius;
   const outlineColVal = editingTextLayer ? editingTextLayer.outlineColor : draftOutlineColor;
   const outlineWVal = editingTextLayer ? editingTextLayer.outlineWidth : draftOutlineWidth;
+  const animVal: TextAnimationConfig = editingTextLayer
+    ? editingTextLayer.animation || { type: 'none', duration: 1.2, delay: 0 }
+    : draftAnim;
 
   const patchText = (patch: Partial<StickerTextLayer>, commit = false) => {
     if (editingTextLayer) {
@@ -189,6 +222,20 @@ export const StickerStudio: React.FC = () => {
       if (patch.curveRadius !== undefined) setDraftCurveRadius(patch.curveRadius);
       if (patch.outlineColor !== undefined) setDraftOutlineColor(patch.outlineColor);
       if (patch.outlineWidth !== undefined) setDraftOutlineWidth(patch.outlineWidth);
+      if (patch.animation !== undefined) setDraftAnim(patch.animation);
+    }
+  };
+
+  const patchAnim = (patch: Partial<TextAnimationConfig>, commit = false, autoPreview = false) => {
+    const next: TextAnimationConfig = {
+      type: animVal.type,
+      duration: animVal.duration,
+      delay: animVal.delay,
+      ...patch,
+    };
+    patchText({ animation: next }, commit);
+    if (autoPreview && editingTextLayer && next.type !== 'none') {
+      window.setTimeout(() => playAnimations(), 30);
     }
   };
 
@@ -211,7 +258,11 @@ export const StickerStudio: React.FC = () => {
       curveRadius: draftCurveRadius,
       outlineColor: draftOutlineColor,
       outlineWidth: draftEffect === 'diecut' ? Math.max(18, draftOutlineWidth) : draftOutlineWidth,
+      animation: draftAnim.type !== 'none' ? { ...draftAnim } : undefined,
     });
+    if (draftAnim.type !== 'none') {
+      window.setTimeout(() => playAnimations(), 40);
+    }
     showToast('Texto adicionado ao Story!');
   };
 
@@ -823,6 +874,98 @@ export const StickerStudio: React.FC = () => {
               activeColor={colorVal}
               onPick={(hex) => patchText({ color: hex }, true)}
             />
+          </div>
+
+          {/* Reels / Stories Text Animation Controls */}
+          <div className="border-t border-white/10 pt-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-slate-200">Animação Reels / Stories</span>
+              {animVal.type !== 'none' && (
+                <button
+                  type="button"
+                  onClick={() => (isPlayingAnim ? stopAnimations() : playAnimations())}
+                  className="text-[11px] font-semibold text-[#845EF7] hover:text-purple-300 flex items-center gap-1"
+                >
+                  {isPlayingAnim ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
+                  {isPlayingAnim ? 'Parar' : 'Testar'}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-4 gap-1">
+              {TEXT_ANIMATIONS.map((an) => (
+                <button
+                  key={an.id}
+                  type="button"
+                  onClick={() => patchAnim({ type: an.id }, true, true)}
+                  className={`py-1.5 px-1 rounded-lg text-[10.5px] font-semibold transition truncate ${
+                    animVal.type === an.id
+                      ? 'bg-[#845EF7] text-white shadow'
+                      : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {an.label}
+                </button>
+              ))}
+            </div>
+
+            {animVal.type !== 'none' && (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-1">
+                      <span>Duração</span>
+                      <span className="font-mono tabular-nums text-white">{animVal.duration.toFixed(1)}s</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={3.0}
+                      step={0.1}
+                      value={animVal.duration}
+                      onChange={(e) => patchAnim({ duration: Number(e.target.value) })}
+                      onMouseUp={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-slate-400 mb-1">
+                      <span>Atraso (Delay)</span>
+                      <span className="font-mono tabular-nums text-white">{animVal.delay.toFixed(1)}s</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={3.0}
+                      step={0.1}
+                      value={animVal.delay}
+                      onChange={(e) => patchAnim({ delay: Number(e.target.value) })}
+                      onMouseUp={commitHistory}
+                      className="studio-slider"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => (isPlayingAnim ? stopAnimations() : playAnimations())}
+                    className="py-1.5 px-2.5 rounded-lg bg-[#845EF7]/20 hover:bg-[#845EF7]/35 border border-[#845EF7]/40 text-purple-100 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition"
+                  >
+                    {isPlayingAnim ? <Square className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
+                    {isPlayingAnim ? 'Parar Prévia' : 'Testar no Canvas'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExportingVideo}
+                    onClick={exportStoryVideo}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-100 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                  >
+                    <Film className="w-3 h-3 text-[#FF6B8B]" />
+                    {isExportingVideo ? 'Gravando...' : 'Exportar Vídeo'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2 pt-1">

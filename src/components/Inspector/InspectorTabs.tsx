@@ -27,9 +27,9 @@ import {
   Vote,
   Wand2,
 } from 'lucide-react';
-import { FILTER_PRESETS } from '../../canvasEngine/renderer';
+import { FILTER_PRESETS, FilterCategory } from '../../canvasEngine/renderer';
 import { CURATED_PALETTES } from '../../canvasEngine/stickerCatalog';
-import { BUILTIN_TEMPLATES } from '../../canvasEngine/templates';
+import { BUILTIN_TEMPLATES, TemplateCategory } from '../../canvasEngine/templates';
 import { assetStore } from '../../storage/indexedDB';
 import { useStudio } from '../../store/useStudioStore';
 import {
@@ -44,6 +44,15 @@ import {
 import { BrandSwatches } from './BrandSwatches';
 
 // ==================== TAB 1: MODELOS & MEUS TEMPLATES ====================
+const TEMPLATE_CATEGORIES: Array<'Todos' | TemplateCategory> = [
+  'Todos',
+  'Rotina',
+  'Vendas',
+  'Editorial',
+  'Engajamento',
+  'Viagem',
+];
+
 export const ModelosTab: React.FC = () => {
   const {
     applyBuiltInTemplate,
@@ -54,7 +63,13 @@ export const ModelosTab: React.FC = () => {
   } = useStudio();
 
   const [tplName, setTplName] = useState('');
+  const [tplCategory, setTplCategory] = useState<'Todos' | TemplateCategory>('Todos');
   const [saving, setSaving] = useState(false);
+
+  const visibleTemplates =
+    tplCategory === 'Todos'
+      ? BUILTIN_TEMPLATES
+      : BUILTIN_TEMPLATES.filter((t) => t.category === tplCategory);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,33 +84,51 @@ export const ModelosTab: React.FC = () => {
 
   return (
     <div className="space-y-4 text-xs">
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="font-bold text-slate-200">Modelos Prontos (1-Clique)</h2>
-          <span className="text-[11px] text-slate-400">100% editáveis</span>
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold text-slate-200">
+            Modelos Prontos ({visibleTemplates.length})
+          </h2>
+          <span className="text-[11px] text-slate-400">1-clique · editáveis</span>
         </div>
+
+        {/* Category Filter Bar */}
+        <div className="flex flex-wrap gap-1">
+          {TEMPLATE_CATEGORIES.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setTplCategory(cat)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition whitespace-nowrap ${
+                tplCategory === cat
+                  ? 'bg-[#845EF7] text-white'
+                  : 'bg-[#0B1020] text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
         <div className="grid grid-cols-2 gap-2.5">
-          {BUILTIN_TEMPLATES.map((tpl, idx) => (
+          {visibleTemplates.map((tpl) => (
             <button
               key={tpl.id}
               type="button"
               onClick={() => applyBuiltInTemplate(tpl.id)}
-              className={`p-2.5 rounded-xl bg-[#0B1020] hover:bg-slate-800/80 border border-white/10 text-left transition ${
-                idx === BUILTIN_TEMPLATES.length - 1 ? 'col-span-2 flex items-center gap-3' : ''
-              }`}
+              className="p-2.5 rounded-xl bg-[#0B1020] hover:bg-slate-800/80 border border-white/10 text-left transition flex flex-col"
             >
               <div
-                className={`rounded-lg border border-white/10 flex items-center justify-center text-white/90 font-bold text-[11px] shrink-0 ${
-                  idx === BUILTIN_TEMPLATES.length - 1 ? 'w-16 h-16' : 'h-20 mb-2'
-                }`}
+                className="w-full h-20 mb-2 rounded-lg border border-white/10 flex flex-col items-center justify-center px-2 text-center text-white/95 font-bold text-[11px] shrink-0"
                 style={{
                   background: `linear-gradient(135deg, ${tpl.accentFrom}, ${tpl.accentTo})`,
                 }}
               >
-                {tpl.title.split(' ')[0]}
+                <span className="truncate w-full">{tpl.title}</span>
               </div>
               <div className="min-w-0">
-                <div className="font-bold text-white truncate">{tpl.title}</div>
+                <div className="text-[10px] font-semibold text-slate-400">{tpl.category}</div>
+                <div className="font-bold text-white truncate mt-0.5">{tpl.title}</div>
                 <div className="text-[10.5px] text-slate-400 leading-snug mt-0.5">{tpl.subtitle}</div>
               </div>
             </button>
@@ -536,11 +569,48 @@ export const FotosGradesTab: React.FC = () => {
 };
 
 // ==================== TAB 3: FILTROS PRO, GOBOS & EFEITOS 60FPS ====================
+const FILTER_CATEGORIES: Array<'Todos' | FilterCategory> = [
+  'Todos',
+  'Aesthetic',
+  'Quentes',
+  'Filme',
+  'Editorial',
+  'P&B',
+];
+
+const GOBO_OPTIONS: Array<{ id: GoboType; label: string }> = [
+  { id: 'none', label: 'Sem' },
+  { id: 'persiana', label: 'Persiana' },
+  { id: 'veneziana', label: 'Veneziana' },
+  { id: 'palmeira', label: 'Palmeira' },
+  { id: 'folhas', label: 'Folhas' },
+  { id: 'monstera', label: 'Monstera' },
+  { id: 'janela', label: 'Janela' },
+  { id: 'arco', label: 'Arco Solar' },
+  { id: 'grades', label: 'Grade Loft' },
+  { id: 'diagonal', label: 'Raio Solar' },
+  { id: 'spotlight', label: 'Spotlight' },
+];
+
+const GOBO_TONES: Array<{ color: string; label: string }> = [
+  { color: '#000000', label: 'Preto' },
+  { color: '#3B2314', label: 'Café' },
+  { color: '#0F172A', label: 'Noite' },
+  { color: '#4A1D1F', label: 'Vinho' },
+  { color: '#1B3A24', label: 'Botânico' },
+];
+
 export const FiltrosTab: React.FC = () => {
   const { currentStory, updateCurrentStory, commitHistory, showToast } = useStudio();
+  const [filterCat, setFilterCat] = useState<'Todos' | FilterCategory>('Todos');
   const f = currentStory.filter;
   const gobo = currentStory.gobo;
   const fx = currentStory.effects;
+
+  const visiblePresets =
+    filterCat === 'Todos'
+      ? FILTER_PRESETS
+      : FILTER_PRESETS.filter((p) => p.id === 'original' || p.category === filterCat);
 
   const setFilter = (patch: Partial<typeof f>, commit = false) => {
     updateCurrentStory((s) => ({ ...s, filter: { ...s.filter, ...patch } }), commit);
@@ -558,6 +628,7 @@ export const FiltrosTab: React.FC = () => {
     updateCurrentStory(
       (s) => ({
         ...s,
+        frame: 'none',
         filter: {
           preset: 'original',
           intensity: 100,
@@ -569,18 +640,18 @@ export const FiltrosTab: React.FC = () => {
           scrimTop: 0,
           scrimBottom: 0,
         },
-        gobo: { type: 'none', opacity: 45, blur: 18, rotation: -14 },
+        gobo: { type: 'none', opacity: 45, blur: 18, rotation: -14, color: '#000000' },
         effects: { grain: false, grainAmount: 50, lightLeak: false, lightLeakAmount: 65, softBloom: false, softBloomAmount: 50 },
       }),
       true
     );
-    showToast('Filtros e efeitos resetados');
+    showToast('Filtros, sombras e efeitos resetados');
   };
 
   return (
     <div className="space-y-4 text-xs">
       <div className="flex items-center justify-between">
-        <span className="font-bold text-slate-200">{FILTER_PRESETS.length} Presets Pro</span>
+        <span className="font-bold text-slate-200">{FILTER_PRESETS.length} Filtros Pro</span>
         <button
           type="button"
           onClick={resetAll}
@@ -607,9 +678,27 @@ export const FiltrosTab: React.FC = () => {
         />
       </div>
 
+      {/* Filter Category Tabs */}
+      <div className="flex flex-wrap gap-1">
+        {FILTER_CATEGORIES.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            onClick={() => setFilterCat(cat)}
+            className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition whitespace-nowrap ${
+              filterCat === cat
+                ? 'bg-[#845EF7] text-white'
+                : 'bg-[#0B1020] text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+
       {/* Presets Grid */}
       <div className="grid grid-cols-2 gap-1.5">
-        {FILTER_PRESETS.map((p) => {
+        {visiblePresets.map((p) => {
           const active = f.preset === p.id;
           return (
             <button
@@ -669,22 +758,17 @@ export const FiltrosTab: React.FC = () => {
 
       {/* Sombras Gobo */}
       <div className="border-t border-white/10 pt-3.5 space-y-2.5">
-        <span className="font-bold text-slate-200 block">Sombras Gobo (Luz Natural)</span>
-        <div className="grid grid-cols-5 gap-1">
-          {(
-            [
-              { id: 'none', label: 'Sem' },
-              { id: 'persiana', label: 'Persiana' },
-              { id: 'folhas', label: 'Folhas' },
-              { id: 'janela', label: 'Janela' },
-              { id: 'spotlight', label: 'Spot' },
-            ] as Array<{ id: GoboType; label: string }>
-          ).map((gb) => (
+        <div className="flex items-center justify-between">
+          <span className="font-bold text-slate-200">Sombras Gobo (Luz Natural)</span>
+          <span className="text-[10.5px] text-slate-400">{GOBO_OPTIONS.length - 1} estilos</span>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {GOBO_OPTIONS.map((gb) => (
             <button
               key={gb.id}
               type="button"
               onClick={() => setGobo({ type: gb.id }, true)}
-              className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition ${
+              className={`py-1.5 px-2 rounded-lg text-[10.5px] font-semibold transition truncate ${
                 gobo.type === gb.id ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >
@@ -694,51 +778,83 @@ export const FiltrosTab: React.FC = () => {
         </div>
 
         {gobo.type !== 'none' && (
-          <div className="grid grid-cols-3 gap-2 pt-1">
-            <div>
-              <div className="flex justify-between text-slate-400 mb-1">
-                <span>Opac.</span>
-                <span className="font-mono tabular-nums text-white">{gobo.opacity}%</span>
+          <div className="space-y-2.5 pt-1">
+            {/* Gobo Shadow Tone Swatches */}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">Tom da Sombra</span>
+              <div className="flex items-center gap-1.5">
+                {GOBO_TONES.map((t) => {
+                  const active = (gobo.color || '#000000').toLowerCase() === t.color.toLowerCase();
+                  return (
+                    <button
+                      key={t.color}
+                      type="button"
+                      title={t.label}
+                      onClick={() => setGobo({ color: t.color }, true)}
+                      className={`w-5 h-5 rounded-md border transition ${
+                        active ? 'border-[#845EF7] scale-110 ring-1 ring-[#845EF7]' : 'border-white/25 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: t.color }}
+                    />
+                  );
+                })}
+                <input
+                  type="color"
+                  value={gobo.color || '#000000'}
+                  onChange={(e) => setGobo({ color: e.target.value })}
+                  onBlur={commitHistory}
+                  title="Cor personalizada da sombra"
+                  className="w-6 h-6 rounded-md bg-transparent border border-white/20 cursor-pointer"
+                />
               </div>
-              <input
-                type="range"
-                min={5}
-                max={100}
-                value={gobo.opacity}
-                onChange={(e) => setGobo({ opacity: Number(e.target.value) })}
-                onMouseUp={commitHistory}
-                className="studio-slider"
-              />
             </div>
-            <div>
-              <div className="flex justify-between text-slate-400 mb-1">
-                <span>Blur</span>
-                <span className="font-mono tabular-nums text-white">{gobo.blur}px</span>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <div className="flex justify-between text-slate-400 mb-1">
+                  <span>Opac.</span>
+                  <span className="font-mono tabular-nums text-white">{gobo.opacity}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={100}
+                  value={gobo.opacity}
+                  onChange={(e) => setGobo({ opacity: Number(e.target.value) })}
+                  onMouseUp={commitHistory}
+                  className="studio-slider"
+                />
               </div>
-              <input
-                type="range"
-                min={0}
-                max={50}
-                value={gobo.blur}
-                onChange={(e) => setGobo({ blur: Number(e.target.value) })}
-                onMouseUp={commitHistory}
-                className="studio-slider"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-slate-400 mb-1">
-                <span>Ângulo</span>
-                <span className="font-mono tabular-nums text-white">{gobo.rotation}°</span>
+              <div>
+                <div className="flex justify-between text-slate-400 mb-1">
+                  <span>Blur</span>
+                  <span className="font-mono tabular-nums text-white">{gobo.blur}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={50}
+                  value={gobo.blur}
+                  onChange={(e) => setGobo({ blur: Number(e.target.value) })}
+                  onMouseUp={commitHistory}
+                  className="studio-slider"
+                />
               </div>
-              <input
-                type="range"
-                min={-180}
-                max={180}
-                value={gobo.rotation}
-                onChange={(e) => setGobo({ rotation: Number(e.target.value) })}
-                onMouseUp={commitHistory}
-                className="studio-slider"
-              />
+              <div>
+                <div className="flex justify-between text-slate-400 mb-1">
+                  <span>Ângulo</span>
+                  <span className="font-mono tabular-nums text-white">{gobo.rotation}°</span>
+                </div>
+                <input
+                  type="range"
+                  min={-180}
+                  max={180}
+                  value={gobo.rotation}
+                  onChange={(e) => setGobo({ rotation: Number(e.target.value) })}
+                  onMouseUp={commitHistory}
+                  className="studio-slider"
+                />
+              </div>
             </div>
           </div>
         )}
