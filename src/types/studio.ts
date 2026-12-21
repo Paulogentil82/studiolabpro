@@ -115,6 +115,32 @@ export type KenBurnsPreset =
   | 'pan-right'
   | 'zoom-pan';
 
+export type PhotoFilmPreset =
+  | 'none'
+  | 'portra400'
+  | 'cine-teal'
+  | 'moody-dark'
+  | 'editorial-clean'
+  | 'fuji-velvia'
+  | 'bw-noir'
+  | 'golden-hour'
+  | 'warm-vintage';
+
+export interface PhotoGradingConfig {
+  filmPreset?: PhotoFilmPreset;
+  brightness?: number; // 50 to 150
+  contrast?: number; // 50 to 150
+  saturation?: number; // 0 to 200
+  temperature?: number; // -100 to 100
+  blur?: number; // 0 to 24 px
+  vignette?: number; // 0 to 100
+  fade?: number; // 0 to 100
+  duotoneEnabled?: boolean;
+  duotoneDark?: string;
+  duotoneLight?: string;
+  duotoneIntensity?: number; // 0 to 100
+}
+
 export type WidgetType =
   | 'enquete'
   | 'checklist'
@@ -125,7 +151,10 @@ export type WidgetType =
   | 'notification'
   | 'rating'
   | 'calendar'
-  | 'linkcta';
+  | 'linkcta'
+  | 'countdown'
+  | 'testimonial'
+  | 'qrcode';
 
 export type StoryFrameType = 'none' | 'viewfinder' | 'film35mm' | 'editorial' | 'polaroid-frame';
 
@@ -237,6 +266,20 @@ export interface ImageLayer extends BaseLayer {
   borderWidth?: number; // 0 to 28
   borderColor?: string;
   kenBurns?: KenBurnsPreset;
+  grading?: PhotoGradingConfig;
+}
+
+export interface BeforeAfterLayer extends BaseLayer {
+  type: 'before-after';
+  beforeAssetId: string;
+  afterAssetId: string;
+  splitPercent: number; // 10 to 90
+  orientation: 'vertical' | 'horizontal';
+  beforeLabel: string;
+  afterLabel: string;
+  radius: number;
+  dividerColor: string;
+  animateSweep?: boolean;
 }
 
 export interface GridCell {
@@ -273,6 +316,17 @@ export interface WidgetLayer extends BaseLayer {
   coverAssetId?: string;
   badgeText?: string;
   ratingValue?: number;
+  // Countdown widget
+  targetDateIso?: string;
+  // Testimonial widget
+  avatarAssetId?: string;
+  authorName?: string;
+  authorRole?: string;
+  // Real QR Code widget
+  qrKind?: 'link' | 'whatsapp' | 'pix';
+  qrValue?: string;
+  qrFgColor?: string;
+  qrBgColor?: string;
 }
 
 export interface StickerTextLayer extends BaseLayer {
@@ -339,6 +393,7 @@ export interface ShapeLayer extends BaseLayer {
 
 export type StudioLayer =
   | ImageLayer
+  | BeforeAfterLayer
   | GridLayer
   | WidgetLayer
   | StickerTextLayer
@@ -359,6 +414,10 @@ export interface StoryFilterConfig {
   vignette: number; // 0 to 100
   scrimTop: number; // 0 to 100
   scrimBottom: number; // 0 to 100
+  duotoneEnabled?: boolean;
+  duotoneDark?: string;
+  duotoneLight?: string;
+  duotoneIntensity?: number;
 }
 
 export interface StoryGoboConfig {
@@ -502,6 +561,7 @@ export interface CopiedLayerStyle {
   borderWidth?: number;
   borderColor?: string;
   kenBurns?: KenBurnsPreset;
+  photoGrading?: PhotoGradingConfig;
   // Shape-specific
   shapeFillMode?: ShapeFillMode;
   shapeFillColor?: string;

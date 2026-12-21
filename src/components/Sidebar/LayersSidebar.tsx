@@ -25,6 +25,7 @@ import {
   Shapes,
   SlidersHorizontal,
   Sparkles,
+  SplitSquareHorizontal,
   Square,
   Trash2,
   Type,
@@ -105,6 +106,8 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
     switch (layer.type) {
       case 'image':
         return <ImageIcon className="w-3.5 h-3.5 text-[#845EF7] shrink-0" />;
+      case 'before-after':
+        return <SplitSquareHorizontal className="w-3.5 h-3.5 text-[#FF6B8B] shrink-0" />;
       case 'grid':
         return <LayoutGrid className="w-3.5 h-3.5 text-[#FF6B8B] shrink-0" />;
       case 'widget':

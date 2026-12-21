@@ -39,7 +39,9 @@ import {
   saveTemplateDB,
   saveWorkspaceDB,
 } from '../storage/indexedDB';
+import { AiCarouselResponse, rasterizeSvgToPngDataUrl } from '../canvasEngine/aiClient';
 import {
+  BeforeAfterLayer,
   BrandKit,
   BrushConfig,
   CanvasFormatId,
@@ -232,6 +234,7 @@ interface StudioContextValue {
   moveLayersPositions: (updates: Array<{ id: string; x: number; y: number }>, commit?: boolean) => void;
   updateLayer: (id: string, updater: (layer: StudioLayer) => StudioLayer, commit?: boolean) => void;
   addImageLayer: (assetId: string, name?: string, opts?: Partial<ImageLayer>) => void;
+  addBeforeAfterLayer: (opts?: Partial<BeforeAfterLayer>) => void;
   addGridLayer: (preset: GridPreset) => void;
   addWidgetLayer: (widgetType: WidgetType, opts?: Partial<WidgetLayer>) => void;
   addShapeLayer: (shapeKind: VectorShapeKind, opts?: Partial<ShapeLayer>) => void;
@@ -279,6 +282,14 @@ interface StudioContextValue {
     patch: { editorialStatus?: EditorialStatus; scheduledDate?: string }
   ) => Promise<void>;
   autoFixStoryAudit: (action: 'fix-contrast' | 'fix-safe-zone') => void;
+  applyAiGeneratedCarousel: (data: AiCarouselResponse) => void;
+  insertAiArtwork: (
+    title: string,
+    svg: string,
+    width: number,
+    height: number,
+    mode: 'background' | 'layer'
+  ) => Promise<void>;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -298,10 +309,17 @@ function collectAssetIdsFromStories(
   const scanStory = (s: StoryDoc) => {
     for (const l of s.layers) {
       if (l.type === 'image' && l.assetId) ids.add(l.assetId);
+      if (l.type === 'before-after') {
+        if (l.beforeAssetId) ids.add(l.beforeAssetId);
+        if (l.afterAssetId) ids.add(l.afterAssetId);
+      }
       if (l.type === 'grid') {
         for (const c of l.cells) if (c.assetId) ids.add(c.assetId);
       }
-      if (l.type === 'widget' && l.coverAssetId) ids.add(l.coverAssetId);
+      if (l.type === 'widget') {
+        if (l.coverAssetId) ids.add(l.coverAssetId);
+        if (l.avatarAssetId) ids.add(l.avatarAssetId);
+      }
     }
   };
   stories.forEach(scanStory);
@@ -680,6 +698,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           break;
         }
         if (l.type === 'image' && l.kenBurns && l.kenBurns !== 'none') {
+          found = true;
+          break;
+        }
+        if (l.type === 'before-after' && l.animateSweep) {
           found = true;
           break;
         }
@@ -1167,6 +1189,60 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [pushSnapshot, setSelectionIds]
   );
 
+  const addBeforeAfterLayer = useCallback(
+    (opts: Partial<BeforeAfterLayer> = {}) => {
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
+      const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+      const existingImg = cur?.layers.find((l) => l.type === 'image') as ImageLayer | undefined;
+      const firstPhoto = opts.beforeAssetId || existingImg?.assetId || demoPhotos[0]?.assetId || 'demo_cafe_manha';
+      const secondPhoto =
+        opts.afterAssetId ||
+        demoPhotos.find((d) => d.assetId !== firstPhoto)?.assetId ||
+        demoPhotos[1]?.assetId ||
+        firstPhoto;
+
+      const boxW = Math.round(spec.width * 0.84);
+      const boxH = Math.round(spec.height * 0.52);
+      const layer: BeforeAfterLayer = {
+        id: `ba_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        type: 'before-after',
+        name: 'Antes & Depois',
+        x: spec.width / 2,
+        y: spec.height / 2,
+        w: boxW,
+        h: boxH,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'float',
+        shadowBlur: 28,
+        visible: true,
+        locked: false,
+        beforeAssetId: firstPhoto,
+        afterAssetId: secondPhoto,
+        splitPercent: 50,
+        orientation: 'vertical',
+        beforeLabel: 'ANTES',
+        afterLabel: 'DEPOIS',
+        radius: 30,
+        dividerColor: '#FFFFFF',
+        animateSweep: true,
+        ...opts,
+      };
+      setStories((prev) => {
+        const next = prev.map((st) =>
+          st.id === stateRef.current.currentStoryId ? { ...st, layers: [...st.layers, layer] } : st
+        );
+        pushSnapshot(next, stateRef.current.currentStoryId, layer.id);
+        return next;
+      });
+      setSelectionIds([layer.id]);
+      showToast('Moldura Antes & Depois adicionada — ajuste a linha divisória no painel!');
+    },
+    [demoPhotos, pushSnapshot, setSelectionIds, showToast]
+  );
+
   const addGridLayer = useCallback(
     (preset: GridPreset) => {
       const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
@@ -1298,6 +1374,39 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           title: 'CONFIRA NO SITE',
           subtitle: 'toque aqui para acessar',
         },
+        countdown: {
+          name: 'Contagem Regressiva',
+          w: 660,
+          h: 290,
+          badgeText: 'LANÇAMENTO EM BREVE',
+          title: 'Nova Coleção Exclusiva',
+          subtitle: 'Ative o lembrete para não perder',
+          targetDateIso: new Date(Date.now() + 3 * 86400_000 + 6 * 3600_000).toISOString().slice(0, 16),
+        },
+        testimonial: {
+          name: 'Card Depoimento',
+          w: 700,
+          h: 350,
+          badgeText: 'CLIENTE VERIFICADO',
+          title: 'Depoimento',
+          authorName: 'Mariana Costa',
+          authorRole: '@marianacosta · Cliente',
+          subtitle:
+            'Superou todas as minhas expectativas! Atendimento impecável e resultado incrível logo na primeira semana.',
+          ratingValue: 5,
+        },
+        qrcode: {
+          name: 'QR Code Real',
+          w: 470,
+          h: 530,
+          badgeText: 'WHATSAPP DIRETO',
+          title: 'Fale no WhatsApp',
+          subtitle: 'Aponte a câmera do celular',
+          qrKind: 'whatsapp',
+          qrValue: '11999999999',
+          qrFgColor: '#0F172A',
+          qrBgColor: '#FFFFFF',
+        },
       };
 
       const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
@@ -1308,7 +1417,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         widgetType,
         name: d.name || 'Widget',
         x: spec.width / 2,
-        y: Math.round(spec.height * 0.62),
+        y: Math.round(spec.height * 0.56),
         w: d.w || 600,
         h: d.h || 260,
         scale: 100,
@@ -1319,7 +1428,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         shadowBlur: 24,
         visible: true,
         locked: false,
-        theme: 'glass',
+        theme: widgetType === 'qrcode' ? 'light' : 'glass',
         color: stateRef.current.brand.colors[0],
         title: d.title || 'Widget',
         subtitle: d.subtitle,
@@ -1329,6 +1438,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         coverAssetId: d.coverAssetId,
         badgeText: d.badgeText,
         ratingValue: d.ratingValue,
+        targetDateIso: d.targetDateIso,
+        avatarAssetId: d.avatarAssetId,
+        authorName: d.authorName,
+        authorRole: d.authorRole,
+        qrKind: d.qrKind,
+        qrValue: d.qrValue,
+        qrFgColor: d.qrFgColor,
+        qrBgColor: d.qrBgColor,
         ...opts,
       };
       setStories((prev) => {
@@ -2693,6 +2810,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         style.borderWidth = layer.borderWidth;
         style.borderColor = layer.borderColor;
         style.kenBurns = layer.kenBurns;
+        style.photoGrading = layer.grading ? clone(layer.grading) : undefined;
       } else if (layer.type === 'shape') {
         style.shapeFillMode = layer.fillMode;
         style.shapeFillColor = layer.fillColor;
@@ -2763,6 +2881,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               borderWidth: copiedLayerStyle.borderWidth ?? l.borderWidth,
               borderColor: copiedLayerStyle.borderColor ?? l.borderColor,
               kenBurns: copiedLayerStyle.kenBurns ?? l.kenBurns,
+              grading: copiedLayerStyle.photoGrading ? clone(copiedLayerStyle.photoGrading) : l.grading,
             };
           }
           if (l.type === 'shape' && copiedLayerStyle.sourceType === 'shape') {
@@ -3091,6 +3210,259 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [pushSnapshot, showToast]
   );
 
+  const applyAiGeneratedCarousel = useCallback(
+    (data: AiCarouselResponse) => {
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
+      const cw = spec.width;
+      const ch = spec.height;
+      const br = stateRef.current.brand;
+      const bg1 = data.bg1?.startsWith('#') ? data.bg1 : '#0F172A';
+      const bg2 = data.bg2?.startsWith('#') ? data.bg2 : '#1E1B4B';
+      const accent = data.accentColor?.startsWith('#') ? data.accentColor : br.colors[0] || '#845EF7';
+      const textCol = data.textColor?.startsWith('#') ? data.textColor : '#FFFFFF';
+      const slides = Array.isArray(data.slides) && data.slides.length > 0 ? data.slides : [];
+      if (!slides.length) {
+        showToast('Nenhum slide retornado pela IA.');
+        return;
+      }
+
+      const now = Date.now();
+      const builtStories: StoryDoc[] = slides.map((s, idx) => {
+        const isCover = idx === 0;
+        const isLast = idx === slides.length - 1;
+        const storyBase = createDefaultStory(s.name || `Slide ${idx + 1}`);
+        storyBase.id = `story_ai_${now}_${idx}`;
+        storyBase.bg = bg1;
+        storyBase.bgConfig = {
+          mode: idx % 2 === 0 ? 'gradient' : 'radial',
+          color1: bg1,
+          color2: bg2,
+          angle: 135 + idx * 18,
+          pattern: isCover ? 'dots' : 'grid',
+          patternColor: textCol,
+          patternOpacity: 7,
+          patternScale: 100,
+        };
+        storyBase.transition = 'slide-left';
+
+        const layers: StudioLayer[] = [];
+
+        // Decorative accent pill / kicker badge
+        layers.push({
+          id: `ai_badge_${now}_${idx}`,
+          type: 'shape',
+          name: 'Selo Superior',
+          shapeKind: 'pill',
+          x: cw / 2,
+          y: Math.round(spec.safeTop + (ch - spec.safeTop - spec.safeBottom) * 0.14),
+          w: Math.min(cw - 160, Math.max(280, (s.badge || 'DESTAQUE').length * 22 + 90)),
+          h: 64,
+          scale: 100,
+          rotation: 0,
+          opacity: 100,
+          blend: 'source-over',
+          shadowPreset: 'soft',
+          shadowBlur: 18,
+          visible: true,
+          locked: false,
+          fillMode: 'solid',
+          fillColor: accent,
+          strokeColor: 'rgba(255,255,255,0.22)',
+          strokeWidth: 2,
+          radius: 999,
+          labelText: (s.badge || `PARTE ${idx + 1}`).toUpperCase(),
+          labelColor: '#FFFFFF',
+          animation: { type: 'fade', duration: 0.6, delay: 0.05 },
+        });
+
+        // Main Headline
+        layers.push({
+          id: `ai_head_${now}_${idx}`,
+          type: 'sticker',
+          name: 'Título Principal',
+          x: cw / 2,
+          y: Math.round(spec.safeTop + (ch - spec.safeTop - spec.safeBottom) * (isCover ? 0.44 : 0.38)),
+          w: cw - 150,
+          h: 260,
+          scale: 100,
+          rotation: 0,
+          opacity: 100,
+          blend: 'source-over',
+          shadowPreset: 'soft',
+          shadowBlur: 20,
+          visible: true,
+          locked: false,
+          text: s.headline || 'Título do Slide',
+          fontFamily: br.primaryFont || 'Playfair Display',
+          fontSize: isCover ? 82 : 68,
+          fontWeight: 800,
+          align: 'center',
+          letterSpacing: -1,
+          lineHeight: 1.12,
+          color: textCol,
+          color2: accent,
+          effect: 'clean',
+          curveRadius: 420,
+          maxWidth: cw - 150,
+          outlineColor: '#000000',
+          outlineWidth: 0,
+          animation: { type: 'slide-up', duration: 0.75, delay: 0.15 },
+        });
+
+        // Body Copy
+        if (s.body) {
+          layers.push({
+            id: `ai_body_${now}_${idx}`,
+            type: 'sticker',
+            name: 'Texto de Apoio',
+            x: cw / 2,
+            y: Math.round(spec.safeTop + (ch - spec.safeTop - spec.safeBottom) * (isCover ? 0.7 : 0.67)),
+            w: cw - 170,
+            h: 240,
+            scale: 100,
+            rotation: 0,
+            opacity: 92,
+            blend: 'source-over',
+            shadowPreset: 'none',
+            shadowBlur: 0,
+            visible: true,
+            locked: false,
+            text: s.body,
+            fontFamily: br.secondaryFont || 'Montserrat',
+            fontSize: 38,
+            fontWeight: 500,
+            align: 'center',
+            letterSpacing: 0,
+            lineHeight: 1.38,
+            color: textCol,
+            color2: accent,
+            effect: 'clean',
+            curveRadius: 420,
+            maxWidth: cw - 170,
+            outlineColor: '#000000',
+            outlineWidth: 0,
+            animation: { type: 'fade', duration: 0.8, delay: 0.35 },
+          });
+        }
+
+        // Slide number badge (top right)
+        layers.push({
+          id: `ai_num_${now}_${idx}`,
+          type: 'shape',
+          name: `Número ${idx + 1}/${slides.length}`,
+          shapeKind: 'pill',
+          autoRole: 'slide-number',
+          x: cw - spec.safeSide - 62,
+          y: spec.safeTop + 34,
+          w: 118,
+          h: 52,
+          scale: 100,
+          rotation: 0,
+          opacity: 90,
+          blend: 'source-over',
+          shadowPreset: 'none',
+          shadowBlur: 0,
+          visible: true,
+          locked: false,
+          fillMode: 'solid',
+          fillColor: 'rgba(15,23,42,0.52)',
+          strokeColor: 'rgba(255,255,255,0.28)',
+          strokeWidth: 2,
+          radius: 999,
+          labelText: `${idx + 1}/${slides.length}`,
+          labelColor: '#FFFFFF',
+        });
+
+        // Bottom CTA or Swipe indicator
+        layers.push({
+          id: `ai_cta_${now}_${idx}`,
+          type: 'shape',
+          name: isLast ? 'Botão CTA Final' : 'Arraste pro lado',
+          shapeKind: isLast ? 'pill' : 'swipe-tag',
+          autoRole: isLast ? undefined : 'swipe-arrow',
+          x: cw / 2,
+          y: ch - spec.safeBottom - 54,
+          w: isLast ? Math.min(cw - 160, 560) : 330,
+          h: isLast ? 86 : 64,
+          scale: 100,
+          rotation: 0,
+          opacity: 100,
+          blend: 'source-over',
+          shadowPreset: 'soft',
+          shadowBlur: 18,
+          visible: true,
+          locked: false,
+          fillMode: 'solid',
+          fillColor: isLast ? accent : 'rgba(15,23,42,0.52)',
+          strokeColor: 'rgba(255,255,255,0.32)',
+          strokeWidth: 2,
+          radius: 999,
+          labelText: isLast ? s.cta || 'SALVE E COMPARTILHE ✦' : s.cta || 'ARRASTE PRO LADO →',
+          labelColor: '#FFFFFF',
+        });
+
+        storyBase.layers = layers;
+        return storyBase;
+      });
+
+      setStories(builtStories);
+      setCurrentStoryId(builtStories[0].id);
+      setSelectionIds([]);
+      pushSnapshot(builtStories, builtStories[0].id, null);
+
+      if (data.caption || data.hashtags) {
+        setCaptionData((prev) => ({
+          ...prev,
+          caption: data.caption || prev.caption,
+          hashtags: data.hashtags || prev.hashtags,
+        }));
+      }
+      showToast(`Sequência IA "${data.projectTitle || 'Carrossel'}" criada com ${builtStories.length} slides e legenda pronta!`);
+    },
+    [pushSnapshot, setSelectionIds, showToast]
+  );
+
+  const insertAiArtwork = useCallback(
+    async (title: string, svg: string, width: number, height: number, mode: 'background' | 'layer') => {
+      const pngDataUrl = await rasterizeSvgToPngDataUrl(svg, width, height);
+      const assetId = await assetStore.registerAsset(pngDataUrl, title || 'Arte IA');
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
+      const layer: ImageLayer = {
+        id: `img_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        type: 'image',
+        name: `IA · ${title || 'Arte'}`,
+        assetId,
+        x: spec.width / 2,
+        y: spec.height / 2,
+        w: mode === 'background' ? spec.width : Math.round(spec.width * 0.78),
+        h: mode === 'background' ? spec.height : Math.round(spec.height * 0.62),
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: mode === 'background' ? 'none' : 'float',
+        shadowBlur: mode === 'background' ? 0 : 24,
+        visible: true,
+        locked: false,
+        shape: 'none',
+        radius: mode === 'background' ? 0 : 28,
+      };
+      setStories((prev) => {
+        const next = prev.map((st) => {
+          if (st.id !== stateRef.current.currentStoryId) return st;
+          const nextLayers = mode === 'background' ? [layer, ...st.layers] : [...st.layers, layer];
+          return { ...st, layers: nextLayers };
+        });
+        pushSnapshot(next, stateRef.current.currentStoryId, layer.id);
+        return next;
+      });
+      setSelectionIds([layer.id]);
+      setAssetRevision((v) => v + 1);
+      showToast(mode === 'background' ? `Fundo IA "${title}" aplicado!` : `Ilustração IA "${title}" inserida no canvas!`);
+    },
+    [pushSnapshot, setSelectionIds, showToast]
+  );
+
   const value: StudioContextValue = {
     ready,
     assetRevision,
@@ -3195,6 +3567,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     moveLayersPositions,
     updateLayer,
     addImageLayer,
+    addBeforeAfterLayer,
     addGridLayer,
     addWidgetLayer,
     addShapeLayer,
@@ -3233,6 +3606,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateReelsCaptions,
     updateProjectSchedule,
     autoFixStoryAudit,
+    applyAiGeneratedCarousel,
+    insertAiArtwork,
   };
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;

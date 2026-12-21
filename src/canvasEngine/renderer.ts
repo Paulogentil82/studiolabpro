@@ -1,6 +1,15 @@
 import { assetStore } from '../storage/indexedDB';
 import {
+  applyDuotoneToContext,
+  buildQrPayload,
+  computeCountdownParts,
+  getStyledQrCanvas,
+  hasActivePhotoGrading,
+  PHOTO_FILM_PRESETS,
+} from './qrAndGrading';
+import {
   BackgroundPattern,
+  BeforeAfterLayer,
   BrandKit,
   BrushLayer,
   CanvasFormatId,
@@ -11,6 +20,7 @@ import {
   ImageLayer,
   LayerAnimationConfig,
   LightLeakStyle,
+  PhotoGradingConfig,
   ShadowPreset,
   ShapeLayer,
   SnapGuides,
@@ -461,7 +471,7 @@ function applyShadowPreset(ctx: CanvasRenderingContext2D, layer: StudioLayer): v
   }
 }
 
-// Composite an image with real 0-100% preset intensity + fine adjustments via offscreen layer
+// Composite an image with real 0-100% preset intensity + fine adjustments + per-photo Color Grading & Duotone
 function drawFilteredImageIntoRect(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
@@ -470,7 +480,8 @@ function drawFilteredImageIntoRect(
   dw: number,
   dh: number,
   story: StoryDoc,
-  bypassFilters = false
+  bypassFilters = false,
+  photoGrading?: PhotoGradingConfig
 ): void {
   if (bypassFilters) {
     ctx.drawImage(img, dx, dy, dw, dh);
@@ -482,6 +493,8 @@ function drawFilteredImageIntoRect(
   const fade = f.fade ?? 0;
   const clarity = f.clarity ?? 0;
   const splitTone = f.splitTone ?? 0;
+  const hasStoryDuotone = Boolean(f.duotoneEnabled && (f.duotoneIntensity ?? 85) > 0);
+  const hasPhotoGrade = hasActivePhotoGrading(photoGrading);
 
   const preset = FILTER_PRESETS.find((p) => p.id === f.preset) || FILTER_PRESETS[0];
   const hasPreset = preset.id !== 'original' && f.intensity > 0;
@@ -493,9 +506,10 @@ function drawFilteredImageIntoRect(
     tintShift !== 0 ||
     fade > 0 ||
     clarity > 0 ||
-    splitTone !== 0;
+    splitTone !== 0 ||
+    hasStoryDuotone;
 
-  if (!hasPreset && !hasFine) {
+  if (!hasPreset && !hasFine && !hasPhotoGrade) {
     ctx.drawImage(img, dx, dy, dw, dh);
     return;
   }
@@ -511,20 +525,50 @@ function drawFilteredImageIntoRect(
   const bw = bufBase.width;
   const bh = bufBase.height;
 
-  // 1. Base image with fine adjustments (+ clarity micro-contrast boost)
-  const effectiveContrast = Math.round(f.contrast + clarity * 0.28);
-  const effectiveSat = Math.round(f.saturation + clarity * 0.1);
+  // Combine story fine adjustments with individual photo grading
+  const pg = photoGrading || {};
+  const photoFilm = PHOTO_FILM_PRESETS.find((p) => p.id === (pg.filmPreset || 'none')) || PHOTO_FILM_PRESETS[0];
+  const hasPhotoFilm = photoFilm.id !== 'none';
+
+  const photoB = pg.brightness ?? 100;
+  const photoC = pg.contrast ?? 100;
+  const photoS = pg.saturation ?? 100;
+  const photoBlur = Math.max(0, Math.min(28, pg.blur ?? 0));
+
+  const combinedBrightness = Math.round((f.brightness * photoB * photoFilm.b) / 10000);
+  const combinedContrast = Math.round(((f.contrast + clarity * 0.28) * photoC * photoFilm.c) / 10000);
+  const combinedSat = Math.round(((f.saturation + clarity * 0.1) * photoS * photoFilm.s) / 10000);
+
+  const filterTokens: string[] = [
+    `brightness(${combinedBrightness}%)`,
+    `contrast(${combinedContrast}%)`,
+    `saturate(${combinedSat}%)`,
+  ];
+  if (hasPhotoFilm && photoFilm.sepia > 0) filterTokens.push(`sepia(${photoFilm.sepia}%)`);
+  if (hasPhotoFilm && photoFilm.hue !== 0) filterTokens.push(`hue-rotate(${photoFilm.hue}deg)`);
+  if (photoBlur > 0) filterTokens.push(`blur(${(photoBlur * (bw / Math.max(360, dw))).toFixed(1)}px)`);
+
+  // 1. Base image with combined fine & per-photo grading
   bCtx.save();
   bCtx.clearRect(0, 0, bw, bh);
-  bCtx.filter = `brightness(${f.brightness}%) contrast(${effectiveContrast}%) saturate(${effectiveSat}%)`;
+  bCtx.filter = filterTokens.join(' ');
   bCtx.drawImage(img, 0, 0, bw, bh);
   bCtx.filter = 'none';
 
-  // Temperature shift (warm/cool overlay)
-  if (f.temperature !== 0) {
+  // Per-photo film color cast
+  if (hasPhotoFilm && photoFilm.tint && photoFilm.tintAlpha) {
+    bCtx.globalCompositeOperation = photoFilm.tintBlend || 'soft-light';
+    bCtx.globalAlpha = photoFilm.tintAlpha;
+    bCtx.fillStyle = photoFilm.tint;
+    bCtx.fillRect(0, 0, bw, bh);
+  }
+
+  // Combined Temperature shift (story + per-photo)
+  const totalTemp = Math.max(-100, Math.min(100, f.temperature + (pg.temperature ?? 0)));
+  if (totalTemp !== 0) {
     bCtx.globalCompositeOperation = 'soft-light';
-    bCtx.globalAlpha = Math.min(0.65, Math.abs(f.temperature) / 110);
-    bCtx.fillStyle = f.temperature > 0 ? '#ff9f43' : '#38bdf8';
+    bCtx.globalAlpha = Math.min(0.7, Math.abs(totalTemp) / 105);
+    bCtx.fillStyle = totalTemp > 0 ? '#ff9f43' : '#38bdf8';
     bCtx.fillRect(0, 0, bw, bh);
   }
 
@@ -536,7 +580,7 @@ function drawFilteredImageIntoRect(
     bCtx.fillRect(0, 0, bw, bh);
   }
 
-  // Split-Tone grading (Cool Teal/Cyan vs Warm Amber/Rose gradient cast)
+  // Split-Tone grading
   if (splitTone !== 0) {
     bCtx.globalCompositeOperation = 'overlay';
     bCtx.globalAlpha = Math.min(0.42, Math.abs(splitTone) / 160);
@@ -554,7 +598,7 @@ function drawFilteredImageIntoRect(
 
   bCtx.restore();
 
-  // 2. Preset layer blended with REAL globalAlpha (0%..100%)
+  // 2. Story Preset layer blended with REAL globalAlpha (0%..100%)
   if (hasPreset) {
     fCtx.save();
     fCtx.clearRect(0, 0, bw, bh);
@@ -575,12 +619,46 @@ function drawFilteredImageIntoRect(
     bCtx.restore();
   }
 
-  // 3. Matte Fade (lifted blacks film look) applied on top of preset
-  if (fade > 0) {
+  // 3. Matte Fade (lifted blacks film look: story + per-photo + film preset)
+  const totalFade = Math.min(100, fade + (pg.fade ?? 0) + (hasPhotoFilm ? photoFilm.fade : 0));
+  if (totalFade > 0) {
     bCtx.save();
     bCtx.globalCompositeOperation = 'lighten';
-    const lift = Math.round((fade / 100) * 62);
+    const lift = Math.round((totalFade / 100) * 62);
     bCtx.fillStyle = `rgb(${lift + 6}, ${lift + 4}, ${lift + 10})`;
+    bCtx.fillRect(0, 0, bw, bh);
+    bCtx.restore();
+  }
+
+  // 4. Artistic Duotone (per-photo takes priority; otherwise global story Duotone)
+  if (pg.duotoneEnabled && (pg.duotoneIntensity ?? 85) > 0) {
+    applyDuotoneToContext(
+      bCtx,
+      bw,
+      bh,
+      pg.duotoneDark || '#1E1B4B',
+      pg.duotoneLight || '#FB7185',
+      pg.duotoneIntensity ?? 85
+    );
+  } else if (hasStoryDuotone) {
+    applyDuotoneToContext(
+      bCtx,
+      bw,
+      bh,
+      f.duotoneDark || '#1E1B4B',
+      f.duotoneLight || '#FB7185',
+      f.duotoneIntensity ?? 85
+    );
+  }
+
+  // 5. Per-photo localized vignette
+  if ((pg.vignette ?? 0) > 0) {
+    bCtx.save();
+    const pv = Math.min(100, pg.vignette ?? 0);
+    const vg = bCtx.createRadialGradient(bw / 2, bh / 2, Math.min(bw, bh) * 0.25, bw / 2, bh / 2, Math.max(bw, bh) * 0.7);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, `rgba(0,0,0,${(pv / 100) * 0.78})`);
+    bCtx.fillStyle = vg;
     bCtx.fillRect(0, 0, bw, bh);
     bCtx.restore();
   }
@@ -815,7 +893,8 @@ function drawImageLayer(
       dw,
       dh,
       story,
-      bypassFilters
+      bypassFilters,
+      layer.grading
     );
     ctx.restore();
   } else {
@@ -869,6 +948,156 @@ function drawImageLayer(
     ctx.stroke();
     ctx.restore();
   }
+  ctx.restore();
+}
+
+function drawBeforeAfterLayer(
+  ctx: CanvasRenderingContext2D,
+  layer: BeforeAfterLayer,
+  story: StoryDoc,
+  bypassFilters = false,
+  animTimeSec?: number | null,
+  storyDurationSec = 5
+): void {
+  const w = layer.w;
+  const h = layer.h;
+  const radius = Math.max(0, layer.radius ?? 28);
+  const dividerColor = layer.dividerColor || '#FFFFFF';
+  const orientation = layer.orientation || 'vertical';
+
+  let split = Math.max(10, Math.min(90, layer.splitPercent ?? 50));
+  if (layer.animateSweep && animTimeSec != null) {
+    const p = Math.max(0, Math.min(1, animTimeSec / Math.max(2.5, storyDurationSec)));
+    // Smooth editorial reveal sweep: 20% -> 82% -> layer.splitPercent
+    split = 50 + Math.sin(p * Math.PI * 2 - Math.PI / 2) * 32;
+  }
+
+  const beforeImg = layer.beforeAssetId ? assetStore.getImage(layer.beforeAssetId) : null;
+  const afterImg = layer.afterAssetId ? assetStore.getImage(layer.afterAssetId) : null;
+
+  const drawCover = (img: HTMLImageElement | null, fallbackBg: string, fallbackText: string) => {
+    if (img && img.complete && img.naturalWidth > 0) {
+      const sc = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+      const dw = img.naturalWidth * sc;
+      const dh = img.naturalHeight * sc;
+      drawFilteredImageIntoRect(ctx, img, -dw / 2, -dh / 2, dw, dh, story, bypassFilters);
+    } else {
+      ctx.fillStyle = fallbackBg;
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.font = '700 30px "Montserrat", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(fallbackText, 0, 0);
+    }
+  };
+
+  ctx.save();
+  roundRectPath(ctx, -w / 2, -h / 2, w, h, radius);
+  ctx.clip();
+
+  // Base full frame = AFTER photo
+  drawCover(afterImg, '#1E293B', 'FOTO DEPOIS');
+
+  // Clipped half = BEFORE photo
+  ctx.save();
+  ctx.beginPath();
+  if (orientation === 'vertical') {
+    const splitX = -w / 2 + (w * split) / 100;
+    ctx.rect(-w / 2, -h / 2, splitX - -w / 2, h);
+  } else {
+    const splitY = -h / 2 + (h * split) / 100;
+    ctx.rect(-w / 2, -h / 2, w, splitY - -h / 2);
+  }
+  ctx.clip();
+  drawCover(beforeImg, '#0F172A', 'FOTO ANTES');
+  ctx.restore();
+
+  // Divider line + circular handle knob
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 16;
+  ctx.strokeStyle = dividerColor;
+  ctx.lineWidth = 6;
+
+  if (orientation === 'vertical') {
+    const splitX = -w / 2 + (w * split) / 100;
+    ctx.beginPath();
+    ctx.moveTo(splitX, -h / 2);
+    ctx.lineTo(splitX, h / 2);
+    ctx.stroke();
+
+    ctx.fillStyle = dividerColor;
+    ctx.beginPath();
+    ctx.arc(splitX, 0, 32, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '900 28px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('‹ ›', splitX, 1);
+  } else {
+    const splitY = -h / 2 + (h * split) / 100;
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, splitY);
+    ctx.lineTo(w / 2, splitY);
+    ctx.stroke();
+
+    ctx.fillStyle = dividerColor;
+    ctx.beginPath();
+    ctx.arc(0, splitY, 32, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '900 26px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('↕', 0, splitY + 1);
+  }
+  ctx.restore();
+
+  // Corner Pill Labels ("ANTES" / "DEPOIS")
+  const drawPill = (label: string, px: number, py: number, alignRight: boolean) => {
+    const text = (label || '').trim().toUpperCase();
+    if (!text) return;
+    ctx.save();
+    ctx.font = '800 22px "Montserrat", sans-serif';
+    const tw = ctx.measureText(text).width;
+    const pw = tw + 34;
+    const ph = 42;
+    const rx = alignRight ? px - pw : px;
+    ctx.fillStyle = 'rgba(7, 10, 19, 0.72)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, rx, py, pw, ph, 999);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, rx + pw / 2, py + ph / 2 + 1);
+    ctx.restore();
+  };
+
+  if (orientation === 'vertical') {
+    drawPill(layer.beforeLabel || 'ANTES', -w / 2 + 24, -h / 2 + 24, false);
+    drawPill(layer.afterLabel || 'DEPOIS', w / 2 - 24, -h / 2 + 24, true);
+  } else {
+    drawPill(layer.beforeLabel || 'ANTES', -w / 2 + 24, -h / 2 + 24, false);
+    drawPill(layer.afterLabel || 'DEPOIS', -w / 2 + 24, h / 2 - 66, false);
+  }
+
+  ctx.restore();
+
+  // Outer sleek rim border
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 3;
+  roundRectPath(ctx, -w / 2, -h / 2, w, h, radius);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -1217,6 +1446,180 @@ function drawWidgetLayer(ctx: CanvasRenderingContext2D, layer: WidgetLayer, bran
     ctx.fillStyle = muted;
     ctx.font = '500 20px "JetBrains Mono", monospace';
     ctx.fillText(layer.subtitle || 'toque aqui para acessar', -w / 2 + 104, 24, w - 134);
+  } else if (layer.widgetType === 'countdown') {
+    // Bloco de Contagem Regressiva para Lançamentos e Eventos
+    const parts = computeCountdownParts(layer.targetDateIso);
+    ctx.fillStyle = theme === 'brand' ? '#FFFFFF' : accent;
+    ctx.font = '800 20px "Montserrat", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText((layer.badgeText || 'LANÇAMENTO EM BREVE').toUpperCase(), 0, -h / 2 + 40, w - 56);
+
+    ctx.fillStyle = txt;
+    ctx.font = '800 32px "Montserrat", sans-serif';
+    ctx.fillText(layer.title || 'Nova Coleção Exclusiva', 0, -h / 2 + 82, w - 56);
+
+    const units: Array<{ val: string; label: string }> = [
+      { val: parts.days, label: 'DIAS' },
+      { val: parts.hours, label: 'HRS' },
+      { val: parts.mins, label: 'MIN' },
+      { val: parts.secs, label: 'SEG' },
+    ];
+    const gap = 16;
+    const boxW = Math.floor((w - 72 - gap * 3) / 4);
+    const boxH = 98;
+    const startX = -w / 2 + 36;
+    const boxY = -h / 2 + 114;
+
+    units.forEach((u, idx) => {
+      const bx = startX + idx * (boxW + gap);
+      ctx.fillStyle = slotBg;
+      roundRectPath(ctx, bx, boxY, boxW, boxH, 20);
+      ctx.fill();
+
+      // Subtle top accent hairline
+      ctx.fillStyle = accent;
+      roundRectPath(ctx, bx + boxW * 0.25, boxY + 8, boxW * 0.5, 4, 2);
+      ctx.fill();
+
+      ctx.fillStyle = txt;
+      ctx.font = '800 42px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(u.val, bx + boxW / 2, boxY + 48);
+
+      ctx.fillStyle = muted;
+      ctx.font = '700 15px "Montserrat", sans-serif';
+      ctx.fillText(u.label, bx + boxW / 2, boxY + 80);
+    });
+
+    ctx.fillStyle = muted;
+    ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      parts.expired ? '🚀 Já disponível agora!' : layer.subtitle || 'Ative o lembrete para não perder',
+      0,
+      h / 2 - 34,
+      w - 56
+    );
+  } else if (layer.widgetType === 'testimonial') {
+    // Card de Depoimento / Prova Social com Avatar e Estrelas
+    const rating = Math.max(1, Math.min(5, layer.ratingValue ?? 5));
+    const padX = 36;
+    const avatarSize = 74;
+    const avX = -w / 2 + padX;
+    const avY = -h / 2 + 34;
+
+    // Avatar circle
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(avX + avatarSize / 2, avY + avatarSize / 2, avatarSize / 2, 0, Math.PI * 2);
+    ctx.clip();
+    const avImg = layer.avatarAssetId ? assetStore.getImage(layer.avatarAssetId) : null;
+    if (avImg && avImg.complete && avImg.naturalWidth > 0) {
+      const sc = Math.max(avatarSize / avImg.naturalWidth, avatarSize / avImg.naturalHeight);
+      const dw = avImg.naturalWidth * sc;
+      const dh = avImg.naturalHeight * sc;
+      ctx.drawImage(avImg, avX + avatarSize / 2 - dw / 2, avY + avatarSize / 2 - dh / 2, dw, dh);
+    } else {
+      const ag = ctx.createLinearGradient(avX, avY, avX + avatarSize, avY + avatarSize);
+      ag.addColorStop(0, accent);
+      ag.addColorStop(1, brand.colors[1] || '#FF6B8B');
+      ctx.fillStyle = ag;
+      ctx.fillRect(avX, avY, avatarSize, avatarSize);
+      const initials = (layer.authorName || 'CL')
+        .split(' ')
+        .map((p) => p[0] || '')
+        .join('')
+        .toUpperCase()
+        .slice(0, 2);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '800 28px "Montserrat", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(initials || 'CL', avX + avatarSize / 2, avY + avatarSize / 2 + 2);
+    }
+    ctx.restore();
+
+    // Author Name + Role
+    const metaX = avX + avatarSize + 20;
+    ctx.fillStyle = txt;
+    ctx.font = '700 26px "Montserrat", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText(layer.authorName || 'Mariana Costa', metaX, avY + 24, w - avatarSize - 170);
+
+    ctx.fillStyle = muted;
+    ctx.font = '500 20px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(layer.authorRole || '@marianacosta · Cliente', metaX, avY + 54, w - avatarSize - 170);
+
+    // Stars top right
+    ctx.font = '700 24px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#FBBF24';
+    ctx.fillText('★'.repeat(rating) + '☆'.repeat(5 - rating), w / 2 - padX, avY + 26);
+
+    // Subtle divider
+    ctx.fillStyle = border;
+    ctx.fillRect(-w / 2 + padX, avY + avatarSize + 18, w - padX * 2, 2);
+
+    // Quote text
+    const quoteText = `“${(layer.subtitle || layer.title || 'Superou todas as minhas expectativas! Atendimento impecável e resultado incrível logo na primeira semana.').replace(/^[“"]|[”"]$/g, '')}”`;
+    ctx.fillStyle = txt;
+    ctx.font = 'italic 600 26px "Playfair Display", serif';
+    ctx.textAlign = 'left';
+    const lines = wrapLines(ctx, quoteText, w - padX * 2, 0);
+    lines.slice(0, 4).forEach((ln, idx) => {
+      ctx.fillText(ln, -w / 2 + padX, avY + avatarSize + 52 + idx * 36);
+    });
+
+    // Verified badge footer
+    if (layer.badgeText) {
+      ctx.fillStyle = theme === 'brand' ? '#FFFFFF' : accent;
+      ctx.font = '800 17px "Montserrat", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`✓ ${layer.badgeText.toUpperCase()}`, -w / 2 + padX, h / 2 - 30, w - padX * 2);
+    }
+  } else if (layer.widgetType === 'qrcode') {
+    // Gerador Real de QR Code Estilizado (WhatsApp, Pix ou Link)
+    const qrKind = layer.qrKind || 'link';
+    const payload = buildQrPayload(qrKind, layer.qrValue || '');
+    const qrFg = layer.qrFgColor || '#0F172A';
+    const qrBg = layer.qrBgColor || '#FFFFFF';
+    const qrCanvas = getStyledQrCanvas(payload, qrFg, qrBg, 360);
+
+    const kindLabel =
+      layer.badgeText ||
+      (qrKind === 'whatsapp' ? 'WHATSAPP DIRETO' : qrKind === 'pix' ? 'PAGUE COM PIX' : 'APONTE A CÂMERA');
+
+    ctx.fillStyle = theme === 'brand' ? '#FFFFFF' : accent;
+    ctx.font = '800 19px "Montserrat", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(kindLabel.toUpperCase(), 0, -h / 2 + 40, w - 56);
+
+    const qrBoxSize = Math.min(w - 96, h - 186);
+    const qrX = -qrBoxSize / 2;
+    const qrY = -h / 2 + 66;
+
+    // Clean framed QR container
+    ctx.save();
+    ctx.fillStyle = qrBg;
+    roundRectPath(ctx, qrX, qrY, qrBoxSize, qrBoxSize, 24);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15,23,42,0.12)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    if (qrCanvas) {
+      const innerPad = 12;
+      ctx.drawImage(qrCanvas, qrX + innerPad, qrY + innerPad, qrBoxSize - innerPad * 2, qrBoxSize - innerPad * 2);
+    }
+    ctx.restore();
+
+    ctx.fillStyle = txt;
+    ctx.font = '800 28px "Montserrat", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(layer.title || 'Fale no WhatsApp', 0, qrY + qrBoxSize + 36, w - 52);
+
+    ctx.fillStyle = muted;
+    ctx.font = '500 20px "JetBrains Mono", monospace';
+    ctx.fillText(layer.subtitle || (layer.qrValue || 'Escaneie para acessar').slice(0, 36), 0, qrY + qrBoxSize + 72, w - 52);
   } else {
     // glasscard (Card Glassmorphism)
     const badge = layer.badgeText || 'DESTAQUE DO DIA';
@@ -2435,6 +2838,8 @@ export function renderStoryCanvas(
 
       if (layer.type === 'image') {
         drawImageLayer(ctx, layer, story, bypassFilters, opts.animTimeSec, storyDuration);
+      } else if (layer.type === 'before-after') {
+        drawBeforeAfterLayer(ctx, layer, story, bypassFilters, opts.animTimeSec, storyDuration);
       } else if (layer.type === 'grid') {
         drawGridLayer(
           ctx,
@@ -2749,6 +3154,7 @@ export function renderIsolatedLayerCanvas(
     const sc = (layer.scale ?? 100) / 100;
     oCtx.scale(sc, sc);
     if (layer.type === 'image') drawImageLayer(oCtx, layer, story);
+    else if (layer.type === 'before-after') drawBeforeAfterLayer(oCtx, layer, story);
     else if (layer.type === 'grid') drawGridLayer(oCtx, layer, story, null, false, true);
     else if (layer.type === 'widget') drawWidgetLayer(oCtx, layer, brand);
     else if (layer.type === 'sticker') drawStickerTextLayer(oCtx, layer);

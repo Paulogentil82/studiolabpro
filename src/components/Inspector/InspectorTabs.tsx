@@ -26,25 +26,30 @@ import {
   LayoutGrid,
   Link2,
   ListChecks,
+  MessageSquareQuote,
   Minus,
   Music,
   Palette,
   Plus,
+  QrCode,
   RotateCcw,
   Shapes,
   Sliders,
   Sparkles,
+  SplitSquareHorizontal,
   Square as SquareIcon,
   SquareStack,
   Stamp,
   Star,
   Sun,
   Tag,
+  Timer,
   Trash2,
   Upload,
   Vote,
   Wand2,
 } from 'lucide-react';
+import { DUOTONE_PALETTES } from '../../canvasEngine/qrAndGrading';
 import { FILTER_PRESETS, FilterCategory } from '../../canvasEngine/renderer';
 import { CURATED_PALETTES } from '../../canvasEngine/stickerCatalog';
 import { BUILTIN_TEMPLATES, SEQUENCE_PACKS, TemplateCategory } from '../../canvasEngine/templates';
@@ -67,7 +72,9 @@ import {
   WidgetTheme,
   WidgetType,
 } from '../../types/studio';
+import { AiArtworkGeneratorCard, AiCarouselGeneratorCard } from './AiStudioCards';
 import { BrandSwatches } from './BrandSwatches';
+import { PhotoGradingCard } from './PhotoGradingCard';
 
 // ==================== TAB 1: MODELOS & MEUS TEMPLATES ====================
 const TEMPLATE_CATEGORIES: Array<'Todos' | TemplateCategory> = [
@@ -185,6 +192,9 @@ export const ModelosTab: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Gerador de Sequência Completa + Legenda com IA */}
+      <AiCarouselGeneratorCard />
 
       {/* Multi-Slide Sequence Packs (4–5 Slides) */}
       <div className="space-y-2.5 p-3 rounded-xl bg-[#090D18] border border-[#845EF7]/30">
@@ -441,6 +451,7 @@ export const FotosGradesTab: React.FC = () => {
     activeGridCellIdx,
     setActiveGridCellIdx,
     addImageLayer,
+    addBeforeAfterLayer,
     addGridLayer,
     updateLayer,
     updateCurrentStory,
@@ -517,6 +528,178 @@ export const FotosGradesTab: React.FC = () => {
           <span>Usar Câmera</span>
           <input type="file" accept="image/*" capture="environment" onChange={handleUploadPhoto} className="hidden" />
         </label>
+      </div>
+
+      {/* Gerar Fundo / Ilustração Vetorial HD com IA */}
+      <AiArtworkGeneratorCard />
+
+      {/* Moldura Comparativa Antes & Depois */}
+      <div className="p-3 rounded-xl bg-[#090D18] border border-white/10 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-slate-100 flex items-center gap-1.5">
+            <SplitSquareHorizontal className="w-3.5 h-3.5 text-[#FF6B8B]" />
+            Comparativo Antes & Depois
+          </span>
+          <button
+            type="button"
+            onClick={() => addBeforeAfterLayer()}
+            className="px-2.5 py-1 rounded-lg bg-[#845EF7] hover:bg-[#7048E8] text-white text-[10.5px] font-bold transition"
+          >
+            + Inserir
+          </button>
+        </div>
+
+        {selectedLayer?.type === 'before-after' && (
+          <div className="space-y-2.5 pt-2 border-t border-white/10">
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center justify-center gap-1 cursor-pointer transition">
+                <Upload className="w-3 h-3 text-sky-400" />
+                Foto Antes
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const assetId = await assetStore.registerFile(file);
+                    updateLayer(
+                      selectedLayer.id,
+                      (l) => (l.type === 'before-after' ? { ...l, beforeAssetId: assetId } : l),
+                      true
+                    );
+                    showToast('Foto "Antes" atualizada!');
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              <label className="py-1.5 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center justify-center gap-1 cursor-pointer transition">
+                <Upload className="w-3 h-3 text-emerald-400" />
+                Foto Depois
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const assetId = await assetStore.registerFile(file);
+                    updateLayer(
+                      selectedLayer.id,
+                      (l) => (l.type === 'before-after' ? { ...l, afterAssetId: assetId } : l),
+                      true
+                    );
+                    showToast('Foto "Depois" atualizada!');
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-[10.5px] text-slate-400 mb-0.5">
+                <span>Linha Divisória</span>
+                <span className="font-mono text-white">{Math.round(selectedLayer.splitPercent)}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={90}
+                value={selectedLayer.splitPercent}
+                onChange={(e) =>
+                  updateLayer(selectedLayer.id, (l) =>
+                    l.type === 'before-after' ? { ...l, splitPercent: Number(e.target.value) } : l
+                  )
+                }
+                onMouseUp={commitHistory}
+                onTouchEnd={commitHistory}
+                className="studio-slider"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {(['vertical', 'horizontal'] as const).map((orient) => (
+                <button
+                  key={orient}
+                  type="button"
+                  onClick={() =>
+                    updateLayer(
+                      selectedLayer.id,
+                      (l) => (l.type === 'before-after' ? { ...l, orientation: orient } : l),
+                      true
+                    )
+                  }
+                  className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition ${
+                    selectedLayer.orientation === orient
+                      ? 'bg-[#845EF7] text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {orient === 'vertical' ? 'Lado a Lado' : 'Topo / Base'}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <input
+                type="text"
+                value={selectedLayer.beforeLabel}
+                onChange={(e) =>
+                  updateLayer(selectedLayer.id, (l) =>
+                    l.type === 'before-after' ? { ...l, beforeLabel: e.target.value } : l
+                  )
+                }
+                onBlur={commitHistory}
+                placeholder="ANTES"
+                className="bg-[#131A2E] border border-white/10 rounded-lg px-2 py-1 text-[11px] text-white outline-none"
+              />
+              <input
+                type="text"
+                value={selectedLayer.afterLabel}
+                onChange={(e) =>
+                  updateLayer(selectedLayer.id, (l) =>
+                    l.type === 'before-after' ? { ...l, afterLabel: e.target.value } : l
+                  )
+                }
+                onBlur={commitHistory}
+                placeholder="DEPOIS"
+                className="bg-[#131A2E] border border-white/10 rounded-lg px-2 py-1 text-[11px] text-white outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <label className="flex items-center gap-1.5 text-[10.5px] text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(selectedLayer.animateSweep)}
+                  onChange={(e) =>
+                    updateLayer(
+                      selectedLayer.id,
+                      (l) => (l.type === 'before-after' ? { ...l, animateSweep: e.target.checked } : l),
+                      true
+                    )
+                  }
+                  className="accent-[#845EF7]"
+                />
+                <span>Animar deslize no Vídeo</span>
+              </label>
+              <label className="flex items-center gap-1 text-[10px] text-slate-400">
+                <span>Linha</span>
+                <input
+                  type="color"
+                  value={selectedLayer.dividerColor || '#FFFFFF'}
+                  onChange={(e) =>
+                    updateLayer(selectedLayer.id, (l) =>
+                      l.type === 'before-after' ? { ...l, dividerColor: e.target.value } : l
+                    )
+                  }
+                  onBlur={commitHistory}
+                  className="w-5 h-5 bg-transparent cursor-pointer"
+                />
+              </label>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Local Demo Photos (Zero CORS) */}
@@ -609,6 +792,9 @@ export const FotosGradesTab: React.FC = () => {
             />
           </div>
         )}
+
+        {/* Selected Photo: Per-Photo Color Grading, Film Presets & Duotone */}
+        {selectedLayer?.type === 'image' && <PhotoGradingCard layer={selectedLayer} />}
 
         {/* Selected Photo: Magic Cutout, Flip, Framing & Border */}
         {selectedLayer?.type === 'image' && (
@@ -1838,6 +2024,99 @@ export const FiltrosTab: React.FC = () => {
               );
             })}
           </div>
+
+          {/* Global Artistic Duotone Filter */}
+          <div className="border-t border-white/10 pt-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-fuchsia-200 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-fuchsia-300" />
+                Duotone Artístico (Story)
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setFilter(
+                    {
+                      duotoneEnabled: !f.duotoneEnabled,
+                      duotoneDark: f.duotoneDark || '#1E1B4B',
+                      duotoneLight: f.duotoneLight || '#FB7185',
+                      duotoneIntensity: f.duotoneIntensity ?? 85,
+                    },
+                    true
+                  )
+                }
+                className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold transition ${
+                  f.duotoneEnabled ? 'bg-fuchsia-500 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                {f.duotoneEnabled ? 'Ativo' : 'Ativar'}
+              </button>
+            </div>
+
+            {f.duotoneEnabled && (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-3 gap-1.5">
+                  {DUOTONE_PALETTES.map((pal) => (
+                    <button
+                      key={pal.id}
+                      type="button"
+                      onClick={() =>
+                        setFilter(
+                          { duotoneEnabled: true, duotoneDark: pal.dark, duotoneLight: pal.light },
+                          true
+                        )
+                      }
+                      className="p-1.5 rounded-lg bg-[#0B1020] border border-white/10 hover:border-fuchsia-400/60 text-left transition"
+                    >
+                      <div
+                        className="w-full h-2.5 rounded mb-1"
+                        style={{ background: `linear-gradient(90deg, ${pal.dark}, ${pal.light})` }}
+                      />
+                      <span className="text-[10px] font-semibold text-slate-200 block truncate">{pal.name}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex items-center justify-between px-2 py-1 rounded-lg bg-[#0B1020] border border-white/10 text-[10.5px] text-slate-300">
+                    <span>Sombras</span>
+                    <input
+                      type="color"
+                      value={f.duotoneDark || '#1E1B4B'}
+                      onChange={(e) => setFilter({ duotoneDark: e.target.value })}
+                      onBlur={commitHistory}
+                      className="w-5 h-5 bg-transparent cursor-pointer"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between px-2 py-1 rounded-lg bg-[#0B1020] border border-white/10 text-[10.5px] text-slate-300">
+                    <span>Luzes</span>
+                    <input
+                      type="color"
+                      value={f.duotoneLight || '#FB7185'}
+                      onChange={(e) => setFilter({ duotoneLight: e.target.value })}
+                      onBlur={commitHistory}
+                      className="w-5 h-5 bg-transparent cursor-pointer"
+                    />
+                  </label>
+                </div>
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-1">
+                    <span>Intensidade Duotone</span>
+                    <span className="font-mono tabular-nums text-white">{f.duotoneIntensity ?? 85}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    value={f.duotoneIntensity ?? 85}
+                    onChange={(e) => setFilter({ duotoneIntensity: Number(e.target.value) })}
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -2274,6 +2553,9 @@ export const FiltrosTab: React.FC = () => {
 
 // ==================== TAB 4: WIDGETS INTERATIVOS EDITÁVEIS ====================
 const WIDGET_CATALOG: Array<{ type: WidgetType; title: string; desc: string; icon: React.ReactNode }> = [
+  { type: 'qrcode', title: 'QR Code Real Estilizado', desc: 'WhatsApp, Pix ou Link escaneável ao vivo', icon: <QrCode className="w-4 h-4 text-emerald-400" /> },
+  { type: 'countdown', title: 'Contagem Regressiva', desc: 'Timer de lançamento com dias, horas e min', icon: <Timer className="w-4 h-4 text-amber-400" /> },
+  { type: 'testimonial', title: 'Depoimento & Prova Social', desc: 'Avaliação com foto do cliente e estrelas', icon: <MessageSquareQuote className="w-4 h-4 text-fuchsia-400" /> },
   { type: 'notification', title: 'Notificação Lembrete', desc: 'Estilo tela bloqueada iOS para ganchos', icon: <Bell className="w-4 h-4 text-[#FF6B8B]" /> },
   { type: 'rating', title: 'Avaliação 5 Estrelas', desc: 'Review com estrelas clicáveis (1 a 5)', icon: <Star className="w-4 h-4 text-amber-400" /> },
   { type: 'calendar', title: 'Calendário Editorial', desc: 'Mês, dia em destaque e compromisso', icon: <Calendar className="w-4 h-4 text-[#845EF7]" /> },
@@ -2353,10 +2635,17 @@ export const WidgetsTab: React.FC = () => {
           {(activeWidget.widgetType === 'glasscard' ||
             activeWidget.widgetType === 'notification' ||
             activeWidget.widgetType === 'rating' ||
-            activeWidget.widgetType === 'calendar') && (
+            activeWidget.widgetType === 'calendar' ||
+            activeWidget.widgetType === 'countdown' ||
+            activeWidget.widgetType === 'testimonial' ||
+            activeWidget.widgetType === 'qrcode') && (
             <div>
               <label className="text-slate-400 block mb-1">
-                {activeWidget.widgetType === 'calendar' ? 'Mês' : 'Etiqueta Superior'}
+                {activeWidget.widgetType === 'calendar'
+                  ? 'Mês'
+                  : activeWidget.widgetType === 'testimonial'
+                  ? 'Selo de Verificação'
+                  : 'Etiqueta Superior'}
               </label>
               <input
                 type="text"
@@ -2370,22 +2659,192 @@ export const WidgetsTab: React.FC = () => {
             </div>
           )}
 
-          <div>
-            <label className="text-slate-400 block mb-1">
-              {activeWidget.widgetType === 'calendar' ? 'Dia' : 'Título / Pergunta / Hora'}
-            </label>
-            <input
-              type="text"
-              value={activeWidget.title}
-              onChange={(e) =>
-                updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, title: e.target.value } : l))
-              }
-              onBlur={commitHistory}
-              className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2.5 py-1.5 text-white outline-none focus:border-[#845EF7]"
-            />
-          </div>
+          {activeWidget.widgetType !== 'testimonial' && (
+            <div>
+              <label className="text-slate-400 block mb-1">
+                {activeWidget.widgetType === 'calendar' ? 'Dia' : 'Título / Pergunta / Hora'}
+              </label>
+              <input
+                type="text"
+                value={activeWidget.title}
+                onChange={(e) =>
+                  updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, title: e.target.value } : l))
+                }
+                onBlur={commitHistory}
+                className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2.5 py-1.5 text-white outline-none focus:border-[#845EF7]"
+              />
+            </div>
+          )}
 
-          {activeWidget.widgetType === 'rating' && (
+          {/* Countdown Target Date/Time Picker */}
+          {activeWidget.widgetType === 'countdown' && (
+            <div>
+              <label className="text-slate-400 block mb-1">Data e Hora do Lançamento</label>
+              <input
+                type="datetime-local"
+                value={(activeWidget.targetDateIso || '').slice(0, 16)}
+                onChange={(e) =>
+                  updateLayer(
+                    activeWidget.id,
+                    (l) => (l.type === 'widget' ? { ...l, targetDateIso: e.target.value } : l),
+                    true
+                  )
+                }
+                className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2.5 py-1.5 text-white outline-none focus:border-[#845EF7]"
+              />
+            </div>
+          )}
+
+          {/* Real QR Code Editor (WhatsApp, Pix, Link) */}
+          {activeWidget.widgetType === 'qrcode' && (
+            <div className="space-y-2.5 p-2.5 rounded-xl bg-[#0B1020] border border-emerald-400/25">
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: 'whatsapp', label: 'WhatsApp', badge: 'WHATSAPP DIRETO', title: 'Fale no WhatsApp' },
+                    { id: 'pix', label: 'Pix', badge: 'PAGUE COM PIX', title: 'Chave Pix' },
+                    { id: 'link', label: 'Link / Site', badge: 'APONTE A CÂMERA', title: 'Acesse o Link' },
+                  ] as const
+                ).map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() =>
+                      updateLayer(
+                        activeWidget.id,
+                        (l) =>
+                          l.type === 'widget'
+                            ? { ...l, qrKind: k.id, badgeText: k.badge, title: k.title }
+                            : l,
+                        true
+                      )
+                    }
+                    className={`py-1.5 rounded-lg text-[10.5px] font-bold transition ${
+                      (activeWidget.qrKind || 'link') === k.id
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </div>
+              <div>
+                <label className="text-slate-400 block mb-1 text-[10.5px]">
+                  {activeWidget.qrKind === 'whatsapp'
+                    ? 'Número WhatsApp (com DDD)'
+                    : activeWidget.qrKind === 'pix'
+                    ? 'Chave Pix ou Código Copia e Cola'
+                    : 'URL do Site / Instagram'}
+                </label>
+                <input
+                  type="text"
+                  value={activeWidget.qrValue || ''}
+                  onChange={(e) =>
+                    updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, qrValue: e.target.value } : l))
+                  }
+                  onBlur={commitHistory}
+                  placeholder={
+                    activeWidget.qrKind === 'whatsapp'
+                      ? '11999998888'
+                      : activeWidget.qrKind === 'pix'
+                      ? 'sua@chavepix.com'
+                      : 'seusite.com.br'
+                  }
+                  className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2.5 py-1.5 text-white outline-none focus:border-emerald-400"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex items-center justify-between px-2 py-1 rounded-lg bg-[#131A2E] border border-white/10 text-[10px] text-slate-300">
+                  <span>Cor QR</span>
+                  <input
+                    type="color"
+                    value={activeWidget.qrFgColor || '#0F172A'}
+                    onChange={(e) =>
+                      updateLayer(activeWidget.id, (l) =>
+                        l.type === 'widget' ? { ...l, qrFgColor: e.target.value } : l
+                      )
+                    }
+                    onBlur={commitHistory}
+                    className="w-5 h-5 bg-transparent cursor-pointer"
+                  />
+                </label>
+                <label className="flex items-center justify-between px-2 py-1 rounded-lg bg-[#131A2E] border border-white/10 text-[10px] text-slate-300">
+                  <span>Fundo QR</span>
+                  <input
+                    type="color"
+                    value={activeWidget.qrBgColor || '#FFFFFF'}
+                    onChange={(e) =>
+                      updateLayer(activeWidget.id, (l) =>
+                        l.type === 'widget' ? { ...l, qrBgColor: e.target.value } : l
+                      )
+                    }
+                    onBlur={commitHistory}
+                    className="w-5 h-5 bg-transparent cursor-pointer"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* Testimonial Author & Avatar */}
+          {activeWidget.widgetType === 'testimonial' && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <label className="text-slate-400 block mb-1 text-[10.5px]">Nome do Cliente</label>
+                  <input
+                    type="text"
+                    value={activeWidget.authorName || ''}
+                    onChange={(e) =>
+                      updateLayer(activeWidget.id, (l) =>
+                        l.type === 'widget' ? { ...l, authorName: e.target.value } : l
+                      )
+                    }
+                    onBlur={commitHistory}
+                    className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2 py-1.5 text-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1 text-[10.5px]">@Arroba / Cargo</label>
+                  <input
+                    type="text"
+                    value={activeWidget.authorRole || ''}
+                    onChange={(e) =>
+                      updateLayer(activeWidget.id, (l) =>
+                        l.type === 'widget' ? { ...l, authorRole: e.target.value } : l
+                      )
+                    }
+                    onBlur={commitHistory}
+                    className="w-full bg-[#131A2E] border border-white/10 rounded-lg px-2 py-1.5 text-white outline-none"
+                  />
+                </div>
+              </div>
+              <label className="w-full py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition">
+                <Upload className="w-3.5 h-3.5 text-fuchsia-400" />
+                Foto / Avatar do Cliente
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const assetId = await assetStore.registerFile(file);
+                    updateLayer(
+                      activeWidget.id,
+                      (l) => (l.type === 'widget' ? { ...l, avatarAssetId: assetId } : l),
+                      true
+                    );
+                    showToast('Foto do depoimento atualizada!');
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+          )}
+
+          {(activeWidget.widgetType === 'rating' || activeWidget.widgetType === 'testimonial') && (
             <div>
               <label className="text-slate-400 block mb-1">Nota em Estrelas</label>
               <div className="flex items-center gap-1.5">
@@ -2398,7 +2857,13 @@ export const WidgetsTab: React.FC = () => {
                         activeWidget.id,
                         (l) =>
                           l.type === 'widget'
-                            ? { ...l, ratingValue: st, subtitle: `${st}.0 / 5.0 · ${st >= 4 ? 'Super aprovado!' : 'Nota sincera'}` }
+                            ? {
+                                ...l,
+                                ratingValue: st,
+                                ...(l.widgetType === 'rating'
+                                  ? { subtitle: `${st}.0 / 5.0 · ${st >= 4 ? 'Super aprovado!' : 'Nota sincera'}` }
+                                  : {}),
+                              }
                             : l,
                         true
                       )
@@ -2423,13 +2888,20 @@ export const WidgetsTab: React.FC = () => {
             activeWidget.widgetType === 'notification' ||
             activeWidget.widgetType === 'rating' ||
             activeWidget.widgetType === 'calendar' ||
-            activeWidget.widgetType === 'linkcta') && (
+            activeWidget.widgetType === 'linkcta' ||
+            activeWidget.widgetType === 'countdown' ||
+            activeWidget.widgetType === 'testimonial' ||
+            activeWidget.widgetType === 'qrcode') && (
             <div>
               <label className="text-slate-400 block mb-1">
-                {activeWidget.widgetType === 'music' ? 'Artista / Álbum' : 'Subtítulo / Texto'}
+                {activeWidget.widgetType === 'music'
+                  ? 'Artista / Álbum'
+                  : activeWidget.widgetType === 'testimonial'
+                  ? 'Texto do Depoimento'
+                  : 'Subtítulo / Texto'}
               </label>
               <textarea
-                rows={activeWidget.widgetType === 'glasscard' ? 3 : 2}
+                rows={activeWidget.widgetType === 'glasscard' || activeWidget.widgetType === 'testimonial' ? 3 : 2}
                 value={activeWidget.subtitle || ''}
                 onChange={(e) =>
                   updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, subtitle: e.target.value } : l))

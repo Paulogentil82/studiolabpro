@@ -9,11 +9,14 @@ import {
   Grid3x3,
   Hash,
   Layers,
+  Loader2,
   Plus,
   Sparkles,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
+import { generateAiCaption } from '../canvasEngine/aiClient';
 import { renderStoryCanvas } from '../canvasEngine/renderer';
 import { assetStore } from '../storage/indexedDB';
 import { useStudio } from '../store/useStudioStore';
@@ -139,6 +142,43 @@ export const FeedPlannerModal: React.FC = () => {
   const [gridAspect, setGridAspect] = useState<'4:5' | '1:1'>('4:5');
   const [tileOrder, setTileOrder] = useState<string[]>([]);
   const [copiedFull, setCopiedFull] = useState(false);
+  const [aiCaptionLoading, setAiCaptionLoading] = useState(false);
+
+  const handleGenerateAiCaption = async () => {
+    if (aiCaptionLoading) return;
+    setAiCaptionLoading(true);
+    try {
+      const slideTexts: string[] = [];
+      for (const st of stories) {
+        const parts: string[] = [];
+        for (const l of st.layers) {
+          if (!l.visible) continue;
+          if (l.type === 'sticker' && l.text?.trim()) parts.push(l.text.trim());
+          else if (l.type === 'widget') {
+            if (l.title?.trim()) parts.push(l.title.trim());
+            if (l.subtitle?.trim()) parts.push(l.subtitle.trim());
+          } else if (l.type === 'shape' && l.labelText?.trim()) {
+            parts.push(l.labelText.trim());
+          }
+        }
+        if (parts.length > 0) slideTexts.push(parts.join(' — '));
+      }
+      const result = await generateAiCaption({
+        topic: activeProjectName,
+        slideTexts,
+        tone: 'envolvente, autêntico e estratégico',
+      });
+      updateCaptionData({
+        caption: result.caption || captionData.caption,
+        hashtags: result.hashtags || captionData.hashtags,
+      });
+      showToast('Legenda e hashtags geradas com IA!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Erro ao gerar legenda com IA.');
+    } finally {
+      setAiCaptionLoading(false);
+    }
+  };
 
   // Editorial Calendar state
   const today = useMemo(() => new Date(), []);
@@ -773,9 +813,27 @@ export const FeedPlannerModal: React.FC = () => {
 
             {/* Caption Box */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <label className="text-slate-300 font-semibold">Legenda do Post / Carrossel</label>
-                <span className="text-[10px] text-emerald-400 font-semibold">Salva automaticamente</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleGenerateAiCaption}
+                    disabled={aiCaptionLoading}
+                    className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#845EF7] to-[#FF6B8B] hover:brightness-110 disabled:opacity-50 text-white text-[10.5px] font-bold flex items-center gap-1 transition"
+                  >
+                    {aiCaptionLoading ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" /> Gerando...
+                      </>
+                    ) : (
+                      <>
+                        <Wand2 className="w-3 h-3" /> Gerar com IA
+                      </>
+                    )}
+                  </button>
+                  <span className="text-[10px] text-emerald-400 font-semibold hidden sm:inline">Auto-salva</span>
+                </div>
               </div>
               <textarea
                 rows={6}
