@@ -17,7 +17,10 @@ import {
   SequencePackId,
 } from '../canvasEngine/templates';
 import {
-  extractDominantPalette,
+  extractSmartPaletteFromAssetId,
+  extractSmartPaletteFromSource,
+} from '../canvasEngine/paletteAndAudit';
+import {
   renderCatalogSticker,
   STORYLABS_STICKER_CATALOG,
 } from '../canvasEngine/stickerCatalog';
@@ -44,6 +47,7 @@ import {
   CopiedLayerStyle,
   CopiedStoryStyle,
   DemoPhotoItem,
+  EditorialStatus,
   getCanvasFormatSpec,
   GridLayer,
   GridPreset,
@@ -52,6 +56,7 @@ import {
   ProjectAudioConfig,
   ProjectCaptionData,
   ProjectRecord,
+  ReelsCaptionsConfig,
   SavedSticker,
   ShapeLayer,
   StickerCategory,
@@ -266,6 +271,14 @@ interface StudioContextValue {
   exportFullBackupJson: () => void;
   importFullBackupJson: (file: File) => Promise<void>;
   extractPaletteFromCurrentStory: () => void;
+  extractedPhotoPalette: [string, string, string, string, string] | null;
+  extractPaletteFromAsset: (assetId: string, applyDirectly?: boolean) => Promise<void>;
+  updateReelsCaptions: (patch: Partial<ReelsCaptionsConfig>, commit?: boolean) => void;
+  updateProjectSchedule: (
+    projectId: string,
+    patch: { editorialStatus?: EditorialStatus; scheduledDate?: string }
+  ) => Promise<void>;
+  autoFixStoryAudit: (action: 'fix-contrast' | 'fix-safe-zone') => void;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -342,6 +355,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [projectAudio, setProjectAudio] = useState<ProjectAudioConfig | null>(null);
   const [copiedLayerStyle, setCopiedLayerStyle] = useState<CopiedLayerStyle | null>(null);
   const [copiedStoryStyle, setCopiedStoryStyle] = useState<CopiedStoryStyle | null>(null);
+  const [extractedPhotoPalette, setExtractedPhotoPalette] = useState<
+    [string, string, string, string, string] | null
+  >(null);
 
   const canvasFormatSpec = useMemo(() => getCanvasFormatSpec(canvasFormat), [canvasFormat]);
 
@@ -655,11 +671,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const { hasAnimatedText, animTotalDuration } = useMemo(() => {
-    let found = false;
-    for (const l of currentStory?.layers || []) {
-      if (l.visible && l.animation && l.animation.type !== 'none') {
-        found = true;
-        break;
+    let found = Boolean(currentStory?.reelsCaptions?.enabled && currentStory.reelsCaptions.cues.length > 0);
+    if (!found) {
+      for (const l of currentStory?.layers || []) {
+        if (!l.visible) continue;
+        if (l.animation && l.animation.type !== 'none') {
+          found = true;
+          break;
+        }
+        if (l.type === 'image' && l.kenBurns && l.kenBurns !== 'none') {
+          found = true;
+          break;
+        }
       }
     }
     return {
@@ -2264,10 +2287,130 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
     if (!cur) return;
     const off = renderCleanOffscreen(cur);
-    const extracted = extractDominantPalette(off);
+    const extracted = extractSmartPaletteFromSource(off);
+    setExtractedPhotoPalette(extracted);
     setBrand((prev) => ({ ...prev, colors: extracted }));
-    showToast('5 cores dominantes extraídas da foto para o Kit de Marca!');
+    showToast('5 cores harmônicas extraídas da arte para o Kit de Marca!');
   }, [renderCleanOffscreen, showToast]);
+
+  const extractPaletteFromAsset = useCallback(
+    async (assetId: string, applyDirectly = false) => {
+      const palette = await extractSmartPaletteFromAssetId(assetId);
+      if (!palette) {
+        showToast('Não foi possível ler as cores desta foto.');
+        return;
+      }
+      setExtractedPhotoPalette(palette);
+      if (applyDirectly) {
+        setBrand((prev) => ({ ...prev, colors: palette }));
+        showToast('Paleta extraída da foto e aplicada ao Kit de Marca!');
+      } else {
+        showToast('Paleta de 5 cores extraída da foto!');
+      }
+    },
+    [showToast]
+  );
+
+  const updateReelsCaptions = useCallback(
+    (patch: Partial<ReelsCaptionsConfig>, commit = false) => {
+      updateCurrentStory((s) => {
+        const current: ReelsCaptionsConfig = s.reelsCaptions || {
+          enabled: true,
+          style: 'karaoke-pop',
+          yPercent: 74,
+          fontSize: 54,
+          accentColor: '#FACC15',
+          cues: [
+            { id: `cue_${Date.now()}_1`, startSec: 0, endSec: 2.2, text: 'Transforme seus Stories em segundos' },
+            { id: `cue_${Date.now()}_2`, startSec: 2.2, endSec: 4.5, text: 'Com legendas sincronizadas no ritmo' },
+          ],
+        };
+        return {
+          ...s,
+          reelsCaptions: {
+            ...current,
+            ...patch,
+          },
+        };
+      }, commit);
+    },
+    [updateCurrentStory]
+  );
+
+  const updateProjectSchedule = useCallback(
+    async (
+      projectId: string,
+      patch: { editorialStatus?: EditorialStatus; scheduledDate?: string }
+    ) => {
+      const target = stateRef.current.projects.find((p) => p.id === projectId);
+      if (!target) return;
+      const updated: ProjectRecord = {
+        ...target,
+        editorialStatus:
+          patch.editorialStatus !== undefined ? patch.editorialStatus : target.editorialStatus || 'producao',
+        scheduledDate:
+          patch.scheduledDate !== undefined ? patch.scheduledDate : target.scheduledDate,
+        updatedAt: Date.now(),
+      };
+      await saveProjectDB(updated);
+      setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+      if (patch.scheduledDate === '') {
+        showToast(`Agendamento removido de "${updated.name}".`);
+      } else if (patch.scheduledDate) {
+        showToast(`"${updated.name}" agendado no calendário!`);
+      } else if (patch.editorialStatus) {
+        showToast(`Status de "${updated.name}" atualizado!`);
+      }
+    },
+    [showToast]
+  );
+
+  const autoFixStoryAudit = useCallback(
+    (action: 'fix-contrast' | 'fix-safe-zone') => {
+      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
+      if (action === 'fix-contrast') {
+        updateCurrentStory((s) => ({
+          ...s,
+          filter: {
+            ...s.filter,
+            scrimBottom: Math.max(s.filter.scrimBottom, 34),
+            scrimTop: Math.max(s.filter.scrimTop, 22),
+          },
+          layers: s.layers.map((l) => {
+            if (l.type !== 'sticker' || !l.visible) return l;
+            if (l.shadowPreset === 'none' && l.outlineWidth < 3 && l.effect !== 'pill' && l.effect !== 'highlight') {
+              return {
+                ...l,
+                shadowPreset: 'strong',
+                shadowBlur: Math.max(18, l.shadowBlur),
+              };
+            }
+            return l;
+          }),
+        }), true);
+        showToast('Contraste reforçado com sombra e gradiente de leitura!');
+      } else if (action === 'fix-safe-zone') {
+        updateCurrentStory((s) => ({
+          ...s,
+          layers: s.layers.map((l) => {
+            if (!l.visible || l.type === 'brush') return l;
+            const effW = l.w * ((l.scale ?? 100) / 100);
+            const effH = l.h * ((l.scale ?? 100) / 100);
+            if ((l.type === 'image' || l.type === 'grid') && effW >= spec.width * 0.85 && effH >= spec.height * 0.75) {
+              return l;
+            }
+            const minY = spec.safeTop + effH / 2 + 12;
+            const maxY = spec.height - spec.safeBottom - effH / 2 - 12;
+            const clampedY = minY <= maxY ? Math.max(minY, Math.min(maxY, l.y)) : spec.height / 2;
+            return { ...l, y: Math.round(clampedY) };
+          }),
+        }), true);
+        setShowSafeZone(true);
+        showToast('Camadas ajustadas para dentro da Zona Segura do Instagram!');
+      }
+    },
+    [updateCurrentStory, showToast]
+  );
 
   const exportStoryVideo = useCallback(
     async (scope: 'current' | 'all' = 'current') => {
@@ -2535,6 +2678,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         style.color = layer.color;
         style.color2 = layer.color2;
         style.effect = layer.effect;
+        style.curveStrength = layer.curveStrength;
+        style.textGradient = layer.textGradient;
+        style.neonGlow = layer.neonGlow;
+        style.neonColor = layer.neonColor;
         style.outlineColor = layer.outlineColor;
         style.outlineWidth = layer.outlineWidth;
       } else if (layer.type === 'widget') {
@@ -2545,6 +2692,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         style.imageRadius = layer.radius;
         style.borderWidth = layer.borderWidth;
         style.borderColor = layer.borderColor;
+        style.kenBurns = layer.kenBurns;
       } else if (layer.type === 'shape') {
         style.shapeFillMode = layer.fillMode;
         style.shapeFillColor = layer.fillColor;
@@ -2590,6 +2738,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               color: copiedLayerStyle.color ?? l.color,
               color2: copiedLayerStyle.color2 ?? l.color2,
               effect: copiedLayerStyle.effect ?? l.effect,
+              curveStrength: copiedLayerStyle.curveStrength ?? l.curveStrength,
+              textGradient: copiedLayerStyle.textGradient ?? l.textGradient,
+              neonGlow: copiedLayerStyle.neonGlow ?? l.neonGlow,
+              neonColor: copiedLayerStyle.neonColor ?? l.neonColor,
               outlineColor: copiedLayerStyle.outlineColor ?? l.outlineColor,
               outlineWidth: copiedLayerStyle.outlineWidth ?? l.outlineWidth,
             };
@@ -2610,6 +2762,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               radius: copiedLayerStyle.imageRadius ?? l.radius,
               borderWidth: copiedLayerStyle.borderWidth ?? l.borderWidth,
               borderColor: copiedLayerStyle.borderColor ?? l.borderColor,
+              kenBurns: copiedLayerStyle.kenBurns ?? l.kenBurns,
             };
           }
           if (l.type === 'shape' && copiedLayerStyle.sourceType === 'shape') {
@@ -3075,6 +3228,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     exportFullBackupJson,
     importFullBackupJson,
     extractPaletteFromCurrentStory,
+    extractedPhotoPalette,
+    extractPaletteFromAsset,
+    updateReelsCaptions,
+    updateProjectSchedule,
+    autoFixStoryAudit,
   };
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;

@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronDown,
   Copy,
   Download,
@@ -13,11 +15,13 @@ import {
   Pencil,
   Plus,
   Redo2,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Undo2,
   X,
 } from 'lucide-react';
+import { runStoryAudit } from '../canvasEngine/paletteAndAudit';
 import { useStudio } from '../store/useStudioStore';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -28,6 +32,7 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
   const {
     stories,
+    currentStory,
     currentStoryId,
     selectStory,
     addStory,
@@ -42,7 +47,11 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
     exportAllStoriesZip,
     exportCarouselStripPng,
     exportMultiFormatZip,
+    canvasFormat,
     canvasFormatSpec,
+    brand,
+    captionData,
+    autoFixStoryAudit,
     setStoryPreviewOpen,
     setFeedPlannerOpen,
     activeProjectName,
@@ -54,6 +63,11 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
   const [exportingZip, setExportingZip] = useState(false);
   const [packMenuOpen, setPackMenuOpen] = useState(false);
   const packMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const auditReport = useMemo(
+    () => runStoryAudit(currentStory, canvasFormat, brand, captionData),
+    [currentStory, canvasFormat, brand, captionData]
+  );
 
   useEffect(() => {
     if (!packMenuOpen) return;
@@ -279,59 +293,131 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
             type="button"
             onClick={() => setPackMenuOpen((v) => !v)}
             disabled={exportingZip}
-            title="Opções de exportação em lote, Carrossel contínuo e Pack Multi-Formato"
+            title="Checklist de contraste, revisão pré-exportação e pacotes de exportação"
             className="flex px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-200 items-center gap-1.5 transition whitespace-nowrap shrink-0 disabled:opacity-60"
           >
-            <FolderArchive className="w-3.5 h-3.5 text-[#FF6B8B]" />
-            <span>{exportingZip ? 'Gerando .zip...' : `Lote (${stories.length})`}</span>
+            <ShieldCheck
+              className={`w-3.5 h-3.5 ${
+                auditReport.score >= 85
+                  ? 'text-emerald-400'
+                  : auditReport.score >= 60
+                  ? 'text-amber-400'
+                  : 'text-rose-400'
+              }`}
+            />
+            <span>{exportingZip ? 'Gerando .zip...' : `Revisar & Lote (${stories.length})`}</span>
             <ChevronDown className="w-3 h-3 text-slate-400" />
           </button>
 
           {packMenuOpen && (
-            <div className="absolute right-0 mt-1.5 w-64 studio-panel rounded-2xl p-1.5 border border-white/15 shadow-2xl z-50 space-y-1 text-xs">
-              <button
-                type="button"
-                onClick={handleZip}
-                className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-start gap-2 transition"
-              >
-                <FolderArchive className="w-4 h-4 text-[#FF6B8B] shrink-0 mt-0.5" />
-                <div>
-                  <span className="block font-bold text-white">
-                    Lote Atual .zip ({canvasFormatSpec.shortLabel})
+            <div className="absolute right-0 mt-1.5 w-80 studio-panel rounded-2xl p-2.5 border border-white/15 shadow-2xl z-50 space-y-2.5 text-xs">
+              {/* Automatic Contrast & Pre-Export Quality Checklist */}
+              <div className="p-2.5 rounded-xl bg-[#090D18] border border-white/10 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                    Checklist Pré-Exportação
                   </span>
-                  <span className="block text-[10px] text-slate-400">
-                    Todos os {stories.length} slides em {canvasFormatSpec.width}×{canvasFormatSpec.height}
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold font-mono ${
+                      auditReport.score >= 85
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : auditReport.score >= 60
+                        ? 'bg-amber-500/20 text-amber-200'
+                        : 'bg-rose-500/20 text-rose-200'
+                    }`}
+                  >
+                    {auditReport.score}% OK
                   </span>
                 </div>
-              </button>
 
-              <button
-                type="button"
-                onClick={handleMultiFormatZip}
-                className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-start gap-2 transition"
-              >
-                <LayoutGrid className="w-4 h-4 text-[#845EF7] shrink-0 mt-0.5" />
-                <div>
-                  <span className="block font-bold text-white">Pack Multi-Formato .zip</span>
-                  <span className="block text-[10px] text-slate-400">
-                    Stories 9:16 + Feed 4:5 adaptados automaticamente
-                  </span>
+                <div className="space-y-1.5">
+                  {auditReport.checks.map((ck) => (
+                    <div
+                      key={ck.id}
+                      className="flex items-start justify-between gap-2 text-[10.5px] leading-snug"
+                    >
+                      <div className="flex items-start gap-1.5 min-w-0">
+                        {ck.severity === 'pass' ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertTriangle
+                            className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                              ck.severity === 'fail' ? 'text-rose-400' : 'text-amber-400'
+                            }`}
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <span className="block font-bold text-slate-100">{ck.label}</span>
+                          <span className="block text-[9.5px] text-slate-400">{ck.detail}</span>
+                        </div>
+                      </div>
+                      {ck.fixAction && ck.fixLabel && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (ck.fixAction === 'open-captions') {
+                              setPackMenuOpen(false);
+                              setFeedPlannerOpen(true);
+                            } else if (ck.fixAction === 'fix-contrast' || ck.fixAction === 'fix-safe-zone') {
+                              autoFixStoryAudit(ck.fixAction);
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded-md bg-[#845EF7]/25 hover:bg-[#845EF7]/45 border border-[#845EF7]/40 text-[9.5px] font-bold text-purple-100 shrink-0 transition"
+                        >
+                          {ck.fixLabel}
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={handleCarouselStrip}
-                className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-start gap-2 transition"
-              >
-                <GalleryHorizontalEnd className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                <div>
-                  <span className="block font-bold text-white">Carrossel Contínuo (PNG)</span>
-                  <span className="block text-[10px] text-slate-400">
-                    Faixa panorâmica única ({canvasFormatSpec.width * stories.length}×{canvasFormatSpec.height}px)
-                  </span>
-                </div>
-              </button>
+              <div className="space-y-1 border-t border-white/10 pt-2">
+                <button
+                  type="button"
+                  onClick={handleZip}
+                  className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-start gap-2 transition"
+                >
+                  <FolderArchive className="w-4 h-4 text-[#FF6B8B] shrink-0 mt-0.5" />
+                  <div>
+                    <span className="block font-bold text-white">
+                      Lote Atual .zip ({canvasFormatSpec.shortLabel})
+                    </span>
+                    <span className="block text-[10px] text-slate-400">
+                      Todos os {stories.length} slides em {canvasFormatSpec.width}×{canvasFormatSpec.height}
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleMultiFormatZip}
+                  className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-start gap-2 transition"
+                >
+                  <LayoutGrid className="w-4 h-4 text-[#845EF7] shrink-0 mt-0.5" />
+                  <div>
+                    <span className="block font-bold text-white">Pack Multi-Formato .zip</span>
+                    <span className="block text-[10px] text-slate-400">
+                      Stories 9:16 + Feed 4:5 adaptados automaticamente
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCarouselStrip}
+                  className="w-full px-2.5 py-2 rounded-xl hover:bg-white/10 text-left flex items-start gap-2 transition"
+                >
+                  <GalleryHorizontalEnd className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="block font-bold text-white">Carrossel Contínuo (PNG)</span>
+                    <span className="block text-[10px] text-slate-400">
+                      Faixa panorâmica única ({canvasFormatSpec.width * stories.length}×{canvasFormatSpec.height}px)
+                    </span>
+                  </div>
+                </button>
+              </div>
             </div>
           )}
         </div>

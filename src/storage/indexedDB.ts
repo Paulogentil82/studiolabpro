@@ -3,6 +3,7 @@ import {
   BrandKit,
   CanvasFormatId,
   DemoPhotoItem,
+  EditorialStatus,
   ProjectAudioConfig,
   ProjectCaptionData,
   ProjectRecord,
@@ -28,6 +29,8 @@ export interface WorkspacePayload {
   canvasFormat?: CanvasFormatId;
   audio?: ProjectAudioConfig | null;
   captionData?: ProjectCaptionData;
+  editorialStatus?: EditorialStatus;
+  scheduledDate?: string;
   stories: StoryDoc[];
   currentStoryId: string;
   brand: BrandKit;

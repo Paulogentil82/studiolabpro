@@ -72,7 +72,15 @@ export interface ProjectAudioConfig {
   enabled: boolean;
 }
 
-export type BlendMode = 'source-over' | 'multiply' | 'screen' | 'overlay' | 'soft-light';
+export type BlendMode =
+  | 'source-over'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'soft-light'
+  | 'darken'
+  | 'lighten'
+  | 'difference';
 
 export type ShadowPreset =
   | 'none'
@@ -93,7 +101,19 @@ export type ImageShape =
   | 'star'
   | 'heart'
   | 'wave'
-  | 'torn';
+  | 'torn'
+  | 'blob'
+  | 'organic-leaf'
+  | 'scallop'
+  | 'phone-frame';
+
+export type KenBurnsPreset =
+  | 'none'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'pan-left'
+  | 'pan-right'
+  | 'zoom-pan';
 
 export type WidgetType =
   | 'enquete'
@@ -145,7 +165,7 @@ export type LayerAnimationConfig = TextAnimationConfig;
 
 export type StoryTransitionType = 'none' | 'fade' | 'slide-left' | 'zoom' | 'wipe-up';
 
-export type BrushStyle = 'solid' | 'neon' | 'marker' | 'sparkles';
+export type BrushStyle = 'solid' | 'neon' | 'marker' | 'dashed' | 'dotted' | 'sparkles';
 
 export type GoboType =
   | 'none'
@@ -216,6 +236,7 @@ export interface ImageLayer extends BaseLayer {
   cropY?: number; // -1 to 1
   borderWidth?: number; // 0 to 28
   borderColor?: string;
+  kenBurns?: KenBurnsPreset;
 }
 
 export interface GridCell {
@@ -268,6 +289,11 @@ export interface StickerTextLayer extends BaseLayer {
   color2: string; // For gradient or highlight bg
   effect: TextEffectStyle;
   curveRadius: number; // For curved text
+  curveStrength?: number; // -100 (downward smile) to +100 (upward arch), 0 = straight
+  textGradient?: boolean; // Composable gradient fill on any text (straight or curved)
+  textGradientAngle?: number; // 0 to 360 degrees
+  neonGlow?: number; // 0 to 60 composable luminous halo
+  neonColor?: string; // Custom neon glow tint
   maxWidth: number;
   outlineColor: string;
   outlineWidth: number;
@@ -376,6 +402,24 @@ export interface StoryBackgroundConfig {
   patternScale: number; // 50 to 200
 }
 
+export type ReelsCaptionStyle = 'karaoke-pop' | 'box-bold' | 'neon-reels' | 'editorial-pill';
+
+export interface ReelsCaptionCue {
+  id: string;
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface ReelsCaptionsConfig {
+  enabled: boolean;
+  style: ReelsCaptionStyle;
+  yPercent: number; // 18 to 88
+  fontSize: number; // 34 to 82
+  accentColor: string;
+  cues: ReelsCaptionCue[];
+}
+
 export interface StoryDoc {
   id: string;
   name: string;
@@ -384,11 +428,14 @@ export interface StoryDoc {
   frame?: StoryFrameType;
   transition?: StoryTransitionType;
   durationSec?: number; // optional custom playback duration (2.5 - 12s)
+  reelsCaptions?: ReelsCaptionsConfig;
   layers: StudioLayer[];
   filter: StoryFilterConfig;
   gobo: StoryGoboConfig;
   effects: StoryEffectsConfig;
 }
+
+export type EditorialStatus = 'ideia' | 'producao' | 'revisao' | 'agendado' | 'publicado';
 
 export interface ProjectCaptionData {
   caption: string;
@@ -402,6 +449,8 @@ export interface ProjectRecord {
   canvasFormat?: CanvasFormatId;
   audio?: ProjectAudioConfig | null;
   captionData?: ProjectCaptionData;
+  editorialStatus?: EditorialStatus;
+  scheduledDate?: string; // YYYY-MM-DD
   stories: StoryDoc[];
   currentStoryId: string;
   brand: BrandKit;
@@ -438,6 +487,10 @@ export interface CopiedLayerStyle {
   color?: string;
   color2?: string;
   effect?: TextEffectStyle;
+  curveStrength?: number;
+  textGradient?: boolean;
+  neonGlow?: number;
+  neonColor?: string;
   outlineColor?: string;
   outlineWidth?: number;
   // Widget-specific
@@ -448,6 +501,7 @@ export interface CopiedLayerStyle {
   imageRadius?: number;
   borderWidth?: number;
   borderColor?: string;
+  kenBurns?: KenBurnsPreset;
   // Shape-specific
   shapeFillMode?: ShapeFillMode;
   shapeFillColor?: string;

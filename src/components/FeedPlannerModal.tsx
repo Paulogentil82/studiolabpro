@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -16,7 +17,38 @@ import {
 import { renderStoryCanvas } from '../canvasEngine/renderer';
 import { assetStore } from '../storage/indexedDB';
 import { useStudio } from '../store/useStudioStore';
-import { BrandKit, CanvasFormatId, getCanvasFormatSpec, StoryDoc } from '../types/studio';
+import {
+  BrandKit,
+  CanvasFormatId,
+  EditorialStatus,
+  getCanvasFormatSpec,
+  StoryDoc,
+} from '../types/studio';
+
+const EDITORIAL_STATUS_META: Array<{
+  id: EditorialStatus;
+  label: string;
+  badgeClass: string;
+  dotColor: string;
+}> = [
+  { id: 'ideia', label: 'Ideia', badgeClass: 'bg-slate-700/80 text-slate-200 border-slate-500/40', dotColor: '#94A3B8' },
+  { id: 'producao', label: 'Produção', badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-400/40', dotColor: '#F59E0B' },
+  { id: 'revisao', label: 'Revisão', badgeClass: 'bg-purple-500/20 text-purple-200 border-purple-400/40', dotColor: '#A855F7' },
+  { id: 'agendado', label: 'Agendado', badgeClass: 'bg-sky-500/20 text-sky-200 border-sky-400/40', dotColor: '#38BDF8' },
+  { id: 'publicado', label: 'Publicado', badgeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40', dotColor: '#34D399' },
+];
+
+const WEEKDAYS_PT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const MONTHS_PT = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
+];
+
+function formatYmd(year: number, monthIdx: number, day: number): string {
+  const m = String(monthIdx + 1).padStart(2, '0');
+  const d = String(day).padStart(2, '0');
+  return `${year}-${m}-${d}`;
+}
 
 interface FeedTileItem {
   id: string;
@@ -97,14 +129,25 @@ export const FeedPlannerModal: React.FC = () => {
     assetRevision,
     captionData,
     updateCaptionData,
+    updateProjectSchedule,
     switchProject,
     createNewProject,
     showToast,
   } = useStudio();
 
+  const [plannerTab, setPlannerTab] = useState<'grid' | 'calendar'>('grid');
   const [gridAspect, setGridAspect] = useState<'4:5' | '1:1'>('4:5');
   const [tileOrder, setTileOrder] = useState<string[]>([]);
   const [copiedFull, setCopiedFull] = useState(false);
+
+  // Editorial Calendar state
+  const today = useMemo(() => new Date(), []);
+  const [calYear, setCalYear] = useState(today.getFullYear());
+  const [calMonth, setCalMonth] = useState(today.getMonth());
+  const [statusFilter, setStatusFilter] = useState<'all' | EditorialStatus>('all');
+  const [selectedDayIso, setSelectedDayIso] = useState<string>(() =>
+    formatYmd(today.getFullYear(), today.getMonth(), today.getDate())
+  );
 
   const baseTiles = useMemo<FeedTileItem[]>(() => {
     const items: FeedTileItem[] = [];
@@ -219,31 +262,332 @@ export const FeedPlannerModal: React.FC = () => {
         className="w-full max-w-5xl max-h-[92vh] studio-panel rounded-2xl border border-white/15 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-5 py-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0 flex-wrap">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl accent-grad flex items-center justify-center text-white shrink-0">
-              <Grid3x3 className="w-4 h-4" />
+              {plannerTab === 'calendar' ? <CalendarDays className="w-4 h-4" /> : <Grid3x3 className="w-4 h-4" />}
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
-                Planejador de Feed 3×3 & Legendas
+                Planejador de Feed 3×3 & Calendário Editorial
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
-                Simule a harmonia visual do seu perfil e salve a legenda + hashtags de cada projeto
+                Simule seu perfil, salve legendas + hashtags e organize datas e status das campanhas
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setFeedPlannerOpen(false)}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition shrink-0"
-            aria-label="Fechar planejador"
-          >
-            <X className="w-4 h-4" />
-          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center bg-[#090D18] border border-white/10 rounded-xl p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setPlannerTab('grid')}
+                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
+                  plannerTab === 'grid' ? 'bg-[#845EF7] text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Grid3x3 className="w-3.5 h-3.5" />
+                Feed 3×3
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlannerTab('calendar')}
+                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
+                  plannerTab === 'calendar' ? 'bg-[#FF6B8B] text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                Calendário
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setFeedPlannerOpen(false)}
+              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition shrink-0"
+              aria-label="Fechar planejador"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Two-column Body */}
+        {plannerTab === 'calendar' ? (
+          <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-white/10 text-xs">
+            {/* LEFT: Interactive Monthly Editorial Calendar */}
+            <div className="lg:col-span-7 p-4 sm:p-5 space-y-3.5">
+              {/* Month Navigation + Status Filter */}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (calMonth === 0) {
+                        setCalMonth(11);
+                        setCalYear((y) => y - 1);
+                      } else {
+                        setCalMonth((m) => m - 1);
+                      }
+                    }}
+                    className="p-1.5 rounded-lg bg-[#090D18] hover:bg-slate-800 border border-white/10 text-slate-200 transition"
+                    title="Mês anterior"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="font-extrabold text-sm text-white min-w-[140px] text-center">
+                    {MONTHS_PT[calMonth]} {calYear}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (calMonth === 11) {
+                        setCalMonth(0);
+                        setCalYear((y) => y + 1);
+                      } else {
+                        setCalMonth((m) => m + 1);
+                      }
+                    }}
+                    className="p-1.5 rounded-lg bg-[#090D18] hover:bg-slate-800 border border-white/10 text-slate-200 transition"
+                    title="Próximo mês"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Status Filter Pills */}
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter('all')}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold transition ${
+                      statusFilter === 'all' ? 'bg-[#845EF7] text-white' : 'bg-[#090D18] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Todos ({projects.length})
+                  </button>
+                  {EDITORIAL_STATUS_META.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setStatusFilter(st.id)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 transition ${
+                        statusFilter === st.id
+                          ? 'bg-white/15 text-white ring-1 ring-white/30'
+                          : 'bg-[#090D18] text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: st.dotColor }} />
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Weekday Headers */}
+              <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400 uppercase">
+                {WEEKDAYS_PT.map((wd) => (
+                  <div key={wd} className="py-1">
+                    {wd}
+                  </div>
+                ))}
+              </div>
+
+              {/* Calendar Month Cells */}
+              {(() => {
+                const firstDayIdx = new Date(calYear, calMonth, 1).getDay();
+                const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+                const todayIso = formatYmd(today.getFullYear(), today.getMonth(), today.getDate());
+                const filteredProjects =
+                  statusFilter === 'all'
+                    ? projects
+                    : projects.filter((p) => (p.editorialStatus || 'producao') === statusFilter);
+                const cells: Array<number | null> = [
+                  ...Array.from({ length: firstDayIdx }, () => null),
+                  ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+                ];
+
+                return (
+                  <div className="grid grid-cols-7 gap-1">
+                    {cells.map((day, idx) => {
+                      if (!day) {
+                        return <div key={`blank_${idx}`} className="min-h-[72px] rounded-xl bg-[#070A13]/40" />;
+                      }
+                      const iso = formatYmd(calYear, calMonth, day);
+                      const dayPosts = filteredProjects.filter((p) => p.scheduledDate === iso);
+                      const isToday = iso === todayIso;
+                      const isSelected = iso === selectedDayIso;
+
+                      return (
+                        <div
+                          key={iso}
+                          onClick={() => setSelectedDayIso(iso)}
+                          className={`min-h-[76px] p-1.5 rounded-xl border transition cursor-pointer flex flex-col gap-1 ${
+                            isSelected
+                              ? 'bg-[#845EF7]/15 border-[#845EF7]'
+                              : isToday
+                              ? 'bg-[#0E1529] border-emerald-400/50'
+                              : 'bg-[#090D18] border-white/10 hover:border-white/25'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span
+                              className={`text-[10.5px] font-bold font-mono ${
+                                isToday ? 'text-emerald-300' : 'text-slate-300'
+                              }`}
+                            >
+                              {day}
+                            </span>
+                            {isSelected && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  updateProjectSchedule(activeProjectId, {
+                                    scheduledDate: iso,
+                                    editorialStatus: 'agendado',
+                                  });
+                                }}
+                                className="p-0.5 rounded bg-[#845EF7] text-white hover:opacity-90"
+                                title={`Agendar "${activeProjectName}" em ${day}/${calMonth + 1}`}
+                              >
+                                <Plus className="w-2.5 h-2.5" />
+                              </button>
+                            )}
+                          </div>
+                          <div className="space-y-0.5 overflow-hidden">
+                            {dayPosts.slice(0, 2).map((p) => {
+                              const meta =
+                                EDITORIAL_STATUS_META.find((m) => m.id === (p.editorialStatus || 'producao')) ||
+                                EDITORIAL_STATUS_META[1];
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    switchProject(p.id);
+                                    setFeedPlannerOpen(false);
+                                  }}
+                                  className="w-full px-1 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[9px] font-semibold text-white truncate flex items-center gap-1 text-left transition"
+                                  title={`${p.name} (${meta.label}) — clique para abrir`}
+                                >
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                                    style={{ backgroundColor: meta.dotColor }}
+                                  />
+                                  <span className="truncate">{p.name}</span>
+                                </button>
+                              );
+                            })}
+                            {dayPosts.length > 2 && (
+                              <span className="block text-[8.5px] text-slate-400 font-semibold pl-1">
+                                +{dayPosts.length - 2} mais
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* RIGHT: All Projects Editorial Schedule & Status Control */}
+            <div className="lg:col-span-5 p-4 sm:p-5 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-slate-100">Campanhas & Status Editorial</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateProjectSchedule(activeProjectId, {
+                      scheduledDate: selectedDayIso,
+                      editorialStatus: 'agendado',
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg accent-grad text-white text-[10.5px] font-bold flex items-center gap-1 transition"
+                >
+                  <CalendarDays className="w-3 h-3" />
+                  Agendar Atual ({selectedDayIso.slice(8, 10)}/{selectedDayIso.slice(5, 7)})
+                </button>
+              </div>
+
+              <div className="space-y-2 max-h-[430px] overflow-y-auto pr-0.5">
+                {projects.map((p) => {
+                  const status: EditorialStatus = p.editorialStatus || 'producao';
+                  const meta =
+                    EDITORIAL_STATUS_META.find((m) => m.id === status) || EDITORIAL_STATUS_META[1];
+                  const isCurrent = p.id === activeProjectId;
+                  return (
+                    <div
+                      key={p.id}
+                      className={`p-2.5 rounded-xl border space-y-2 transition ${
+                        isCurrent
+                          ? 'bg-[#845EF7]/15 border-[#845EF7]/50'
+                          : 'bg-[#090D18] border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold text-white truncate flex items-center gap-1.5">
+                            <span className="truncate">{p.name}</span>
+                            {isCurrent && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#845EF7] text-[8.5px] font-extrabold text-white">
+                                ATUAL
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] text-slate-400">
+                            {p.stories.length} slide(s) · {getCanvasFormatSpec(p.canvasFormat).shortLabel}
+                          </span>
+                        </div>
+                        {!isCurrent && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              switchProject(p.id);
+                              setFeedPlannerOpen(false);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-200 shrink-0 transition"
+                          >
+                            Abrir
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <select
+                          value={status}
+                          onChange={(e) =>
+                            updateProjectSchedule(p.id, { editorialStatus: e.target.value as EditorialStatus })
+                          }
+                          className={`rounded-lg px-2 py-1 text-[10.5px] font-bold border outline-none cursor-pointer ${meta.badgeClass}`}
+                        >
+                          {EDITORIAL_STATUS_META.map((st) => (
+                            <option key={st.id} value={st.id} className="bg-[#0B1020] text-white">
+                              {st.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        <input
+                          type="date"
+                          value={p.scheduledDate || ''}
+                          onChange={(e) =>
+                            updateProjectSchedule(p.id, { scheduledDate: e.target.value })
+                          }
+                          className="bg-[#0B1020] border border-white/15 rounded-lg px-2 py-1 text-[10.5px] text-slate-200 font-mono outline-none focus:border-[#845EF7]"
+                          title="Data planejada de publicação"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : (
+        /* Two-column Body: Feed 3x3 & Captions */
         <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-white/10">
           {/* LEFT: Instagram Profile & 3×3 Grid Simulator */}
           <div className="lg:col-span-6 p-4 sm:p-5 space-y-4">
@@ -541,6 +885,7 @@ export const FeedPlannerModal: React.FC = () => {
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

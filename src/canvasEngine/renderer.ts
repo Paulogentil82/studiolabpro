@@ -648,6 +648,55 @@ function traceImageShapePath(ctx: CanvasRenderingContext2D, layer: ImageLayer): 
       ctx.lineTo(x, h / 2 - waveAmp + Math.sin(t * Math.PI * 4) * waveAmp);
     }
     ctx.closePath();
+  } else if (layer.shape === 'blob') {
+    // Fluid asymmetric editorial organic blob
+    const rx = w / 2;
+    const ry = h / 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -ry * 0.94);
+    ctx.bezierCurveTo(rx * 0.68, -ry * 1.04, rx * 1.06, -ry * 0.48, rx * 0.92, ry * 0.08);
+    ctx.bezierCurveTo(rx * 0.8, ry * 0.62, rx * 0.56, ry * 1.02, -rx * 0.06, ry * 0.95);
+    ctx.bezierCurveTo(-rx * 0.68, ry * 0.88, -rx * 1.05, ry * 0.44, -rx * 0.94, -ry * 0.14);
+    ctx.bezierCurveTo(-rx * 0.84, -ry * 0.68, -rx * 0.54, -ry * 0.86, 0, -ry * 0.94);
+    ctx.closePath();
+  } else if (layer.shape === 'organic-leaf') {
+    // Editorial diagonal leaf / petal curve
+    const rx = w / 2;
+    const ry = h / 2;
+    const rBig = Math.min(rx, ry) * 0.96;
+    const rSmall = Math.min(rx, ry) * 0.18;
+    ctx.beginPath();
+    ctx.moveTo(-rx + rSmall, -ry);
+    ctx.lineTo(rx - rBig, -ry);
+    ctx.quadraticCurveTo(rx, -ry, rx, -ry + rBig);
+    ctx.lineTo(rx, ry - rSmall);
+    ctx.quadraticCurveTo(rx, ry, rx - rSmall, ry);
+    ctx.lineTo(-rx + rBig, ry);
+    ctx.quadraticCurveTo(-rx, ry, -rx, ry - rBig);
+    ctx.lineTo(-rx, -ry + rSmall);
+    ctx.quadraticCurveTo(-rx, -ry, -rx + rSmall, -ry);
+    ctx.closePath();
+  } else if (layer.shape === 'scallop') {
+    // 12-petal scalloped editorial seal
+    const petals = 12;
+    const rBase = Math.min(w, h) * 0.42;
+    const rBump = Math.min(w, h) * 0.075;
+    ctx.beginPath();
+    const steps = 144;
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      const r = rBase + Math.abs(Math.sin((a * petals) / 2)) * rBump;
+      const px = Math.cos(a) * r;
+      const py = Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  } else if (layer.shape === 'phone-frame') {
+    // Inner rounded smartphone screen clip
+    const bezel = Math.max(14, Math.round(Math.min(w, h) * 0.036));
+    const innerR = Math.max(24, Math.round(Math.min(w, h) * 0.095));
+    roundRectPath(ctx, -w / 2 + bezel, -h / 2 + bezel, w - bezel * 2, h - bezel * 2, innerR);
   } else if (layer.radius > 0 && layer.shape !== 'polaroid') {
     roundRectPath(ctx, -w / 2, -h / 2, w, h, layer.radius);
   } else {
@@ -660,7 +709,9 @@ function drawImageLayer(
   ctx: CanvasRenderingContext2D,
   layer: ImageLayer,
   story: StoryDoc,
-  bypassFilters = false
+  bypassFilters = false,
+  animTimeSec?: number | null,
+  storyDurationSec = 5
 ): void {
   const img = assetStore.getImage(layer.assetId);
   const w = layer.w;
@@ -683,6 +734,33 @@ function drawImageLayer(
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(layer.caption || layer.name || 'Momento especial', 0, h / 2 + 56, w);
+  } else if (layer.shape === 'phone-frame') {
+    // Outer smartphone titanium chassis & side buttons
+    const outerR = Math.max(34, Math.round(Math.min(w, h) * 0.125));
+    ctx.save();
+    // Side hardware buttons
+    ctx.fillStyle = '#334155';
+    roundRectPath(ctx, -w / 2 - 6, -h * 0.24, 6, h * 0.08, 3);
+    ctx.fill();
+    roundRectPath(ctx, -w / 2 - 6, -h * 0.12, 6, h * 0.11, 3);
+    ctx.fill();
+    roundRectPath(ctx, w / 2, -h * 0.16, 6, h * 0.13, 3);
+    ctx.fill();
+
+    // Metallic bezel gradient
+    const chassisGrad = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
+    chassisGrad.addColorStop(0, '#334155');
+    chassisGrad.addColorStop(0.5, '#0F172A');
+    chassisGrad.addColorStop(1, '#1E293B');
+    ctx.fillStyle = chassisGrad;
+    roundRectPath(ctx, -w / 2, -h / 2, w, h, outerR);
+    ctx.fill();
+
+    // Subtle metallic rim highlight
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
   }
 
   ctx.save();
@@ -691,13 +769,39 @@ function drawImageLayer(
 
   if (img && img.complete && img.naturalWidth > 0) {
     const baseScale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-    const cropZoom = Math.max(1, Math.min(3, layer.cropZoom ?? 1));
+    let cropZoom = Math.max(1, Math.min(3, layer.cropZoom ?? 1));
+    let kbOffsetX = 0;
+    let kbOffsetY = 0;
+
+    // Smooth Ken Burns animated camera motion during playback & video export
+    if (layer.kenBurns && layer.kenBurns !== 'none' && animTimeSec != null) {
+      const p = Math.max(0, Math.min(1, animTimeSec / Math.max(2, storyDurationSec)));
+      const smooth = 0.5 - 0.5 * Math.cos(p * Math.PI);
+      if (layer.kenBurns === 'zoom-in') {
+        cropZoom *= 1 + smooth * 0.18;
+      } else if (layer.kenBurns === 'zoom-out') {
+        cropZoom *= 1.18 - smooth * 0.18;
+      } else if (layer.kenBurns === 'pan-left') {
+        cropZoom *= 1.16;
+        kbOffsetX = 0.65 - smooth * 1.3;
+      } else if (layer.kenBurns === 'pan-right') {
+        cropZoom *= 1.16;
+        kbOffsetX = -0.65 + smooth * 1.3;
+      } else if (layer.kenBurns === 'zoom-pan') {
+        cropZoom *= 1.04 + smooth * 0.16;
+        kbOffsetX = -0.35 + smooth * 0.7;
+        kbOffsetY = 0.25 - smooth * 0.5;
+      }
+    }
+
     const dw = img.naturalWidth * baseScale * cropZoom;
     const dh = img.naturalHeight * baseScale * cropZoom;
     const maxPanX = Math.max(0, (dw - w) / 2);
     const maxPanY = Math.max(0, (dh - h) / 2);
-    const panX = (layer.cropX ?? 0) * maxPanX;
-    const panY = (layer.cropY ?? 0) * maxPanY;
+    const clampedCropX = Math.max(-1, Math.min(1, (layer.cropX ?? 0) + kbOffsetX));
+    const clampedCropY = Math.max(-1, Math.min(1, (layer.cropY ?? 0) + kbOffsetY));
+    const panX = clampedCropX * maxPanX;
+    const panY = clampedCropY * maxPanY;
 
     ctx.save();
     if (layer.flipX || layer.flipY) {
@@ -718,9 +822,41 @@ function drawImageLayer(
     ctx.fillStyle = '#1E293B';
     ctx.fillRect(-w / 2, -h / 2, w, h);
   }
+
+  // Phone-frame inner screen UI overlays (Dynamic Island + Home Indicator + Glass Glint)
+  if (layer.shape === 'phone-frame') {
+    const bezel = Math.max(14, Math.round(Math.min(w, h) * 0.036));
+    const islandW = Math.max(76, Math.round(w * 0.28));
+    const islandH = Math.max(22, Math.round(h * 0.026));
+    const islandY = -h / 2 + bezel + Math.max(14, Math.round(h * 0.018));
+
+    // Subtle glass sheen diagonal
+    const sheen = ctx.createLinearGradient(-w / 2, -h / 2, w * 0.35, h * 0.2);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.12)');
+    sheen.addColorStop(0.45, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+
+    // Dynamic Island pill
+    ctx.fillStyle = '#05070E';
+    roundRectPath(ctx, -islandW / 2, islandY, islandW, islandH, islandH / 2);
+    ctx.fill();
+    // Front camera glint
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath();
+    ctx.arc(islandW * 0.28, islandY + islandH / 2, islandH * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bottom home indicator
+    const barW = Math.max(86, Math.round(w * 0.34));
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    roundRectPath(ctx, -barW / 2, h / 2 - bezel - 18, barW, 6, 3);
+    ctx.fill();
+  }
+
   ctx.restore();
 
-  if (borderW > 0 && layer.shape !== 'polaroid') {
+  if (borderW > 0 && layer.shape !== 'polaroid' && layer.shape !== 'phone-frame') {
     ctx.save();
     ctx.shadowColor = 'transparent';
     ctx.shadowBlur = 0;
@@ -1285,30 +1421,90 @@ function drawStickerTextLayer(
     }
   }
 
-  if (layer.effect === 'curved') {
+  const effectiveCurveStrength =
+    typeof layer.curveStrength === 'number'
+      ? layer.curveStrength
+      : layer.effect === 'curved'
+      ? 55
+      : 0;
+  const hasGradientFill = Boolean(layer.textGradient) || layer.effect === 'gradient';
+  const effectiveNeonGlow =
+    typeof layer.neonGlow === 'number'
+      ? layer.neonGlow
+      : layer.effect === 'neon'
+      ? 34
+      : 0;
+  const effectiveNeonColor = layer.neonColor || layer.color || '#FF6B8B';
+
+  const lerpHexColor = (hexA: string, hexB: string, t: number): string => {
+    const parse = (h: string): [number, number, number] => {
+      const c = (h || '#FFFFFF').replace('#', '');
+      if (c.length !== 6) return [255, 255, 255];
+      return [parseInt(c.slice(0, 2), 16) || 0, parseInt(c.slice(2, 4), 16) || 0, parseInt(c.slice(4, 6), 16) || 0];
+    };
+    const a = parse(hexA);
+    const b = parse(hexB);
+    const r = Math.round(a[0] + (b[0] - a[0]) * t);
+    const g = Math.round(a[1] + (b[1] - a[1]) * t);
+    const bl = Math.round(a[2] + (b[2] - a[2]) * t);
+    return `rgb(${r}, ${g}, ${bl})`;
+  };
+
+  if (Math.abs(effectiveCurveStrength) >= 4) {
     const flat = text.replace(/\n/g, ' ');
     const allChars = Array.from(flat);
     const visibleCount = typewriterChars !== null ? Math.min(allChars.length, typewriterChars) : allChars.length;
-    const radius = layer.curveRadius || 250;
-    const totalAngle = Math.min(Math.PI * 1.55, Math.max(0.4, allChars.length * (fontSize * 0.0022 + spacing * 0.002)));
+    const sign = effectiveCurveStrength >= 0 ? 1 : -1;
+    const strengthNorm = Math.min(1, Math.abs(effectiveCurveStrength) / 100);
+    // Higher strength => tighter curve radius
+    const baseRadius = layer.curveRadius || 260;
+    const radius = Math.max(120, Math.round(baseRadius * (1.48 - strengthNorm * 0.85)));
+    const totalAngle = Math.min(
+      Math.PI * 1.65,
+      Math.max(0.28, allChars.length * (fontSize * 0.0022 + spacing * 0.002) * (0.55 + strengthNorm * 0.85))
+    );
     let curAngle = -totalAngle / 2;
     const step = allChars.length > 1 ? totalAngle / (allChars.length - 1) : 0;
 
     ctx.textAlign = 'center';
+    // Center the arch visually around local origin (0,0)
+    const sagitta = radius * (1 - Math.cos(totalAngle / 2));
+    ctx.translate(0, sign * (radius - sagitta * 0.55));
+
     allChars.forEach((ch, idx) => {
       if (idx < visibleCount) {
+        const charProgress = allChars.length > 1 ? idx / (allChars.length - 1) : 0.5;
+        const charFill = hasGradientFill
+          ? lerpHexColor(layer.color || '#845EF7', layer.color2 || '#FF6B8B', charProgress)
+          : layer.color || '#FFFFFF';
+
         ctx.save();
-        ctx.rotate(curAngle);
+        ctx.rotate(sign * curAngle);
         const waveOffset = isWave ? Math.sin(wavePhase - idx * 0.55) * 14 : 0;
-        ctx.translate(0, -radius + waveOffset);
-        if (layer.outlineWidth > 0) {
-          ctx.strokeStyle = layer.outlineColor || '#FFFFFF';
-          ctx.lineWidth = layer.outlineWidth;
+        ctx.translate(0, -sign * radius + waveOffset);
+
+        if (effectiveNeonGlow > 0) {
+          ctx.save();
+          ctx.shadowColor = effectiveNeonColor;
+          ctx.shadowBlur = effectiveNeonGlow * 1.35;
+          ctx.strokeStyle = effectiveNeonColor;
+          ctx.lineWidth = Math.max(3, Math.round(effectiveNeonGlow * 0.14));
           ctx.lineJoin = 'round';
           ctx.strokeText(ch, 0, 0);
+          ctx.shadowBlur = effectiveNeonGlow * 0.6;
+          ctx.fillStyle = hasGradientFill ? charFill : layer.effect === 'neon' ? '#FFFFFF' : charFill;
+          ctx.fillText(ch, 0, 0);
+          ctx.restore();
+        } else {
+          if (layer.outlineWidth > 0) {
+            ctx.strokeStyle = layer.outlineColor || '#FFFFFF';
+            ctx.lineWidth = layer.outlineWidth;
+            ctx.lineJoin = 'round';
+            ctx.strokeText(ch, 0, 0);
+          }
+          ctx.fillStyle = charFill;
+          ctx.fillText(ch, 0, 0);
         }
-        ctx.fillStyle = layer.color || '#FFFFFF';
-        ctx.fillText(ch, 0, 0);
         ctx.restore();
       }
       curAngle += step;
@@ -1344,10 +1540,15 @@ function drawStickerTextLayer(
   const align = layer.align || 'center';
   const anchorX = align === 'left' ? -maxWidth / 2 : align === 'right' ? maxWidth / 2 : 0;
 
-  // Prepare fill style (solid or 2-color gradient)
+  // Prepare fill style (solid or 2-color angled gradient)
   let fillStyle: string | CanvasGradient = layer.color || '#FFFFFF';
-  if (layer.effect === 'gradient') {
-    const grad = ctx.createLinearGradient(-maxWidth / 2, -totalHeight / 2, maxWidth / 2, totalHeight / 2);
+  if (hasGradientFill) {
+    const ang = ((layer.textGradientAngle ?? 45) * Math.PI) / 180;
+    const rx = Math.max(120, maxWidth / 2);
+    const ry = Math.max(60, totalHeight / 2);
+    const dx = Math.cos(ang) * rx;
+    const dy = Math.sin(ang) * ry;
+    const grad = ctx.createLinearGradient(-dx, -dy, dx, dy);
     grad.addColorStop(0, layer.color || '#845EF7');
     grad.addColorStop(1, layer.color2 || '#FF6B8B');
     fillStyle = grad;
@@ -1383,7 +1584,7 @@ function drawStickerTextLayer(
     ctx.restore();
   }
 
-  // Render each line according to effect
+  // Render each line according to effect + composable gradient & neon glow
   lines.forEach((ln, idx) => {
     const waveY = isWave ? Math.sin(wavePhase - idx * 0.9) * 10 : 0;
     const y = startY + idx * lineHeightPx + waveY;
@@ -1416,18 +1617,20 @@ function drawStickerTextLayer(
         ctx.restore();
       }
 
-      if (layer.effect === 'neon') {
+      if (effectiveNeonGlow > 0) {
         ctx.save();
-        ctx.shadowColor = layer.color || '#FF6B8B';
-        ctx.shadowBlur = 32;
-        ctx.strokeStyle = layer.color || '#FF6B8B';
-        ctx.lineWidth = 4;
+        ctx.shadowColor = effectiveNeonColor;
+        ctx.shadowBlur = effectiveNeonGlow * 1.35;
+        ctx.strokeStyle = effectiveNeonColor;
+        ctx.lineWidth = Math.max(3, Math.round(effectiveNeonGlow * 0.14));
+        ctx.lineJoin = 'round';
         drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'stroke');
-        ctx.fillStyle = '#FFFFFF';
+        ctx.shadowBlur = effectiveNeonGlow * 0.55;
+        ctx.fillStyle = hasGradientFill ? fillStyle : layer.effect === 'neon' ? '#FFFFFF' : fillStyle;
         drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'fill');
         ctx.restore();
       } else {
-        ctx.fillStyle = layer.effect === 'pill' ? (layer.color || '#0F172A') : fillStyle;
+        ctx.fillStyle = layer.effect === 'pill' && !hasGradientFill ? (layer.color || '#0F172A') : fillStyle;
         drawTextSpaced(ctx, ln, anchorX, y, align, spacing, 'fill');
       }
     }
@@ -1513,10 +1716,16 @@ export function drawBrushLayer(ctx: CanvasRenderingContext2D, layer: BrushLayer)
   ctx.lineWidth = layer.size * 0.45;
   if (layer.style === 'neon') {
     ctx.shadowColor = layer.color;
-    ctx.shadowBlur = 28;
+    ctx.shadowBlur = 36;
   } else if (layer.style === 'marker') {
-    ctx.globalAlpha = 0.42;
-    ctx.lineWidth = layer.size * 0.9;
+    ctx.lineCap = 'butt';
+    ctx.globalAlpha = 0.44;
+    ctx.lineWidth = layer.size * 0.96;
+  } else if (layer.style === 'dashed') {
+    ctx.setLineDash([Math.max(16, layer.size * 0.85), Math.max(14, layer.size * 0.72)]);
+  } else if (layer.style === 'dotted') {
+    ctx.lineCap = 'round';
+    ctx.setLineDash([1, Math.max(18, layer.size * 0.88)]);
   }
 
   ctx.beginPath();
@@ -1531,10 +1740,16 @@ export function drawBrushLayer(ctx: CanvasRenderingContext2D, layer: BrushLayer)
   ctx.stroke();
 
   if (layer.style === 'neon') {
+    // Second intense inner glow + crisp hot white filament
+    ctx.shadowBlur = 16;
+    ctx.lineWidth = Math.max(6, layer.size * 0.3);
+    ctx.stroke();
+    ctx.shadowBlur = 8;
     ctx.strokeStyle = '#FFFFFF';
     ctx.lineWidth = Math.max(3, layer.size * 0.14);
     ctx.stroke();
   }
+  ctx.setLineDash([]);
   ctx.restore();
 }
 
@@ -2178,6 +2393,8 @@ export function renderStoryCanvas(
   const isExport = Boolean(opts.isExport);
   const bypassFilters = !isExport && Boolean(opts.bypassFilters);
 
+  const storyDuration = computeStoryDurationSec(story);
+
   // 0. Story Background (Solid / Linear Gradient / Radial Glow + Editable Patterns)
   drawStoryBackground(ctx, story);
 
@@ -2217,7 +2434,7 @@ export function renderStoryCanvas(
       }
 
       if (layer.type === 'image') {
-        drawImageLayer(ctx, layer, story, bypassFilters);
+        drawImageLayer(ctx, layer, story, bypassFilters, opts.animTimeSec, storyDuration);
       } else if (layer.type === 'grid') {
         drawGridLayer(
           ctx,
@@ -2382,6 +2599,11 @@ export function renderStoryCanvas(
     if (story.frame && story.frame !== 'none') {
       drawStoryFrameOverlay(ctx, story.frame, opts.brand.handle);
     }
+  }
+
+  // 5.8 Dynamic Synced Reels Captions Overlay (Live in Editor, IG Preview & HD Video Export)
+  if (story.reelsCaptions?.enabled && story.reelsCaptions.cues.length > 0) {
+    drawReelsCaptionsOverlay(ctx, story, opts.animTimeSec ?? null, cw, ch);
   }
 
   // 6. Active Brush stroke during drag
@@ -2608,6 +2830,149 @@ function applyUniversalLayerAnimation(
   return true;
 }
 
+function drawReelsCaptionsOverlay(
+  ctx: CanvasRenderingContext2D,
+  story: StoryDoc,
+  animTimeSec: number | null,
+  cw: number,
+  ch: number
+): void {
+  const cfg = story.reelsCaptions;
+  if (!cfg || !cfg.enabled || !cfg.cues.length) return;
+
+  // When playing or scrubbing, select the active cue at animTimeSec; when static in editor, preview first cue
+  const isLiveTime = animTimeSec != null;
+  const activeCue = isLiveTime
+    ? cfg.cues.find((c) => animTimeSec >= c.startSec && animTimeSec <= c.endSec)
+    : cfg.cues[0];
+  if (!activeCue || !activeCue.text.trim()) return;
+
+  const words = activeCue.text.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return;
+
+  const span = Math.max(0.25, activeCue.endSec - activeCue.startSec);
+  const progress = isLiveTime
+    ? Math.max(0, Math.min(0.999, (animTimeSec - activeCue.startSec) / span))
+    : 0.35;
+  const activeWordIdx = Math.floor(progress * words.length);
+
+  const fontSize = Math.max(32, Math.min(84, cfg.fontSize || 54));
+  const yCenter = Math.round((Math.max(15, Math.min(88, cfg.yPercent || 74)) / 100) * ch);
+  const accent = cfg.accentColor || '#FACC15';
+  const maxLineW = cw * 0.84;
+
+  ctx.save();
+  ctx.font = `900 ${fontSize}px "Montserrat", sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  // Wrap words into clean balanced lines
+  interface WordItem {
+    text: string;
+    idx: number;
+    w: number;
+  }
+  const spaceW = ctx.measureText(' ').width * 1.1;
+  const wordItems: WordItem[] = words.map((w, idx) => ({
+    text: cfg.style === 'editorial-pill' ? w : w.toUpperCase(),
+    idx,
+    w: ctx.measureText(cfg.style === 'editorial-pill' ? w : w.toUpperCase()).width,
+  }));
+
+  const lines: WordItem[][] = [];
+  let curLine: WordItem[] = [];
+  let curW = 0;
+  for (const item of wordItems) {
+    const addW = curLine.length > 0 ? spaceW + item.w : item.w;
+    if (curLine.length > 0 && curW + addW > maxLineW) {
+      lines.push(curLine);
+      curLine = [item];
+      curW = item.w;
+    } else {
+      curLine.push(item);
+      curW += addW;
+    }
+  }
+  if (curLine.length > 0) lines.push(curLine);
+
+  const lineH = Math.round(fontSize * 1.32);
+  const totalH = lines.length * lineH;
+  const lineWidths = lines.map(
+    (ln) => ln.reduce((acc, it) => acc + it.w, 0) + Math.max(0, ln.length - 1) * spaceW
+  );
+  const widestLine = Math.max(...lineWidths, 120);
+
+  // Container backing for box-bold and editorial-pill
+  if (cfg.style === 'box-bold') {
+    ctx.fillStyle = 'rgba(7, 10, 20, 0.78)';
+    roundRectPath(ctx, cw / 2 - widestLine / 2 - 38, yCenter - totalH / 2 - 22, widestLine + 76, totalH + 44, 26);
+    ctx.fill();
+  } else if (cfg.style === 'editorial-pill') {
+    ctx.fillStyle = 'rgba(250, 246, 238, 0.92)';
+    ctx.shadowColor = 'rgba(0,0,0,0.28)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    roundRectPath(ctx, cw / 2 - widestLine / 2 - 42, yCenter - totalH / 2 - 22, widestLine + 84, totalH + 44, 999);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+  }
+
+  lines.forEach((ln, lineIdx) => {
+    const lw = lineWidths[lineIdx];
+    let x = cw / 2 - lw / 2;
+    const y = yCenter - totalH / 2 + lineIdx * lineH + lineH / 2;
+
+    ln.forEach((item) => {
+      const isSpoken = item.idx === activeWordIdx;
+
+      if (cfg.style === 'karaoke-pop') {
+        ctx.save();
+        ctx.translate(x + item.w / 2, y);
+        if (isSpoken) ctx.scale(1.12, 1.12);
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = Math.max(8, Math.round(fontSize * 0.2));
+        ctx.strokeStyle = '#070A13';
+        ctx.shadowColor = 'rgba(0,0,0,0.65)';
+        ctx.shadowBlur = 14;
+        ctx.strokeText(item.text, -item.w / 2, 0);
+        ctx.fillStyle = isSpoken ? accent : '#FFFFFF';
+        ctx.fillText(item.text, -item.w / 2, 0);
+        ctx.restore();
+      } else if (cfg.style === 'box-bold') {
+        if (isSpoken) {
+          ctx.save();
+          ctx.fillStyle = accent;
+          roundRectPath(ctx, x - 12, y - fontSize * 0.56, item.w + 24, fontSize * 1.12, 14);
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.fillStyle = isSpoken ? '#070A13' : '#FFFFFF';
+        ctx.fillText(item.text, x, y);
+      } else if (cfg.style === 'neon-reels') {
+        ctx.save();
+        ctx.shadowColor = isSpoken ? accent : 'rgba(0,0,0,0.75)';
+        ctx.shadowBlur = isSpoken ? 32 : 12;
+        if (isSpoken) {
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 4;
+          ctx.strokeText(item.text, x, y);
+        }
+        ctx.fillStyle = isSpoken ? '#FFFFFF' : 'rgba(255,255,255,0.78)';
+        ctx.fillText(item.text, x, y);
+        ctx.restore();
+      } else {
+        // editorial-pill
+        ctx.fillStyle = isSpoken ? accent : '#0F172A';
+        ctx.fillText(item.text, x, y);
+      }
+
+      x += item.w + spaceW;
+    });
+  });
+
+  ctx.restore();
+}
+
 export function computeStoryDurationSec(story: StoryDoc): number {
   if (typeof story.durationSec === 'number' && story.durationSec >= 2.0) {
     return Math.min(15, story.durationSec);
@@ -2619,7 +2984,12 @@ export function computeStoryDurationSec(story: StoryDoc): number {
       if (end > maxAnimEnd) maxAnimEnd = end;
     }
   }
-  return maxAnimEnd > 0 ? Math.max(4.5, maxAnimEnd + 1.4) : 5.0;
+  if (story.reelsCaptions?.enabled && story.reelsCaptions.cues.length > 0) {
+    for (const cue of story.reelsCaptions.cues) {
+      if (cue.endSec > maxAnimEnd) maxAnimEnd = cue.endSec;
+    }
+  }
+  return maxAnimEnd > 0 ? Math.max(4.5, maxAnimEnd + 0.8) : 5.0;
 }
 
 let cachedTransA: HTMLCanvasElement | null = null;

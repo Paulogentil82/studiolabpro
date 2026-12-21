@@ -59,6 +59,7 @@ import {
   GrainStyle,
   GridPreset,
   ImageShape,
+  KenBurnsPreset,
   LightLeakStyle,
   StoryBackgroundConfig,
   StoryFrameType,
@@ -114,6 +115,77 @@ export const ModelosTab: React.FC = () => {
 
   return (
     <div className="space-y-4 text-xs">
+      {/* Salvar Story atual como Template Reutilizável (Topo para acesso imediato) */}
+      <div className="p-3 rounded-xl bg-[#090D18] border border-emerald-500/30 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-white flex items-center gap-1.5">
+            <BookmarkPlus className="w-3.5 h-3.5 text-emerald-400" />
+            Meus Templates ({userTemplates.length})
+          </span>
+          <span className="text-[10px] text-emerald-300 font-semibold">Reutilizáveis offline</span>
+        </div>
+        <form onSubmit={handleSave} className="flex gap-1.5">
+          <input
+            type="text"
+            value={tplName}
+            onChange={(e) => setTplName(e.target.value)}
+            placeholder="Salvar Story atual como..."
+            className="flex-1 bg-[#0B1020] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-emerald-400"
+          />
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-2.5 py-1.5 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/45 text-emerald-100 font-bold flex items-center gap-1 shrink-0 disabled:opacity-50 transition"
+          >
+            <BookmarkPlus className="w-3.5 h-3.5" />
+            Salvar
+          </button>
+        </form>
+        {userTemplates.length > 0 && (
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {userTemplates.map((tpl) => {
+              const thumb = assetStore.getDataUrl(tpl.thumbnailAssetId);
+              return (
+                <div
+                  key={`top_${tpl.id}`}
+                  className="w-20 shrink-0 rounded-lg bg-[#0B1020] border border-white/10 overflow-hidden flex flex-col"
+                >
+                  <button
+                    type="button"
+                    onClick={() => applyUserTemplate(tpl)}
+                    className="h-24 w-full bg-[#070A13] overflow-hidden relative group"
+                    title={`Aplicar "${tpl.name}"`}
+                  >
+                    {thumb ? (
+                      <img
+                        src={thumb}
+                        alt={tpl.name}
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[9px] text-slate-500">
+                        Modelo
+                      </div>
+                    )}
+                  </button>
+                  <div className="px-1.5 py-1 flex items-center justify-between gap-0.5">
+                    <span className="text-[9.5px] font-semibold text-slate-200 truncate">{tpl.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => deleteUserTemplate(tpl.id)}
+                      className="p-0.5 rounded hover:bg-rose-500/20 text-slate-500 hover:text-rose-300 shrink-0"
+                      title="Excluir template"
+                    >
+                      <Trash2 className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Multi-Slide Sequence Packs (4–5 Slides) */}
       <div className="space-y-2.5 p-3 rounded-xl bg-[#090D18] border border-[#845EF7]/30">
         <div className="flex items-center justify-between gap-2">
@@ -330,6 +402,10 @@ export const ModelosTab: React.FC = () => {
 // ==================== TAB 2: FOTOS, FORMAS & GRADES INTERATIVAS ====================
 const SHAPES: Array<{ id: ImageShape; label: string }> = [
   { id: 'none', label: 'Padrão' },
+  { id: 'phone-frame', label: 'Celular' },
+  { id: 'blob', label: 'Orgânica' },
+  { id: 'organic-leaf', label: 'Folha' },
+  { id: 'scallop', label: 'Selo Flor' },
   { id: 'circle', label: 'Círculo' },
   { id: 'arch', label: 'Arco' },
   { id: 'polaroid', label: 'Polaroid' },
@@ -369,6 +445,10 @@ export const FotosGradesTab: React.FC = () => {
     updateLayer,
     updateCurrentStory,
     setMagicCutoutLayerId,
+    extractedPhotoPalette,
+    extractPaletteFromAsset,
+    updateBrand,
+    playAnimations,
     commitHistory,
     showToast,
   } = useStudio();
@@ -394,7 +474,8 @@ export const FotosGradesTab: React.FC = () => {
     if (!file) return;
     const assetId = await assetStore.registerFile(file);
     addImageLayer(assetId, file.name.replace(/\.[^.]+$/, '').slice(0, 20));
-    showToast('Foto adicionada ao Story!');
+    extractPaletteFromAsset(assetId, false);
+    showToast('Foto adicionada ao Story e paleta extraída!');
     e.target.value = '';
   };
 
@@ -553,15 +634,100 @@ export const FotosGradesTab: React.FC = () => {
               </button>
             </div>
 
-            {/* Magic Background Remover Trigger */}
-            <button
-              type="button"
-              onClick={() => setMagicCutoutLayerId(selectedLayer.id)}
-              className="w-full py-2 px-3 rounded-xl bg-[#845EF7]/20 hover:bg-[#845EF7]/35 border border-[#845EF7]/45 text-xs font-bold text-purple-100 flex items-center justify-center gap-1.5 transition"
-            >
-              <Wand2 className="w-3.5 h-3.5 text-[#FF6B8B]" />
-              Remover Fundo Mágico (Criar Figurinha PNG)
-            </button>
+            {/* Magic Background Remover + Auto Palette Extractor */}
+            <div className="grid grid-cols-1 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMagicCutoutLayerId(selectedLayer.id)}
+                className="w-full py-2 px-3 rounded-xl bg-[#845EF7]/20 hover:bg-[#845EF7]/35 border border-[#845EF7]/45 text-xs font-bold text-purple-100 flex items-center justify-center gap-1.5 transition"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-[#FF6B8B]" />
+                Remover Fundo Mágico (Criar Figurinha PNG)
+              </button>
+              <button
+                type="button"
+                onClick={() => extractPaletteFromAsset(selectedLayer.assetId, false)}
+                className="w-full py-1.5 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-[11px] font-semibold text-slate-200 flex items-center justify-center gap-1.5 transition"
+              >
+                <Palette className="w-3.5 h-3.5 text-amber-300" />
+                Extrair Paleta de Cores desta Foto
+              </button>
+            </div>
+
+            {extractedPhotoPalette && (
+              <div className="p-2 rounded-lg bg-[#0B1020] border border-amber-400/30 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold text-amber-200">Paleta Extraída da Foto</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateBrand({ colors: [...extractedPhotoPalette] as [string, string, string, string, string] });
+                      showToast('Paleta aplicada ao Kit de Marca!');
+                    }}
+                    className="px-2 py-0.5 rounded bg-amber-500/25 hover:bg-amber-500/40 text-amber-100 text-[10px] font-bold transition"
+                  >
+                    Aplicar na Marca
+                  </button>
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {extractedPhotoPalette.map((hex, i) => (
+                    <button
+                      key={`${hex}_${i}`}
+                      type="button"
+                      onClick={() => setBgConfig({ color1: hex }, true)}
+                      title={`Usar ${hex} como cor de fundo`}
+                      className="h-6 rounded border border-white/20 hover:scale-105 transition"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Ken Burns Animated Zoom / Pan for Video */}
+            <div className="space-y-1.5 border-t border-white/10 pt-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1">
+                  <Film className="w-3 h-3 text-[#FF6B8B]" />
+                  Ken Burns (Zoom Animado no Vídeo)
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: 'none', label: 'Sem' },
+                    { id: 'zoom-in', label: 'Zoom In' },
+                    { id: 'zoom-out', label: 'Zoom Out' },
+                    { id: 'pan-left', label: 'Pan Esq.' },
+                    { id: 'pan-right', label: 'Pan Dir.' },
+                    { id: 'zoom-pan', label: 'Cinema' },
+                  ] as Array<{ id: KenBurnsPreset; label: string }>
+                ).map((kb) => {
+                  const active = (selectedLayer.kenBurns || 'none') === kb.id;
+                  return (
+                    <button
+                      key={kb.id}
+                      type="button"
+                      onClick={() => {
+                        updateLayer(
+                          selectedLayer.id,
+                          (l) => (l.type === 'image' ? { ...l, kenBurns: kb.id } : l),
+                          true
+                        );
+                        if (kb.id !== 'none') {
+                          window.setTimeout(() => playAnimations(), 30);
+                        }
+                      }}
+                      className={`py-1 rounded-lg text-[10px] font-semibold transition ${
+                        active ? 'bg-[#845EF7] text-white' : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {kb.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* Flip H / V */}
             <div className="grid grid-cols-2 gap-1.5">
@@ -2545,12 +2711,14 @@ export const PincelTab: React.FC = () => {
 
       <div>
         <label className="text-slate-400 block mb-1.5">Estilo do Traço</label>
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
           {(
             [
               { id: 'solid', label: 'Sólido' },
               { id: 'neon', label: 'Neon' },
-              { id: 'marker', label: 'Marcador' },
+              { id: 'marker', label: 'Marca-Texto' },
+              { id: 'dashed', label: 'Tracejado' },
+              { id: 'dotted', label: 'Pontilhado' },
               { id: 'sparkles', label: 'Brilhos' },
             ] as Array<{ id: BrushStyle; label: string }>
           ).map((st) => (

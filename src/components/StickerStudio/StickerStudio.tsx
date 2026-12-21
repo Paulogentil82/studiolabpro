@@ -196,6 +196,10 @@ export const StickerStudio: React.FC = () => {
   const [draftColor, setDraftColor] = useState('#FFFFFF');
   const [draftColor2, setDraftColor2] = useState<string>(brand.colors[0] || '#845EF7');
   const [draftCurveRadius, setDraftCurveRadius] = useState(250);
+  const [draftCurveStrength, setDraftCurveStrength] = useState(0);
+  const [draftTextGradient, setDraftTextGradient] = useState(false);
+  const [draftNeonGlow, setDraftNeonGlow] = useState(0);
+  const [draftNeonColor, setDraftNeonColor] = useState<string>(brand.colors[1] || '#FF6B8B');
   const [draftOutlineColor, setDraftOutlineColor] = useState('#FFFFFF');
   const [draftOutlineWidth, setDraftOutlineWidth] = useState(0);
   const [draftAnim, setDraftAnim] = useState<TextAnimationConfig>({
@@ -215,6 +219,18 @@ export const StickerStudio: React.FC = () => {
   const colorVal = editingTextLayer ? editingTextLayer.color : draftColor;
   const color2Val = editingTextLayer ? editingTextLayer.color2 : draftColor2;
   const curveVal = editingTextLayer ? editingTextLayer.curveRadius : draftCurveRadius;
+  const curveStrengthVal = editingTextLayer
+    ? editingTextLayer.curveStrength ?? (editingTextLayer.effect === 'curved' ? 55 : 0)
+    : draftCurveStrength;
+  const textGradVal = editingTextLayer
+    ? Boolean(editingTextLayer.textGradient) || editingTextLayer.effect === 'gradient'
+    : draftTextGradient;
+  const neonGlowVal = editingTextLayer
+    ? editingTextLayer.neonGlow ?? (editingTextLayer.effect === 'neon' ? 34 : 0)
+    : draftNeonGlow;
+  const neonColVal = editingTextLayer
+    ? editingTextLayer.neonColor || editingTextLayer.color || '#FF6B8B'
+    : draftNeonColor;
   const outlineColVal = editingTextLayer ? editingTextLayer.outlineColor : draftOutlineColor;
   const outlineWVal = editingTextLayer ? editingTextLayer.outlineWidth : draftOutlineWidth;
   const animVal: TextAnimationConfig = editingTextLayer
@@ -239,6 +255,10 @@ export const StickerStudio: React.FC = () => {
       if (patch.color !== undefined) setDraftColor(patch.color);
       if (patch.color2 !== undefined) setDraftColor2(patch.color2);
       if (patch.curveRadius !== undefined) setDraftCurveRadius(patch.curveRadius);
+      if (patch.curveStrength !== undefined) setDraftCurveStrength(patch.curveStrength);
+      if (patch.textGradient !== undefined) setDraftTextGradient(patch.textGradient);
+      if (patch.neonGlow !== undefined) setDraftNeonGlow(patch.neonGlow);
+      if (patch.neonColor !== undefined) setDraftNeonColor(patch.neonColor);
       if (patch.outlineColor !== undefined) setDraftOutlineColor(patch.outlineColor);
       if (patch.outlineWidth !== undefined) setDraftOutlineWidth(patch.outlineWidth);
       if (patch.animation !== undefined) setDraftAnim(patch.animation);
@@ -275,6 +295,10 @@ export const StickerStudio: React.FC = () => {
       color: draftColor,
       color2: draftColor2,
       curveRadius: draftCurveRadius,
+      curveStrength: draftCurveStrength,
+      textGradient: draftTextGradient,
+      neonGlow: draftNeonGlow,
+      neonColor: draftNeonColor,
       outlineColor: draftOutlineColor,
       outlineWidth: draftEffect === 'diecut' ? Math.max(18, draftOutlineWidth) : draftOutlineWidth,
       animation: draftAnim.type !== 'none' ? { ...draftAnim } : undefined,
@@ -313,6 +337,10 @@ export const StickerStudio: React.FC = () => {
       color2: draftColor2,
       effect: draftEffect,
       curveRadius: draftCurveRadius,
+      curveStrength: draftCurveStrength,
+      textGradient: draftTextGradient,
+      neonGlow: draftNeonGlow,
+      neonColor: draftNeonColor,
       maxWidth: 760,
       outlineColor: draftOutlineColor,
       outlineWidth: draftEffect === 'diecut' ? Math.max(18, draftOutlineWidth) : draftOutlineWidth,
@@ -814,23 +842,102 @@ export const StickerStudio: React.FC = () => {
             </div>
           </div>
 
-          {effectVal === 'curved' ? (
+          {/* Composable Arch/Curve + Gradient + Neon Glow Studio Card */}
+          <div className="p-2.5 rounded-xl bg-[#090D18] border border-[#845EF7]/30 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-purple-200 text-[11px]">Arco, Degradê & Brilho Neon (Combináveis)</span>
+              {(Math.abs(curveStrengthVal) > 0 || textGradVal || neonGlowVal > 0) && (
+                <button
+                  type="button"
+                  onClick={() => patchText({ curveStrength: 0, textGradient: false, neonGlow: 0 }, true)}
+                  className="text-[10px] text-slate-400 hover:text-white"
+                >
+                  Zerar
+                </button>
+              )}
+            </div>
+
             <div>
-              <div className="flex justify-between text-slate-400 mb-1">
-                <span>Raio da Curvatura</span>
-                <span className="font-mono tabular-nums text-white">{curveVal}px</span>
+              <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
+                <span>Curvatura (Arco Cima / Baixo)</span>
+                <span className="font-mono tabular-nums text-white">
+                  {curveStrengthVal > 0 ? '+' : ''}
+                  {curveStrengthVal}°
+                </span>
               </div>
               <input
                 type="range"
-                min={120}
-                max={480}
-                value={curveVal}
-                onChange={(e) => patchText({ curveRadius: Number(e.target.value) })}
+                min={-100}
+                max={100}
+                step={2}
+                value={curveStrengthVal}
+                onChange={(e) => patchText({ curveStrength: Number(e.target.value) })}
                 onMouseUp={commitHistory}
                 className="studio-slider"
               />
             </div>
-          ) : (
+
+            {Math.abs(curveStrengthVal) >= 4 && (
+              <div>
+                <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
+                  <span>Raio do Arco</span>
+                  <span className="font-mono tabular-nums text-white">{curveVal}px</span>
+                </div>
+                <input
+                  type="range"
+                  min={120}
+                  max={480}
+                  value={curveVal}
+                  onChange={(e) => patchText({ curveRadius: Number(e.target.value) })}
+                  onMouseUp={commitHistory}
+                  className="studio-slider"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200 cursor-pointer bg-slate-800/80 rounded-lg px-2 py-1.5">
+                <input
+                  type="checkbox"
+                  checked={textGradVal}
+                  onChange={(e) => patchText({ textGradient: e.target.checked }, true)}
+                  className="accent-[#845EF7]"
+                />
+                Degradê Texto
+              </label>
+              <div className="flex items-center justify-between bg-slate-800/80 rounded-lg px-2 py-1">
+                <span className="text-[10.5px] font-semibold text-slate-300">Cor Neon</span>
+                <input
+                  type="color"
+                  value={neonColVal.startsWith('#') ? neonColVal : '#FF6B8B'}
+                  onChange={(e) =>
+                    patchText({ neonColor: e.target.value, neonGlow: Math.max(18, neonGlowVal) })
+                  }
+                  onBlur={commitHistory}
+                  className="w-5 h-5 bg-transparent cursor-pointer"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
+                <span>Intensidade do Brilho Neon</span>
+                <span className="font-mono tabular-nums text-white">{neonGlowVal}</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={60}
+                step={2}
+                value={neonGlowVal}
+                onChange={(e) => patchText({ neonGlow: Number(e.target.value) })}
+                onMouseUp={commitHistory}
+                className="studio-slider"
+              />
+            </div>
+          </div>
+
+          {Math.abs(curveStrengthVal) < 4 && (
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <div className="flex justify-between text-slate-400 mb-1">

@@ -33,7 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { useStudio } from '../../store/useStudioStore';
-import { BlendMode, ShadowPreset, ShapeFillMode, StudioLayer, TextAnimationType } from '../../types/studio';
+import { BlendMode, KenBurnsPreset, ShadowPreset, ShapeFillMode, StudioLayer, TextAnimationType } from '../../types/studio';
 import { BrandSwatches } from '../Inspector/BrandSwatches';
 
 interface LayersSidebarProps {
@@ -595,6 +595,154 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
               </button>
             </div>
 
+            {/* Composable Pro Typography Quick Card (Curve / Gradient / Neon) */}
+            {selectedLayer.type === 'sticker' && (
+              <div className="p-2.5 rounded-xl bg-[#090D18] border border-[#845EF7]/30 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-purple-200 text-[11px]">Tipografia Pro (Arco · Degradê · Neon)</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayer(
+                        selectedLayer.id,
+                        (l) =>
+                          l.type === 'sticker'
+                            ? { ...l, curveStrength: 0, textGradient: false, neonGlow: 0 }
+                            : l,
+                        true
+                      )
+                    }
+                    className="text-[10px] text-slate-400 hover:text-white"
+                  >
+                    Zerar
+                  </button>
+                </div>
+
+                {/* Arch / Curve Slider */}
+                <div>
+                  <div className="flex justify-between text-[10.5px] text-slate-400 mb-0.5">
+                    <span>Curva em Arco</span>
+                    <span className="font-mono tabular-nums text-slate-200">
+                      {(selectedLayer.curveStrength ?? (selectedLayer.effect === 'curved' ? 55 : 0)) > 0 ? '+' : ''}
+                      {selectedLayer.curveStrength ?? (selectedLayer.effect === 'curved' ? 55 : 0)}°
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-100}
+                    max={100}
+                    step={2}
+                    value={selectedLayer.curveStrength ?? (selectedLayer.effect === 'curved' ? 55 : 0)}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) =>
+                        l.type === 'sticker' ? { ...l, curveStrength: Number(e.target.value) } : l
+                      )
+                    }
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+
+                {/* Composable Text Gradient Toggle + Color 2 */}
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-200 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedLayer.textGradient) || selectedLayer.effect === 'gradient'}
+                      onChange={(e) =>
+                        updateLayer(
+                          selectedLayer.id,
+                          (l) =>
+                            l.type === 'sticker'
+                              ? {
+                                  ...l,
+                                  textGradient: e.target.checked,
+                                  color2: l.color2 || brand.colors[1] || '#FF6B8B',
+                                }
+                              : l,
+                          true
+                        )
+                      }
+                      className="accent-[#845EF7]"
+                    />
+                    Degradê no Texto
+                  </label>
+                  {(Boolean(selectedLayer.textGradient) || selectedLayer.effect === 'gradient') && (
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="color"
+                        value={selectedLayer.color.startsWith('#') ? selectedLayer.color : '#845EF7'}
+                        onChange={(e) =>
+                          updateLayer(selectedLayer.id, (l) =>
+                            l.type === 'sticker' ? { ...l, color: e.target.value } : l
+                          )
+                        }
+                        onBlur={commitHistory}
+                        className="w-5 h-5 bg-transparent cursor-pointer"
+                        title="Cor 1 do degradê"
+                      />
+                      <input
+                        type="color"
+                        value={selectedLayer.color2.startsWith('#') ? selectedLayer.color2 : '#FF6B8B'}
+                        onChange={(e) =>
+                          updateLayer(selectedLayer.id, (l) =>
+                            l.type === 'sticker' ? { ...l, color2: e.target.value } : l
+                          )
+                        }
+                        onBlur={commitHistory}
+                        className="w-5 h-5 bg-transparent cursor-pointer"
+                        title="Cor 2 do degradê"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Composable Neon Glow Slider + Color */}
+                <div>
+                  <div className="flex items-center justify-between text-[10.5px] text-slate-400 mb-0.5">
+                    <span>Brilho Neon</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={(selectedLayer.neonColor || selectedLayer.color || '#FF6B8B').startsWith('#')
+                          ? selectedLayer.neonColor || selectedLayer.color || '#FF6B8B'
+                          : '#FF6B8B'}
+                        onChange={(e) =>
+                          updateLayer(selectedLayer.id, (l) =>
+                            l.type === 'sticker'
+                              ? { ...l, neonColor: e.target.value, neonGlow: Math.max(18, l.neonGlow ?? 0) }
+                              : l
+                          )
+                        }
+                        onBlur={commitHistory}
+                        className="w-5 h-5 bg-transparent cursor-pointer"
+                        title="Cor do brilho neon"
+                      />
+                      <span className="font-mono tabular-nums text-slate-200">
+                        {selectedLayer.neonGlow ?? (selectedLayer.effect === 'neon' ? 34 : 0)}
+                      </span>
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={60}
+                    step={2}
+                    value={selectedLayer.neonGlow ?? (selectedLayer.effect === 'neon' ? 34 : 0)}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) =>
+                        l.type === 'sticker' ? { ...l, neonGlow: Number(e.target.value) } : l
+                      )
+                    }
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Universal Motion / Reels Entrance Animation Panel (Works for ALL layers) */}
             <div className="p-2.5 rounded-xl bg-[#090D18] border border-white/10 space-y-2 text-xs">
               <div className="flex items-center justify-between">
@@ -602,7 +750,8 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
                   <Film className="w-3.5 h-3.5 text-[#FF6B8B]" />
                   Animação de Entrada
                 </span>
-                {selectedLayer.animation && selectedLayer.animation.type !== 'none' && (
+                {((selectedLayer.animation && selectedLayer.animation.type !== 'none') ||
+                  (selectedLayer.type === 'image' && selectedLayer.kenBurns && selectedLayer.kenBurns !== 'none')) && (
                   <button
                     type="button"
                     onClick={() => (isPlayingAnim ? stopAnimations() : playAnimations())}
@@ -617,6 +766,49 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
                   </button>
                 )}
               </div>
+
+              {selectedLayer.type === 'image' && (
+                <div className="pb-2 border-b border-white/10 space-y-1.5">
+                  <span className="text-[10.5px] font-semibold text-purple-200 block">
+                    Movimento de Câmera (Ken Burns no Vídeo)
+                  </span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'none', label: 'Parado' },
+                        { id: 'zoom-in', label: 'Zoom In' },
+                        { id: 'zoom-out', label: 'Zoom Out' },
+                        { id: 'pan-left', label: 'Pan Esq.' },
+                        { id: 'pan-right', label: 'Pan Dir.' },
+                        { id: 'zoom-pan', label: 'Cinema' },
+                      ] as Array<{ id: KenBurnsPreset; label: string }>
+                    ).map((kb) => {
+                      const active = (selectedLayer.kenBurns || 'none') === kb.id;
+                      return (
+                        <button
+                          key={kb.id}
+                          type="button"
+                          onClick={() => {
+                            updateLayer(
+                              selectedLayer.id,
+                              (l) => (l.type === 'image' ? { ...l, kenBurns: kb.id } : l),
+                              true
+                            );
+                            if (kb.id !== 'none') {
+                              window.setTimeout(() => playAnimations(), 30);
+                            }
+                          }}
+                          className={`py-1 rounded-lg text-[10px] font-semibold transition ${
+                            active ? 'bg-[#FF6B8B] text-white' : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                          }`}
+                        >
+                          {kb.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-3 gap-1">
                 {UNIVERSAL_ANIM_PRESETS.filter(
@@ -808,20 +1000,39 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
               )}
 
               <div>
-                <label className="text-slate-400 block mb-1">Blend Mode</label>
-                <select
-                  value={selectedLayer.blend}
-                  onChange={(e) =>
-                    updateLayer(selectedLayer.id, (l) => ({ ...l, blend: e.target.value as BlendMode }), true)
-                  }
-                  className="w-full bg-[#090D18] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-[#845EF7]"
-                >
-                  <option value="source-over">Normal</option>
-                  <option value="multiply">Multiplicar (Multiply)</option>
-                  <option value="screen">Tela (Screen)</option>
-                  <option value="overlay">Sobrepor (Overlay)</option>
-                  <option value="soft-light">Luz Suave (Soft-Light)</option>
-                </select>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-slate-400">Modo de Mesclagem (Blend)</label>
+                  <span className="text-[10px] font-mono text-purple-300">{selectedLayer.blend}</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {(
+                    [
+                      { id: 'source-over', label: 'Normal' },
+                      { id: 'multiply', label: 'Multiply' },
+                      { id: 'screen', label: 'Screen' },
+                      { id: 'overlay', label: 'Overlay' },
+                      { id: 'soft-light', label: 'Soft Light' },
+                      { id: 'darken', label: 'Darken' },
+                      { id: 'lighten', label: 'Lighten' },
+                      { id: 'difference', label: 'Diff' },
+                    ] as Array<{ id: BlendMode; label: string }>
+                  ).map((bm) => (
+                    <button
+                      key={bm.id}
+                      type="button"
+                      onClick={() =>
+                        updateLayer(selectedLayer.id, (l) => ({ ...l, blend: bm.id }), true)
+                      }
+                      className={`py-1 px-1 rounded-lg text-[9.5px] font-semibold transition truncate ${
+                        selectedLayer.blend === bm.id
+                          ? 'bg-[#845EF7] text-white shadow'
+                          : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {bm.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>

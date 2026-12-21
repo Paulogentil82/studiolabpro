@@ -58,6 +58,8 @@ import {
   CANVAS_FORMATS,
   CanvasFormatId,
   CanvasFormatSpec,
+  ReelsCaptionCue,
+  ReelsCaptionStyle,
   SnapGuides,
   StoryDoc,
   StoryTransitionType,
@@ -188,6 +190,7 @@ export const CanvasStage: React.FC = () => {
     copiedLayerStyle,
     copyLayerStyle,
     pasteLayerStyle,
+    updateReelsCaptions,
   } = useStudio();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -204,6 +207,8 @@ export const CanvasStage: React.FC = () => {
   const [animProgress, setAnimProgress] = useState(0);
   const [showAlignTray, setShowAlignTray] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [timelineTab, setTimelineTab] = useState<'layers' | 'captions'>('layers');
+  const [quickScriptText, setQuickScriptText] = useState('');
 
   // Pointer & Multitouch state
   const activePointersRef = useRef<Map<number, PointerCoord>>(new Map());
@@ -1185,17 +1190,235 @@ export const CanvasStage: React.FC = () => {
             </span>
           </div>
 
-          {/* Layer Timing Tracks */}
-          <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
-            {[...currentStory.layers]
-              .filter((l) => l.visible)
-              .reverse()
-              .map((layer) => {
-                const isSel = layer.id === selectedLayerId;
-                const anim = layer.animation;
-                const hasAnim = Boolean(anim && anim.type !== 'none');
-                const delay = hasAnim ? Math.max(0, anim!.delay || 0) : 0;
-                const dur = hasAnim ? Math.max(0.3, anim!.duration || 1.0) : animTotalDuration;
+          {/* Timeline Mode Tabs: Camadas | Legendas Reels */}
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex items-center bg-[#090D18] border border-white/10 rounded-lg p-0.5 gap-0.5">
+              <button
+                type="button"
+                onClick={() => setTimelineTab('layers')}
+                className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold transition ${
+                  timelineTab === 'layers'
+                    ? 'bg-[#845EF7] text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Camadas ({currentStory.layers.filter((l) => l.visible).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setTimelineTab('captions')}
+                className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold flex items-center gap-1 transition ${
+                  timelineTab === 'captions'
+                    ? 'bg-[#FF6B8B] text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <span>Legendas Reels</span>
+                {currentStory.reelsCaptions?.enabled && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />
+                )}
+              </button>
+            </div>
+
+            {timelineTab === 'captions' && (
+              <label className="flex items-center gap-1.5 text-[10.5px] font-bold text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(currentStory.reelsCaptions?.enabled)}
+                  onChange={(e) => updateReelsCaptions({ enabled: e.target.checked }, true)}
+                  className="accent-[#FF6B8B]"
+                />
+                Ativar no Vídeo
+              </label>
+            )}
+          </div>
+
+          {timelineTab === 'captions' ? (
+            <div className="space-y-2 p-2 rounded-xl bg-[#090D18]/90 border border-[#FF6B8B]/25">
+              {/* Reels Caption Style + Accent + Position */}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1 flex-wrap">
+                  {(
+                    [
+                      { id: 'karaoke-pop', label: 'Karaoke Pop' },
+                      { id: 'box-bold', label: 'Caixa Bold' },
+                      { id: 'neon-reels', label: 'Neon Reels' },
+                      { id: 'editorial-pill', label: 'Pill Clean' },
+                    ] as Array<{ id: ReelsCaptionStyle; label: string }>
+                  ).map((st) => {
+                    const active = (currentStory.reelsCaptions?.style || 'karaoke-pop') === st.id;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => updateReelsCaptions({ enabled: true, style: st.id }, true)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold transition ${
+                          active ? 'bg-[#FF6B8B] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {['#FACC15', '#845EF7', '#FF6B8B', '#34D399', '#38BDF8'].map((col) => (
+                    <button
+                      key={col}
+                      type="button"
+                      onClick={() => updateReelsCaptions({ enabled: true, accentColor: col }, true)}
+                      className={`w-4 h-4 rounded-full border ${
+                        (currentStory.reelsCaptions?.accentColor || '#FACC15') === col
+                          ? 'border-white scale-110'
+                          : 'border-white/25'
+                      }`}
+                      style={{ backgroundColor: col }}
+                      title={`Cor de destaque ${col}`}
+                    />
+                  ))}
+                  <span className="text-[9.5px] text-slate-400 ml-1">Altura</span>
+                  <input
+                    type="range"
+                    min={20}
+                    max={86}
+                    value={currentStory.reelsCaptions?.yPercent ?? 74}
+                    onChange={(e) => updateReelsCaptions({ yPercent: Number(e.target.value) })}
+                    onMouseUp={commitHistory}
+                    className="studio-slider w-16"
+                    title="Posição vertical da legenda"
+                  />
+                </div>
+              </div>
+
+              {/* Quick Auto-Split Script Input */}
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={quickScriptText}
+                  onChange={(e) => setQuickScriptText(e.target.value)}
+                  placeholder="Cole uma fala completa para dividir automaticamente no tempo..."
+                  className="flex-1 bg-[#0B1020] border border-white/10 focus:border-[#FF6B8B] rounded-lg px-2.5 py-1 text-[10.5px] text-white outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const raw = quickScriptText.trim();
+                    if (!raw) {
+                      showToast('Digite ou cole uma frase para gerar as legendas.');
+                      return;
+                    }
+                    const words = raw.split(/\s+/).filter(Boolean);
+                    const chunks: string[] = [];
+                    for (let i = 0; i < words.length; i += 4) {
+                      chunks.push(words.slice(i, i + 4).join(' '));
+                    }
+                    const totalDur = Math.max(3.6, animTotalDuration);
+                    const sliceDur = totalDur / Math.max(1, chunks.length);
+                    const cues: ReelsCaptionCue[] = chunks.map((txt, idx) => ({
+                      id: `cue_${Date.now()}_${idx}`,
+                      startSec: Number((idx * sliceDur).toFixed(2)),
+                      endSec: Number(((idx + 1) * sliceDur).toFixed(2)),
+                      text: txt,
+                    }));
+                    updateReelsCaptions({ enabled: true, cues }, true);
+                    setQuickScriptText('');
+                    showToast(`${cues.length} blocos de legenda sincronizados!`);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#845EF7]/25 hover:bg-[#845EF7]/40 border border-[#845EF7]/45 text-[10px] font-bold text-purple-100 whitespace-nowrap transition"
+                >
+                  Auto-Sincronizar
+                </button>
+              </div>
+
+              {/* Timed Cues List */}
+              <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
+                {(currentStory.reelsCaptions?.cues || []).map((cue, idx) => {
+                  const cues = currentStory.reelsCaptions?.cues || [];
+                  const updateCue = (patch: Partial<ReelsCaptionCue>, commit = false) => {
+                    const next = cues.map((c) => (c.id === cue.id ? { ...c, ...patch } : c));
+                    updateReelsCaptions({ enabled: true, cues: next }, commit);
+                  };
+                  return (
+                    <div
+                      key={cue.id}
+                      className="flex items-center gap-1.5 bg-[#0B1020] border border-white/10 rounded-lg px-2 py-1"
+                    >
+                      <input
+                        type="number"
+                        step={0.2}
+                        min={0}
+                        max={15}
+                        value={cue.startSec}
+                        onChange={(e) => updateCue({ startSec: Math.max(0, Number(e.target.value)) })}
+                        onBlur={commitHistory}
+                        className="w-11 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-[10px] font-mono text-slate-200 text-center outline-none"
+                        title="Início (s)"
+                      />
+                      <span className="text-slate-500 text-[10px]">→</span>
+                      <input
+                        type="number"
+                        step={0.2}
+                        min={0.2}
+                        max={15}
+                        value={cue.endSec}
+                        onChange={(e) => updateCue({ endSec: Math.max(cue.startSec + 0.2, Number(e.target.value)) })}
+                        onBlur={commitHistory}
+                        className="w-11 bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-[10px] font-mono text-slate-200 text-center outline-none"
+                        title="Fim (s)"
+                      />
+                      <input
+                        type="text"
+                        value={cue.text}
+                        onChange={(e) => updateCue({ text: e.target.value })}
+                        onBlur={commitHistory}
+                        placeholder={`Fala ${idx + 1}...`}
+                        className="flex-1 bg-transparent text-[10.5px] text-white outline-none min-w-0"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = cues.filter((c) => c.id !== cue.id);
+                          updateReelsCaptions({ cues: next }, true);
+                        }}
+                        className="p-0.5 text-slate-500 hover:text-rose-300"
+                        title="Remover bloco"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prevCues = currentStory.reelsCaptions?.cues || [];
+                    const lastEnd = prevCues.length > 0 ? prevCues[prevCues.length - 1].endSec : 0;
+                    const nextCue: ReelsCaptionCue = {
+                      id: `cue_${Date.now()}`,
+                      startSec: Number(lastEnd.toFixed(1)),
+                      endSec: Number((lastEnd + 2.0).toFixed(1)),
+                      text: prevCues.length === 0 ? 'Seu gancho de impacto aqui' : 'Próxima frase sincronizada',
+                    };
+                    updateReelsCaptions({ enabled: true, cues: [...prevCues, nextCue] }, true);
+                  }}
+                  className="w-full py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-dashed border-white/15 text-[10px] font-bold text-slate-300 hover:text-white transition"
+                >
+                  + Adicionar Bloco de Legenda
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* Layer Timing Tracks */
+            <div className="max-h-28 overflow-y-auto space-y-1 pr-0.5">
+              {[...currentStory.layers]
+                .filter((l) => l.visible)
+                .reverse()
+                .map((layer) => {
+                  const isSel = layer.id === selectedLayerId;
+                  const anim = layer.animation;
+                  const hasAnim = Boolean(anim && anim.type !== 'none');
+                  const delay = hasAnim ? Math.max(0, anim!.delay || 0) : 0;
+                  const dur = hasAnim ? Math.max(0.3, anim!.duration || 1.0) : animTotalDuration;
                 const leftPct = Math.min(92, (delay / Math.max(0.5, animTotalDuration)) * 100);
                 const widthPct = Math.max(
                   8,
@@ -1279,7 +1502,8 @@ export const CanvasStage: React.FC = () => {
                   </div>
                 );
               })}
-          </div>
+            </div>
+          )}
           {/* Hidden Audio File Input */}
           <input
             ref={audioInputRef}
