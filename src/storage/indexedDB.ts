@@ -238,26 +238,56 @@ function writeTombstones(map: TombstoneStoreMap): StorageWriteResult {
   return writeLocalStorageJson(LS_KEYS.tombstones, map);
 }
 
-function clearTombstoneBestEffort(bucket: keyof TombstoneStoreMap, id: string): void {
+function clearTombstoneIfNotNewer(bucket: keyof TombstoneStoreMap, id: string, maxRev: number): void {
   const map = readTombstones();
-  if (map[bucket] && Object.prototype.hasOwnProperty.call(map[bucket], id)) {
-    delete map[bucket]![id];
+  const bucketMap = map[bucket];
+  if (bucketMap && Object.prototype.hasOwnProperty.call(bucketMap, id)) {
+    const existingRev = bucketMap[id];
+    if (typeof existingRev === 'number' && existingRev > maxRev) {
+      return;
+    }
+    delete bucketMap[id];
     writeTombstones(map);
   }
 }
 
-function removeFromLocalStorageListBestEffort<T extends { id: string }>(lsKey: string, id: string): void {
+function removeFromLocalStorageListIfNotNewer<
+  T extends { id: string; updatedAt?: number; createdAt?: number } & VersionedStorageMeta
+>(lsKey: string, id: string, maxRev: number): void {
   const ls = getLocalStorageGlobal();
   if (!ls) return;
   const list = readLocalStorageJson<T[]>(lsKey);
   if (!list || list.length === 0) return;
-  const filtered = list.filter((item) => item.id !== id);
+  let changed = false;
+  const filtered = list.filter((item) => {
+    if (item.id !== id) return true;
+    if (getRecordVersion(item) > maxRev) {
+      return true;
+    }
+    changed = true;
+    return false;
+  });
+  if (!changed) return;
   try {
     if (filtered.length === 0) {
       ls.removeItem(lsKey);
     } else {
       ls.setItem(lsKey, JSON.stringify(filtered));
     }
+  } catch {
+    // best-effort cleanup
+  }
+}
+
+function removeLocalStorageKeyIfNotNewer(lsKey: string, maxRev: number): void {
+  const ls = getLocalStorageGlobal();
+  if (!ls) return;
+  const current = readLocalStorageJson<VersionedStorageMeta & { updatedAt?: number; createdAt?: number }>(lsKey);
+  if (current && getRecordVersion(current) > maxRev) {
+    return;
+  }
+  try {
+    ls.removeItem(lsKey);
   } catch {
     // best-effort cleanup
   }
@@ -449,6 +479,165 @@ async function deleteRecord(storeName: string, key: string): Promise<StorageWrit
       const req = tx.objectStore(storeName).delete(key);
       req.onerror = () => {
         if (!capturedError) capturedError = req.error || tx?.error;
+      };
+    } catch (err) {
+      capturedError = err;
+      if (tx) {
+        try {
+          tx.abort();
+          return;
+        } catch {
+          // fall through
+        }
+      }
+      const info = classifyStorageError(err, `Erro ao excluir registro em ${storeName}.`);
+      finish({ ok: false, ...info });
+    }
+  });
+}
+
+async function putVersionedRecord<
+  T extends { updatedAt?: number; createdAt?: number } & VersionedStorageMeta
+>(storeName: string, key: string, value: T): Promise<StorageWriteResult> {
+  const db = await openStudioDB();
+  if (!db) {
+    return { ok: false, error: 'IndexedDB indisponível neste navegador.' };
+  }
+  const incomingVer = getRecordVersion(value);
+  return new Promise((resolve) => {
+    let settled = false;
+    let tx: IDBTransaction | null = null;
+    let capturedError: unknown = null;
+    const finish = (res: StorageWriteResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+    try {
+      tx = db.transaction(storeName, 'readwrite');
+      tx.oncomplete = () => finish({ ok: true, storage: 'indexeddb' });
+      tx.onerror = () => {
+        if (!capturedError) capturedError = tx?.error;
+        const info = classifyStorageError(capturedError, `Falha na transação de ${storeName}.`);
+        finish({ ok: false, ...info });
+      };
+      tx.onabort = () => {
+        const info = classifyStorageError(
+          capturedError || tx?.error,
+          `Transação abortada em ${storeName}.`
+        );
+        finish({ ok: false, ...info, rolledBack: true, atomicRollback: true });
+      };
+      const store = tx.objectStore(storeName);
+      const getReq = store.get(key);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as
+          | ({ updatedAt?: number; createdAt?: number } & VersionedStorageMeta)
+          | undefined;
+        if (existing && getRecordVersion(existing) > incomingVer) {
+          // A newer revision is already committed in IndexedDB; do not regress it.
+          return;
+        }
+        try {
+          const putReq = store.put(value);
+          putReq.onerror = () => {
+            if (!capturedError) capturedError = putReq.error || tx?.error;
+          };
+        } catch (err) {
+          capturedError = err;
+          if (tx) {
+            try {
+              tx.abort();
+            } catch {
+              const info = classifyStorageError(err, `Erro ao gravar registro em ${storeName}.`);
+              finish({ ok: false, ...info });
+            }
+          }
+        }
+      };
+      getReq.onerror = () => {
+        if (!capturedError) capturedError = getReq.error || tx?.error;
+      };
+    } catch (err) {
+      capturedError = err;
+      if (tx) {
+        try {
+          tx.abort();
+          return;
+        } catch {
+          // fall through
+        }
+      }
+      const info = classifyStorageError(err, `Erro ao iniciar gravação em ${storeName}.`);
+      finish({ ok: false, ...info });
+    }
+  });
+}
+
+async function deleteVersionedRecord(
+  storeName: string,
+  key: string,
+  deleteRev: number
+): Promise<StorageWriteResult> {
+  const db = await openStudioDB();
+  if (!db) {
+    return { ok: false, error: 'IndexedDB indisponível neste navegador.' };
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let tx: IDBTransaction | null = null;
+    let capturedError: unknown = null;
+    const finish = (res: StorageWriteResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+    try {
+      tx = db.transaction(storeName, 'readwrite');
+      tx.oncomplete = () => finish({ ok: true, storage: 'indexeddb' });
+      tx.onerror = () => {
+        const info = classifyStorageError(
+          capturedError || tx?.error,
+          `Falha na transação de exclusão em ${storeName}.`
+        );
+        finish({ ok: false, ...info });
+      };
+      tx.onabort = () => {
+        const info = classifyStorageError(
+          capturedError || tx?.error,
+          `Transação de exclusão abortada em ${storeName}.`
+        );
+        finish({ ok: false, ...info, rolledBack: true, atomicRollback: true });
+      };
+      const store = tx.objectStore(storeName);
+      const getReq = store.get(key);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as
+          | ({ updatedAt?: number; createdAt?: number } & VersionedStorageMeta)
+          | undefined;
+        if (existing && getRecordVersion(existing) > deleteRev) {
+          // A newer revision already exists in IndexedDB; do not delete it with an older delete.
+          return;
+        }
+        try {
+          const delReq = store.delete(key);
+          delReq.onerror = () => {
+            if (!capturedError) capturedError = delReq.error || tx?.error;
+          };
+        } catch (err) {
+          capturedError = err;
+          if (tx) {
+            try {
+              tx.abort();
+            } catch {
+              const info = classifyStorageError(err, `Erro ao excluir registro em ${storeName}.`);
+              finish({ ok: false, ...info });
+            }
+          }
+        }
+      };
+      getReq.onerror = () => {
+        if (!capturedError) capturedError = getReq.error || tx?.error;
       };
     } catch (err) {
       capturedError = err;
@@ -721,18 +910,24 @@ export async function saveWorkspaceDB(payload: WorkspacePayload): Promise<Storag
     _storageRev: rev,
   };
 
-  const idbRes = await putRecord(STORES.workspace, stamped);
+  const idbRes = await putVersionedRecord(STORES.workspace, 'main', stamped);
   if (idbRes.ok) {
-    // IndexedDB accepted the latest revision; prune any older fallback copy
-    removeLocalStorageKeyBestEffort(LS_KEYS.workspace);
+    // IndexedDB accepted this revision; prune localStorage only if it does not hold a newer revision
+    removeLocalStorageKeyIfNotNewer(LS_KEYS.workspace, rev);
     return { ok: true, storage: 'indexeddb', revision: rev };
   }
 
-  // Fallback to localStorage and verify readback so we never falsely report "saved"
+  // Fallback to localStorage: never overwrite a newer revision already stored in localStorage
+  const existingLs = readLocalStorageJson<WorkspacePayload>(LS_KEYS.workspace);
+  const existingLsVer = getRecordVersion(existingLs);
+  if (existingLs && existingLsVer > rev) {
+    return { ok: true, storage: 'localstorage', revision: existingLsVer, fallbackUsed: true };
+  }
+
   const lsRes = writeLocalStorageJson(LS_KEYS.workspace, stamped);
   if (lsRes.ok) {
     const verified = readLocalStorageJson<WorkspacePayload>(LS_KEYS.workspace);
-    if (verified && verified._storageRev === rev) {
+    if (verified && getRecordVersion(verified) >= rev) {
       return { ok: true, storage: 'localstorage', revision: rev, fallbackUsed: true };
     }
     return {
@@ -764,16 +959,16 @@ export async function loadWorkspaceDB(): Promise<WorkspacePayload | null> {
 
   if (lsRec && lsVer > idbVer) {
     // localStorage has a newer fallback write — reconcile back into IndexedDB if now available
-    const reconcileRes = await putRecord(STORES.workspace, lsRec);
+    const reconcileRes = await putVersionedRecord(STORES.workspace, 'main', lsRec);
     if (reconcileRes.ok) {
-      removeLocalStorageKeyBestEffort(LS_KEYS.workspace);
+      removeLocalStorageKeyIfNotNewer(LS_KEYS.workspace, lsVer);
     }
     return lsRec;
   }
 
   if (idbRec && lsRec && idbVer >= lsVer) {
-    // IndexedDB is equal or newer — clean up stale fallback copy
-    removeLocalStorageKeyBestEffort(LS_KEYS.workspace);
+    // IndexedDB is equal or newer — clean up stale fallback copy without removing any newer concurrent write
+    removeLocalStorageKeyIfNotNewer(LS_KEYS.workspace, idbVer);
   }
 
   return idbRec || lsRec;
@@ -789,22 +984,34 @@ async function saveCollectionRecordDB<T extends { id: string; updatedAt?: number
   const rev = nextStorageRevision();
   const stamped: T = { ...record, _storageRev: rev };
 
-  const idbRes = await putRecord(storeName, stamped);
+  const idbRes = await putVersionedRecord(storeName, stamped.id, stamped);
   if (idbRes.ok) {
-    removeFromLocalStorageListBestEffort<T>(lsKey, stamped.id);
-    clearTombstoneBestEffort(tombstoneBucket, stamped.id);
+    removeFromLocalStorageListIfNotNewer<T>(lsKey, stamped.id, rev);
+    clearTombstoneIfNotNewer(tombstoneBucket, stamped.id, rev);
     return { ok: true, storage: 'indexeddb', revision: rev };
   }
 
-  // Fallback to localStorage: merge into existing fallback list and verify readback!
+  // Fallback to localStorage: never resurrect an item deleted by a newer tombstone
+  const existingTombRev = readTombstones()[tombstoneBucket]?.[stamped.id];
+  if (typeof existingTombRev === 'number' && existingTombRev > rev) {
+    return { ok: true, storage: 'localstorage', revision: existingTombRev, fallbackUsed: true };
+  }
+
+  // Never overwrite a newer fallback revision already stored in localStorage
   const existingLs = readLocalStorageJson<T[]>(lsKey) || [];
+  const existingItem = existingLs.find((item) => item.id === stamped.id);
+  const existingItemVer = getRecordVersion(existingItem);
+  if (existingItem && existingItemVer > rev) {
+    return { ok: true, storage: 'localstorage', revision: existingItemVer, fallbackUsed: true };
+  }
+
   const mergedLs = [stamped, ...existingLs.filter((item) => item.id !== stamped.id)];
   const lsRes = writeLocalStorageJson(lsKey, mergedLs);
   if (lsRes.ok) {
-    clearTombstoneBestEffort(tombstoneBucket, stamped.id);
+    clearTombstoneIfNotNewer(tombstoneBucket, stamped.id, rev);
     const verifiedList = readLocalStorageJson<T[]>(lsKey) || [];
     const verified = verifiedList.find((item) => item.id === stamped.id);
-    if (verified && verified._storageRev === rev) {
+    if (verified && getRecordVersion(verified) >= rev) {
       return { ok: true, storage: 'localstorage', revision: rev, fallbackUsed: true };
     }
     return {
@@ -823,36 +1030,46 @@ async function saveCollectionRecordDB<T extends { id: string; updatedAt?: number
   };
 }
 
-async function deleteCollectionRecordDB<T extends { id: string }>(
+async function deleteCollectionRecordDB<
+  T extends { id: string; updatedAt?: number; createdAt?: number } & VersionedStorageMeta
+>(
   storeName: typeof STORES.projects | typeof STORES.stickers | typeof STORES.templates,
   lsKey: string,
   tombstoneBucket: keyof TombstoneStoreMap,
   id: string
 ): Promise<StorageWriteResult> {
   const rev = nextStorageRevision();
-  const idbRes = await deleteRecord(storeName, id);
+  const idbRes = await deleteVersionedRecord(storeName, id, rev);
   if (idbRes.ok) {
-    removeFromLocalStorageListBestEffort<T>(lsKey, id);
-    clearTombstoneBestEffort(tombstoneBucket, id);
+    removeFromLocalStorageListIfNotNewer<T>(lsKey, id, rev);
+    clearTombstoneIfNotNewer(tombstoneBucket, id, rev);
     return { ok: true, storage: 'indexeddb', revision: rev };
   }
 
-  // Fallback deletion: remove from localStorage list AND record a tombstone so stale IDB data won't resurrect it
+  // Fallback deletion: never delete a newer fallback save or downgrade a newer tombstone
   const existingLs = readLocalStorageJson<T[]>(lsKey) || [];
-  const nextLs = existingLs.filter((item) => item.id !== id);
+  const existingItem = existingLs.find((item) => item.id === id);
+  const existingItemVer = getRecordVersion(existingItem);
+  if (existingItem && existingItemVer > rev) {
+    return { ok: true, storage: 'localstorage', revision: existingItemVer, fallbackUsed: true };
+  }
+
+  const nextLs = existingLs.filter((item) => item.id !== id || getRecordVersion(item) > rev);
   const lsWriteRes =
     nextLs.length === 0
       ? (removeLocalStorageKeyBestEffort(lsKey), { ok: true as const, storage: 'localstorage' as const })
       : writeLocalStorageJson(lsKey, nextLs);
 
   const tombstones = readTombstones();
-  tombstones[tombstoneBucket] = { ...(tombstones[tombstoneBucket] || {}), [id]: rev };
+  const prevTombRev = tombstones[tombstoneBucket]?.[id];
+  const effectiveRev = typeof prevTombRev === 'number' && prevTombRev > rev ? prevTombRev : rev;
+  tombstones[tombstoneBucket] = { ...(tombstones[tombstoneBucket] || {}), [id]: effectiveRev };
   const tombRes = writeTombstones(tombstones);
 
   if (lsWriteRes.ok && tombRes.ok) {
     const checkTomb = readTombstones()[tombstoneBucket]?.[id];
-    if (checkTomb === rev) {
-      return { ok: true, storage: 'localstorage', revision: rev, fallbackUsed: true };
+    if (typeof checkTomb === 'number' && checkTomb >= rev) {
+      return { ok: true, storage: 'localstorage', revision: checkTomb, fallbackUsed: true };
     }
   }
 
@@ -887,7 +1104,7 @@ async function loadReconciledCollectionDB<
   }
 
   const lsWinners: T[] = [];
-  const staleLsIds: string[] = [];
+  const staleLsEntries: Array<{ id: string; maxRev: number }> = [];
 
   for (const lsItem of lsItems) {
     const lsVer = getRecordVersion(lsItem);
@@ -896,56 +1113,43 @@ async function loadReconciledCollectionDB<
       merged.set(lsItem.id, lsItem);
       lsWinners.push(lsItem);
     } else {
-      staleLsIds.push(lsItem.id);
+      staleLsEntries.push({ id: lsItem.id, maxRev: idbVer });
     }
   }
 
   // Apply deletion tombstones that are newer than the latest surviving record
-  const pendingDeletes: string[] = [];
+  const pendingDeletes: Array<{ id: string; rev: number }> = [];
   for (const [delId, delRev] of Object.entries(bucketTombstones)) {
     const current = merged.get(delId);
     if (!current || delRev >= getRecordVersion(current)) {
       merged.delete(delId);
-      pendingDeletes.push(delId);
+      pendingDeletes.push({ id: delId, rev: delRev });
     }
   }
 
   // Reconcile localStorage winners back into IndexedDB (when IndexedDB is reachable)
-  if (lsWinners.length > 0 || staleLsIds.length > 0) {
-    const reconciledIds = new Set<string>(staleLsIds);
-    for (const winner of lsWinners) {
-      // Only reconcile if not deleted by a newer tombstone
-      if (!merged.has(winner.id)) {
-        reconciledIds.add(winner.id);
-        continue;
-      }
-      const res = await putRecord(storeName, winner);
-      if (res.ok) {
-        reconciledIds.add(winner.id);
-      }
+  // Always clean up per-ID with revision guard so concurrent newer fallback writes are never lost
+  for (const stale of staleLsEntries) {
+    removeFromLocalStorageListIfNotNewer<T>(lsKey, stale.id, stale.maxRev);
+  }
+  for (const winner of lsWinners) {
+    const winnerVer = getRecordVersion(winner);
+    // Only reconcile if not deleted by a newer tombstone
+    if (!merged.has(winner.id)) {
+      removeFromLocalStorageListIfNotNewer<T>(lsKey, winner.id, winnerVer);
+      continue;
     }
-    if (reconciledIds.size > 0) {
-      const remainingLs = lsItems.filter((item) => !reconciledIds.has(item.id));
-      if (remainingLs.length === 0) {
-        removeLocalStorageKeyBestEffort(lsKey);
-      } else {
-        writeLocalStorageJson(lsKey, remainingLs);
-      }
+    const res = await putVersionedRecord(storeName, winner.id, winner);
+    if (res.ok) {
+      removeFromLocalStorageListIfNotNewer<T>(lsKey, winner.id, winnerVer);
     }
   }
 
   // Reconcile pending tombstones into IndexedDB
-  if (pendingDeletes.length > 0) {
-    let tombChanged = false;
-    for (const delId of pendingDeletes) {
-      const res = await deleteRecord(storeName, delId);
-      if (res.ok && tombstones[tombstoneBucket]) {
-        delete tombstones[tombstoneBucket]![delId];
-        tombChanged = true;
-      }
-    }
-    if (tombChanged) {
-      writeTombstones(tombstones);
+  for (const del of pendingDeletes) {
+    const res = await deleteVersionedRecord(storeName, del.id, del.rev);
+    if (res.ok) {
+      clearTombstoneIfNotNewer(tombstoneBucket, del.id, del.rev);
     }
   }
 
@@ -963,7 +1167,7 @@ export async function saveStickerDB(sticker: SavedSticker): Promise<StorageWrite
 }
 
 export async function deleteStickerDB(id: string): Promise<StorageWriteResult> {
-  return deleteCollectionRecordDB<SavedSticker>(STORES.stickers, LS_KEYS.stickers, 'stickers', id);
+  return deleteCollectionRecordDB<VersionedSavedSticker>(STORES.stickers, LS_KEYS.stickers, 'stickers', id);
 }
 
 export async function loadAllStickersDB(): Promise<SavedSticker[]> {
@@ -986,7 +1190,7 @@ export async function saveTemplateDB(tpl: UserTemplate): Promise<StorageWriteRes
 }
 
 export async function deleteTemplateDB(id: string): Promise<StorageWriteResult> {
-  return deleteCollectionRecordDB<UserTemplate>(STORES.templates, LS_KEYS.templates, 'templates', id);
+  return deleteCollectionRecordDB<VersionedUserTemplate>(STORES.templates, LS_KEYS.templates, 'templates', id);
 }
 
 export async function loadAllTemplatesDB(): Promise<UserTemplate[]> {
@@ -1009,7 +1213,7 @@ export async function saveProjectDB(project: ProjectRecord): Promise<StorageWrit
 }
 
 export async function deleteProjectDB(id: string): Promise<StorageWriteResult> {
-  return deleteCollectionRecordDB<ProjectRecord>(STORES.projects, LS_KEYS.projects, 'projects', id);
+  return deleteCollectionRecordDB<VersionedProjectRecord>(STORES.projects, LS_KEYS.projects, 'projects', id);
 }
 
 export async function loadAllProjectsDB(): Promise<ProjectRecord[]> {
@@ -1170,18 +1374,18 @@ export async function commitAtomicBackupRestoreDB(
           assetStore.cacheAssetInMemory(rec.id, rec.dataUrl);
         }
         // Clean up any older localStorage fallback copies superseded by this authoritative IDB commit
-        if (batch.workspace) removeLocalStorageKeyBestEffort(LS_KEYS.workspace);
+        if (batch.workspace) removeLocalStorageKeyIfNotNewer(LS_KEYS.workspace, rev);
         for (const p of batch.projects) {
-          removeFromLocalStorageListBestEffort<ProjectRecord>(LS_KEYS.projects, p.id);
-          clearTombstoneBestEffort('projects', p.id);
+          removeFromLocalStorageListIfNotNewer<VersionedProjectRecord>(LS_KEYS.projects, p.id, rev);
+          clearTombstoneIfNotNewer('projects', p.id, rev);
         }
         for (const s of batch.stickers) {
-          removeFromLocalStorageListBestEffort<SavedSticker>(LS_KEYS.stickers, s.id);
-          clearTombstoneBestEffort('stickers', s.id);
+          removeFromLocalStorageListIfNotNewer<VersionedSavedSticker>(LS_KEYS.stickers, s.id, rev);
+          clearTombstoneIfNotNewer('stickers', s.id, rev);
         }
         for (const t of batch.templates) {
-          removeFromLocalStorageListBestEffort<UserTemplate>(LS_KEYS.templates, t.id);
-          clearTombstoneBestEffort('templates', t.id);
+          removeFromLocalStorageListIfNotNewer<VersionedUserTemplate>(LS_KEYS.templates, t.id, rev);
+          clearTombstoneIfNotNewer('templates', t.id, rev);
         }
 
         finish({

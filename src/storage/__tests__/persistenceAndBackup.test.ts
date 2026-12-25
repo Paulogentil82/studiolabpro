@@ -40,6 +40,10 @@ interface MockIDBConfig {
   failOpen?: boolean;
   failNextPutError?: Error | null;
   quotaLimitBytes?: number | null;
+  /** Optional hook to delay a readwrite transaction commit (or inject an error after delay). */
+  onReadWriteCommit?: (storeNames: string[], staged: Map<string, Map<string, unknown>>) => Promise<void> | void;
+  /** Optional hook to delay IDB open() resolution (simulates out-of-order transaction creation). */
+  onOpenDelay?: () => Promise<void> | void;
 }
 
 class TransactionalMockIDB {
@@ -61,7 +65,10 @@ class TransactionalMockIDB {
           onblocked: null,
         };
 
-        queueMicrotask(() => {
+        queueMicrotask(async () => {
+          if (self.config.onOpenDelay) {
+            await self.config.onOpenDelay();
+          }
           if (self.config.failOpen) {
             req.error = new Error('IndexedDB open blocked');
             if (typeof req.onerror === 'function') {
@@ -271,7 +278,22 @@ class TransactionalMockIDB {
         };
 
         // Commit at end of macrotask turn if not aborted
-        setTimeout(() => {
+        setTimeout(async () => {
+          if (aborted || completed) return;
+          if (mode === 'readwrite' && self.config.onReadWriteCommit) {
+            try {
+              await self.config.onReadWriteCommit(names, staged);
+            } catch (hookErr) {
+              if (aborted || completed) return;
+              aborted = true;
+              txError = hookErr;
+              tx.error = hookErr;
+              if (typeof tx.onabort === 'function') {
+                (tx.onabort as (ev: unknown) => void)({ target: tx });
+              }
+              return;
+            }
+          }
           if (aborted || completed) return;
           completed = true;
           if (mode === 'readwrite') {
@@ -1203,5 +1225,269 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
         'logo_brand',
       ].sort()
     );
+  });
+
+  // ------------------------------------------------------------------
+  // PRIORIDADE 5 — CONCORRÊNCIA ENTRE INDEXEDDB E FALLBACK LOCALSTORAGE
+  // ------------------------------------------------------------------
+  it('P5.1 — Gravação A lenta no IndexedDB termina depois de gravação B mais recente no fallback localStorage: versão B não é apagada e sobrevive à reabertura', async () => {
+    const v1 = makeProject('p_race', 'Versão 1 Base', 'a_race', { text: 'Texto V1' });
+    const wsV1: WorkspacePayload = {
+      key: 'main',
+      activeProjectId: v1.id,
+      stories: v1.stories,
+      currentStoryId: v1.currentStoryId,
+      brand: v1.brand,
+      updatedAt: 1700000000000,
+    };
+    assert.equal((await saveProjectDB(v1)).ok, true);
+    assert.equal((await saveWorkspaceDB(wsV1)).ok, true);
+
+    const vA = makeProject('p_race', 'Versão A Lenta', 'a_race', { text: 'Texto A Lento' });
+    const wsA: WorkspacePayload = {
+      key: 'main',
+      activeProjectId: vA.id,
+      stories: vA.stories,
+      currentStoryId: vA.currentStoryId,
+      brand: vA.brand,
+      updatedAt: 1700000010000,
+    };
+
+    const vB = makeProject('p_race', 'Versão B Mais Recente', 'a_race', { text: 'Texto B Mais Recente' });
+    const wsB: WorkspacePayload = {
+      key: 'main',
+      activeProjectId: vB.id,
+      stories: vB.stories,
+      currentStoryId: vB.currentStoryId,
+      brand: vB.brand,
+      updatedAt: 1700000020000,
+    };
+
+    // Controla o término das transações A (projeto e workspace)
+    let releaseProjA!: () => void;
+    let releaseWsA!: () => void;
+    let projAStarted!: () => void;
+    let wsAStarted!: () => void;
+    const projAStartedP = new Promise<void>((r) => { projAStarted = r; });
+    const wsAStartedP = new Promise<void>((r) => { wsAStarted = r; });
+    const projAGate = new Promise<void>((r) => { releaseProjA = r; });
+    const wsAGate = new Promise<void>((r) => { releaseWsA = r; });
+
+    let hookCount = 0;
+    mockIDB.config.onReadWriteCommit = async (storeNames) => {
+      hookCount++;
+      if (hookCount === 1 && storeNames.includes(STORES.projects)) {
+        projAStarted();
+        await projAGate;
+      } else if (hookCount === 2 && storeNames.includes(STORES.workspace)) {
+        wsAStarted();
+        await wsAGate;
+      }
+    };
+
+    // 1. Inicia gravação A (lenta no IndexedDB)
+    const writeProjA = saveProjectDB(vA);
+    const writeWsA = saveWorkspaceDB(wsA);
+    await Promise.all([projAStartedP, wsAStartedP]);
+
+    // 2. Enquanto A ainda está em voo, gravação B mais recente falha no IndexedDB e grava no localStorage
+    mockIDB.config.failNextPutError = Object.assign(new Error('Transient IDB error on B project'), {
+      name: 'UnknownError',
+    });
+    const resProjB = await saveProjectDB(vB);
+    assert.equal(resProjB.ok, true);
+    assert.equal(resProjB.storage, 'localstorage');
+    assert.equal(resProjB.fallbackUsed, true);
+
+    mockIDB.config.failNextPutError = Object.assign(new Error('Transient IDB error on B workspace'), {
+      name: 'UnknownError',
+    });
+    const resWsB = await saveWorkspaceDB(wsB);
+    assert.equal(resWsB.ok, true);
+    assert.equal(resWsB.storage, 'localstorage');
+    assert.equal(resWsB.fallbackUsed, true);
+
+    // 3. Agora gravação A (mais antiga) finalmente conclui no IndexedDB
+    mockIDB.config.onReadWriteCommit = undefined;
+    releaseProjA();
+    releaseWsA();
+    const [resProjA, resWsA] = await Promise.all([writeProjA, writeWsA]);
+    assert.equal(resProjA.ok, true);
+    assert.equal(resProjA.storage, 'indexeddb');
+    assert.equal(resWsA.ok, true);
+    assert.equal(resWsA.storage, 'indexeddb');
+    assert.ok((resProjB.revision || 0) > (resProjA.revision || 0));
+    assert.ok((resWsB.revision || 0) > (resWsA.revision || 0));
+
+    // 4. Simula fechar e reabrir o aplicativo (IndexedDB saudável novamente)
+    resetStudioDBConnectionForTests();
+    const loadedProjects = await loadAllProjectsDB();
+    const loadedWs = await loadWorkspaceDB();
+
+    assert.equal(loadedProjects.length, 1);
+    assert.equal(loadedProjects[0].name, 'Versão B Mais Recente', 'Gravação A antiga não pode apagar versão B do localStorage');
+    assert.equal((loadedProjects[0].stories[0].layers[1] as { text: string }).text, 'Texto B Mais Recente');
+    assert.ok(loadedWs);
+    assert.equal((loadedWs!.stories[0].layers[1] as { text: string }).text, 'Texto B Mais Recente');
+  });
+
+  it('P5.2 — Gravação A lenta no IndexedDB termina depois de exclusão mais recente no fallback: tombstone não é limpo e projeto não ressuscita', async () => {
+    const p1 = makeProject('p_del_race', 'Projeto Base', 'a1');
+    assert.equal((await saveProjectDB(p1)).ok, true);
+
+    let releaseWriteA!: () => void;
+    let writeAStarted!: () => void;
+    const writeAStartedP = new Promise<void>((r) => { writeAStarted = r; });
+    const writeAGate = new Promise<void>((r) => { releaseWriteA = r; });
+
+    mockIDB.config.onReadWriteCommit = async () => {
+      mockIDB.config.onReadWriteCommit = undefined;
+      writeAStarted();
+      await writeAGate;
+    };
+
+    const pUpdatedA = makeProject('p_del_race', 'Edição A Antes de Excluir', 'a1');
+    const writeA = saveProjectDB(pUpdatedA);
+    await writeAStartedP;
+
+    // Enquanto A está em voo no IDB, o usuário exclui o projeto e o IDB está indisponível -> tombstone no localStorage
+    resetStudioDBConnectionForTests();
+    mockIDB.config.failOpen = true;
+    const delRes = await deleteProjectDB('p_del_race');
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.storage, 'localstorage');
+    assert.equal(delRes.fallbackUsed, true);
+
+    // Gravação A antiga conclui no IDB
+    releaseWriteA();
+    const resA = await writeA;
+    assert.equal(resA.ok, true);
+    assert.ok((delRes.revision || 0) > (resA.revision || 0));
+
+    // Reabre aplicativo com IDB funcionando: projeto excluído NÃO pode ressuscitar
+    resetStudioDBConnectionForTests();
+    mockIDB.config.failOpen = false;
+    const loaded = await loadAllProjectsDB();
+    assert.deepEqual(loaded.map((p) => p.id), []);
+  });
+
+  it('P5.3 — Gravação A lenta falha no IndexedDB depois de gravação B já estar no localStorage: fallback de A não sobrescreve versão B', async () => {
+    const vA = makeProject('p_ls_race', 'Versão A Atrasada', 'a1', { text: 'Texto A' });
+    const vB = makeProject('p_ls_race', 'Versão B Recente', 'a1', { text: 'Texto B' });
+
+    let rejectWriteA!: (err: Error) => void;
+    let writeAStarted!: () => void;
+    const writeAStartedP = new Promise<void>((r) => { writeAStarted = r; });
+    const writeAGate = new Promise<void>((_resolve, reject) => { rejectWriteA = reject; });
+
+    mockIDB.config.onReadWriteCommit = async () => {
+      mockIDB.config.onReadWriteCommit = undefined;
+      writeAStarted();
+      await writeAGate;
+    };
+
+    // Inicia A (vai falhar depois)
+    const writeA = saveProjectDB(vA);
+    await writeAStartedP;
+
+    // B falha imediatamente no IDB e grava no localStorage
+    mockIDB.config.failNextPutError = Object.assign(new Error('IDB fail on B'), { name: 'UnknownError' });
+    const resB = await saveProjectDB(vB);
+    assert.equal(resB.ok, true);
+    assert.equal(resB.storage, 'localstorage');
+
+    // Agora A falha no IDB e entra no caminho de fallback localStorage
+    rejectWriteA(Object.assign(new Error('IDB delayed abort on A'), { name: 'AbortError' }));
+    await writeA;
+
+    // Reabre e verifica que B foi preservada
+    resetStudioDBConnectionForTests();
+    const loaded = await loadAllProjectsDB();
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].name, 'Versão B Recente');
+    assert.equal((loaded[0].stories[0].layers[1] as { text: string }).text, 'Texto B');
+  });
+
+  it('P5.4 — Nova gravação no fallback durante reconciliação de loadAllProjectsDB não é apagada pelo cleanup da reconciliação', async () => {
+    // 1. Grava versão A apenas no fallback localStorage
+    mockIDB.config.failOpen = true;
+    const vA = makeProject('p_rec_race', 'Versão A Reconciliando', 'a1', { text: 'Texto A' });
+    const resA = await saveProjectDB(vA);
+    assert.equal(resA.ok, true);
+    assert.equal(resA.storage, 'localstorage');
+
+    // 2. IDB volta a funcionar, mas reconciliação de A demora para concluir
+    resetStudioDBConnectionForTests();
+    mockIDB.config.failOpen = false;
+
+    let releaseReconcile!: () => void;
+    let reconcileStarted!: () => void;
+    const reconcileStartedP = new Promise<void>((r) => { reconcileStarted = r; });
+    const reconcileGate = new Promise<void>((r) => { releaseReconcile = r; });
+
+    mockIDB.config.onReadWriteCommit = async () => {
+      mockIDB.config.onReadWriteCommit = undefined;
+      reconcileStarted();
+      await reconcileGate;
+    };
+
+    const loadPromise = loadAllProjectsDB();
+    await reconcileStartedP;
+
+    // 3. Enquanto a reconciliação de A está em voo no IDB, gravação B mais recente falha no IDB e vai para localStorage
+    const vB = makeProject('p_rec_race', 'Versão B Durante Reconciliação', 'a1', { text: 'Texto B' });
+    mockIDB.config.failNextPutError = Object.assign(new Error('IDB fail during reconcile'), { name: 'UnknownError' });
+    const resB = await saveProjectDB(vB);
+    assert.equal(resB.ok, true);
+    assert.equal(resB.storage, 'localstorage');
+
+    // 4. Reconciliação termina
+    releaseReconcile();
+    await loadPromise;
+
+    // 5. Próxima leitura (reabertura) deve recuperar B, e não perder B na limpeza de A
+    resetStudioDBConnectionForTests();
+    const reloaded = await loadAllProjectsDB();
+    assert.equal(reloaded.length, 1);
+    assert.equal(reloaded[0].name, 'Versão B Durante Reconciliação');
+    assert.equal((reloaded[0].stories[0].layers[1] as { text: string }).text, 'Texto B');
+  });
+
+  it('P5.5 — Gravação A mais antiga que inicia transação no IndexedDB depois de gravação B mais recente não sobrescreve versão B', async () => {
+    const vA = makeProject('p_idb_order', 'Versão A Antiga', 'a1', { text: 'Texto A' });
+    const vB = makeProject('p_idb_order', 'Versão B Recente', 'a1', { text: 'Texto B' });
+
+    let releaseAOpen!: () => void;
+    let aOpenStarted!: () => void;
+    const aOpenStartedP = new Promise<void>((r) => { aOpenStarted = r; });
+    const aOpenGate = new Promise<void>((r) => { releaseAOpen = r; });
+
+    // 1. Inicia A (recebe revA), mas openStudioDB() de A demora para resolver
+    mockIDB.config.onOpenDelay = async () => {
+      mockIDB.config.onOpenDelay = undefined;
+      aOpenStarted();
+      await aOpenGate;
+    };
+    const writeA = saveProjectDB(vA);
+    await aOpenStartedP;
+
+    // 2. Simula nova conexão / operação B (revB > revA) que abre e conclui no IndexedDB antes de A
+    resetStudioDBConnectionForTests();
+    const resB = await saveProjectDB(vB);
+    assert.equal(resB.ok, true);
+    assert.equal(resB.storage, 'indexeddb');
+
+    // 3. Agora a conexão atrasada de A resolve e executa sua transação no IndexedDB depois de B
+    releaseAOpen();
+    const resA = await writeA;
+    assert.equal(resA.ok, true);
+    assert.ok((resB.revision || 0) > (resA.revision || 0));
+
+    // Reabertura deve manter B, nunca regredir para A
+    resetStudioDBConnectionForTests();
+    const loaded = await loadAllProjectsDB();
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].name, 'Versão B Recente');
+    assert.equal((loaded[0].stories[0].layers[1] as { text: string }).text, 'Texto B');
   });
 });

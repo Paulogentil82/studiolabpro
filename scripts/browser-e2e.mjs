@@ -4,12 +4,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
-
-const require = createRequire(import.meta.url);
-const { chromium } = require('/usr/local/share/bun-global/node_modules/playwright');
+import { chromium } from 'playwright';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -871,6 +868,179 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       assert.match(headerAfterOfflineReload, /Criado Offline/, 'Edição feita offline deve persistir após recarregar offline');
     } finally {
       await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B7 — Real Chromium: slow IDB write A finishes AFTER newer localStorage fallback write B + close/reopen
+  // -------------------------------------------------------------------------
+  it('B7 — IndexedDB real: gravação A lenta termina depois de gravação B no fallback localStorage; ao fechar e reabrir, versão B sobrevive e reconcilia', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-race-'));
+    tmpDirs.push(userDataDir);
+
+    const v1 = makeSampleProject('proj_race_real', 'Versão 1 Base', 'demo_1', 'Texto V1');
+    const vA = makeSampleProject('proj_race_real', 'Versão A Lenta IDB', 'demo_1', 'Texto A Lento');
+    const vB = makeSampleProject('proj_race_real', 'Versão B Recente LS', 'demo_1', 'Texto B Recente');
+
+    // Session 1: seed v1, start slow write A on IDB, fail IDB on newer write B (fallback to localStorage), then let A finish on real IDB
+    const ctx1 = await chromium.launchPersistentContext(userDataDir, { headless: true });
+    try {
+      const page1 = await ctx1.newPage();
+      await page1.goto(`${baseUrl}/__test_harness.html`, { waitUntil: 'load' });
+
+      const session1 = await page1.evaluate(
+        async ({ v1, vA, vB }) => {
+          const H = window.__STUDIO_HARNESS__;
+          const seedProj = await H.saveProjectDB(v1);
+          const seedWs = await H.saveWorkspaceDB({
+            key: 'main',
+            activeProjectId: v1.id,
+            stories: v1.stories,
+            currentStoryId: v1.currentStoryId,
+            brand: v1.brand,
+            updatedAt: 1700000000000,
+          });
+
+          const origOpen = window.indexedDB.open.bind(window.indexedDB);
+          let releaseOpenA;
+          const openAGate = new Promise((r) => {
+            releaseOpenA = r;
+          });
+          let openAStarted;
+          const openAStartedP = new Promise((r) => {
+            openAStarted = r;
+          });
+
+          // 1. Write A starts (obtains revA) while its IDB open is delayed
+          H.resetStudioDBConnectionForTests();
+          let mode = 'delayA';
+          window.indexedDB.open = (name, version) => {
+            if (mode === 'delayA') {
+              const proxyReq = {
+                result: null,
+                error: null,
+                onupgradeneeded: null,
+                onsuccess: null,
+                onerror: null,
+                onblocked: null,
+              };
+              openAStarted();
+              openAGate.then(() => {
+                const realReq = origOpen(name, version);
+                realReq.onupgradeneeded = (ev) => {
+                  proxyReq.result = realReq.result;
+                  if (typeof proxyReq.onupgradeneeded === 'function') proxyReq.onupgradeneeded(ev);
+                };
+                realReq.onsuccess = (ev) => {
+                  proxyReq.result = realReq.result;
+                  if (typeof proxyReq.onsuccess === 'function') proxyReq.onsuccess(ev);
+                };
+                realReq.onerror = (ev) => {
+                  proxyReq.error = realReq.error;
+                  if (typeof proxyReq.onerror === 'function') proxyReq.onerror(ev);
+                };
+                realReq.onblocked = (ev) => {
+                  if (typeof proxyReq.onblocked === 'function') proxyReq.onblocked(ev);
+                };
+              });
+              return proxyReq;
+            }
+            // mode === 'failB'
+            const failReq = {
+              result: null,
+              error: new DOMException('Simulated IDB outage during write B', 'InvalidStateError'),
+              onupgradeneeded: null,
+              onsuccess: null,
+              onerror: null,
+              onblocked: null,
+            };
+            queueMicrotask(() => {
+              if (typeof failReq.onerror === 'function') failReq.onerror({ target: failReq });
+            });
+            return failReq;
+          };
+
+          const writeProjA = H.saveProjectDB(vA);
+          const writeWsA = H.saveWorkspaceDB({
+            key: 'main',
+            activeProjectId: vA.id,
+            stories: vA.stories,
+            currentStoryId: vA.currentStoryId,
+            brand: vA.brand,
+            updatedAt: 1700000010000,
+          });
+          await openAStartedP;
+
+          // 2. Write B (newer!) fails IDB and falls back to real localStorage
+          H.resetStudioDBConnectionForTests();
+          mode = 'failB';
+          const resProjB = await H.saveProjectDB(vB);
+          const resWsB = await H.saveWorkspaceDB({
+            key: 'main',
+            activeProjectId: vB.id,
+            stories: vB.stories,
+            currentStoryId: vB.currentStoryId,
+            brand: vB.brand,
+            updatedAt: 1700000020000,
+          });
+
+          // 3. Release Write A so it commits to real Chromium IndexedDB AFTER Write B finished in localStorage
+          window.indexedDB.open = origOpen;
+          releaseOpenA();
+          const [resProjA, resWsA] = await Promise.all([writeProjA, writeWsA]);
+
+          return { seedProj, seedWs, resProjA, resWsA, resProjB, resWsB };
+        },
+        { v1, vA, vB }
+      );
+
+      assert.equal(session1.seedProj.ok, true);
+      assert.equal(session1.seedWs.ok, true);
+      assert.equal(session1.resProjB.ok, true);
+      assert.equal(session1.resProjB.storage, 'localstorage');
+      assert.equal(session1.resWsB.ok, true);
+      assert.equal(session1.resWsB.storage, 'localstorage');
+      assert.equal(session1.resProjA.ok, true);
+      assert.equal(session1.resProjA.storage, 'indexeddb');
+      assert.equal(session1.resWsA.ok, true);
+      assert.equal(session1.resWsA.storage, 'indexeddb');
+      assert.ok(session1.resProjB.revision > session1.resProjA.revision);
+      assert.ok(session1.resWsB.revision > session1.resWsA.revision);
+    } finally {
+      await ctx1.close();
+    }
+
+    // Session 2: reopen persistent browser profile and verify B survived and reconciles into real IndexedDB
+    const ctx2 = await chromium.launchPersistentContext(userDataDir, { headless: true });
+    try {
+      const page2 = await ctx2.newPage();
+      await page2.goto(`${baseUrl}/__test_harness.html`, { waitUntil: 'load' });
+
+      const rawBefore = await readAllRawIDBStores(page2);
+      assert.equal(
+        rawBefore.projects.find((p) => p.id === 'proj_race_real')?.name,
+        'Versão A Lenta IDB',
+        'IndexedDB bruto deve refletir que A realmente concluiu por último no IDB'
+      );
+
+      const loaded = await page2.evaluate(async () => {
+        const H = window.__STUDIO_HARNESS__;
+        const projects = await H.loadAllProjectsDB();
+        const ws = await H.loadWorkspaceDB();
+        return { projects, ws };
+      });
+
+      assert.equal(loaded.projects.length, 1);
+      assert.equal(loaded.projects[0].name, 'Versão B Recente LS');
+      assert.equal(loaded.projects[0].stories[0].layers[1].text, 'Texto B Recente');
+      assert.ok(loaded.ws);
+      assert.equal(loaded.ws.stories[0].layers[1].text, 'Texto B Recente');
+
+      const rawAfter = await readAllRawIDBStores(page2);
+      assert.equal(rawAfter.projects[0].name, 'Versão B Recente LS');
+      assert.equal(rawAfter.workspace[0].stories[0].layers[1].text, 'Texto B Recente');
+    } finally {
+      await ctx2.close();
     }
   });
 });
