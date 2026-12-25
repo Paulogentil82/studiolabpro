@@ -39,7 +39,7 @@ import {
   saveTemplateDB,
   saveWorkspaceDB,
 } from '../storage/indexedDB';
-import { AiCarouselResponse, rasterizeSvgToPngDataUrl } from '../canvasEngine/aiClient';
+
 import {
   BeforeAfterLayer,
   BrandKit,
@@ -282,14 +282,6 @@ interface StudioContextValue {
     patch: { editorialStatus?: EditorialStatus; scheduledDate?: string }
   ) => Promise<void>;
   autoFixStoryAudit: (action: 'fix-contrast' | 'fix-safe-zone') => void;
-  applyAiGeneratedCarousel: (data: AiCarouselResponse) => void;
-  insertAiArtwork: (
-    title: string,
-    svg: string,
-    width: number,
-    height: number,
-    mode: 'background' | 'layer'
-  ) => Promise<void>;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -3210,258 +3202,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [pushSnapshot, showToast]
   );
 
-  const applyAiGeneratedCarousel = useCallback(
-    (data: AiCarouselResponse) => {
-      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
-      const cw = spec.width;
-      const ch = spec.height;
-      const br = stateRef.current.brand;
-      const bg1 = data.bg1?.startsWith('#') ? data.bg1 : '#0F172A';
-      const bg2 = data.bg2?.startsWith('#') ? data.bg2 : '#1E1B4B';
-      const accent = data.accentColor?.startsWith('#') ? data.accentColor : br.colors[0] || '#845EF7';
-      const textCol = data.textColor?.startsWith('#') ? data.textColor : '#FFFFFF';
-      const slides = Array.isArray(data.slides) && data.slides.length > 0 ? data.slides : [];
-      if (!slides.length) {
-        showToast('Nenhum slide retornado pela IA.');
-        return;
-      }
 
-      const now = Date.now();
-      const builtStories: StoryDoc[] = slides.map((s, idx) => {
-        const isCover = idx === 0;
-        const isLast = idx === slides.length - 1;
-        const storyBase = createDefaultStory(s.name || `Slide ${idx + 1}`);
-        storyBase.id = `story_ai_${now}_${idx}`;
-        storyBase.bg = bg1;
-        storyBase.bgConfig = {
-          mode: idx % 2 === 0 ? 'gradient' : 'radial',
-          color1: bg1,
-          color2: bg2,
-          angle: 135 + idx * 18,
-          pattern: isCover ? 'dots' : 'grid',
-          patternColor: textCol,
-          patternOpacity: 7,
-          patternScale: 100,
-        };
-        storyBase.transition = 'slide-left';
-
-        const layers: StudioLayer[] = [];
-
-        // Decorative accent pill / kicker badge
-        layers.push({
-          id: `ai_badge_${now}_${idx}`,
-          type: 'shape',
-          name: 'Selo Superior',
-          shapeKind: 'pill',
-          x: cw / 2,
-          y: Math.round(spec.safeTop + (ch - spec.safeTop - spec.safeBottom) * 0.14),
-          w: Math.min(cw - 160, Math.max(280, (s.badge || 'DESTAQUE').length * 22 + 90)),
-          h: 64,
-          scale: 100,
-          rotation: 0,
-          opacity: 100,
-          blend: 'source-over',
-          shadowPreset: 'soft',
-          shadowBlur: 18,
-          visible: true,
-          locked: false,
-          fillMode: 'solid',
-          fillColor: accent,
-          strokeColor: 'rgba(255,255,255,0.22)',
-          strokeWidth: 2,
-          radius: 999,
-          labelText: (s.badge || `PARTE ${idx + 1}`).toUpperCase(),
-          labelColor: '#FFFFFF',
-          animation: { type: 'fade', duration: 0.6, delay: 0.05 },
-        });
-
-        // Main Headline
-        layers.push({
-          id: `ai_head_${now}_${idx}`,
-          type: 'sticker',
-          name: 'Título Principal',
-          x: cw / 2,
-          y: Math.round(spec.safeTop + (ch - spec.safeTop - spec.safeBottom) * (isCover ? 0.44 : 0.38)),
-          w: cw - 150,
-          h: 260,
-          scale: 100,
-          rotation: 0,
-          opacity: 100,
-          blend: 'source-over',
-          shadowPreset: 'soft',
-          shadowBlur: 20,
-          visible: true,
-          locked: false,
-          text: s.headline || 'Título do Slide',
-          fontFamily: br.primaryFont || 'Playfair Display',
-          fontSize: isCover ? 82 : 68,
-          fontWeight: 800,
-          align: 'center',
-          letterSpacing: -1,
-          lineHeight: 1.12,
-          color: textCol,
-          color2: accent,
-          effect: 'clean',
-          curveRadius: 420,
-          maxWidth: cw - 150,
-          outlineColor: '#000000',
-          outlineWidth: 0,
-          animation: { type: 'slide-up', duration: 0.75, delay: 0.15 },
-        });
-
-        // Body Copy
-        if (s.body) {
-          layers.push({
-            id: `ai_body_${now}_${idx}`,
-            type: 'sticker',
-            name: 'Texto de Apoio',
-            x: cw / 2,
-            y: Math.round(spec.safeTop + (ch - spec.safeTop - spec.safeBottom) * (isCover ? 0.7 : 0.67)),
-            w: cw - 170,
-            h: 240,
-            scale: 100,
-            rotation: 0,
-            opacity: 92,
-            blend: 'source-over',
-            shadowPreset: 'none',
-            shadowBlur: 0,
-            visible: true,
-            locked: false,
-            text: s.body,
-            fontFamily: br.secondaryFont || 'Montserrat',
-            fontSize: 38,
-            fontWeight: 500,
-            align: 'center',
-            letterSpacing: 0,
-            lineHeight: 1.38,
-            color: textCol,
-            color2: accent,
-            effect: 'clean',
-            curveRadius: 420,
-            maxWidth: cw - 170,
-            outlineColor: '#000000',
-            outlineWidth: 0,
-            animation: { type: 'fade', duration: 0.8, delay: 0.35 },
-          });
-        }
-
-        // Slide number badge (top right)
-        layers.push({
-          id: `ai_num_${now}_${idx}`,
-          type: 'shape',
-          name: `Número ${idx + 1}/${slides.length}`,
-          shapeKind: 'pill',
-          autoRole: 'slide-number',
-          x: cw - spec.safeSide - 62,
-          y: spec.safeTop + 34,
-          w: 118,
-          h: 52,
-          scale: 100,
-          rotation: 0,
-          opacity: 90,
-          blend: 'source-over',
-          shadowPreset: 'none',
-          shadowBlur: 0,
-          visible: true,
-          locked: false,
-          fillMode: 'solid',
-          fillColor: 'rgba(15,23,42,0.52)',
-          strokeColor: 'rgba(255,255,255,0.28)',
-          strokeWidth: 2,
-          radius: 999,
-          labelText: `${idx + 1}/${slides.length}`,
-          labelColor: '#FFFFFF',
-        });
-
-        // Bottom CTA or Swipe indicator
-        layers.push({
-          id: `ai_cta_${now}_${idx}`,
-          type: 'shape',
-          name: isLast ? 'Botão CTA Final' : 'Arraste pro lado',
-          shapeKind: isLast ? 'pill' : 'swipe-tag',
-          autoRole: isLast ? undefined : 'swipe-arrow',
-          x: cw / 2,
-          y: ch - spec.safeBottom - 54,
-          w: isLast ? Math.min(cw - 160, 560) : 330,
-          h: isLast ? 86 : 64,
-          scale: 100,
-          rotation: 0,
-          opacity: 100,
-          blend: 'source-over',
-          shadowPreset: 'soft',
-          shadowBlur: 18,
-          visible: true,
-          locked: false,
-          fillMode: 'solid',
-          fillColor: isLast ? accent : 'rgba(15,23,42,0.52)',
-          strokeColor: 'rgba(255,255,255,0.32)',
-          strokeWidth: 2,
-          radius: 999,
-          labelText: isLast ? s.cta || 'SALVE E COMPARTILHE ✦' : s.cta || 'ARRASTE PRO LADO →',
-          labelColor: '#FFFFFF',
-        });
-
-        storyBase.layers = layers;
-        return storyBase;
-      });
-
-      setStories(builtStories);
-      setCurrentStoryId(builtStories[0].id);
-      setSelectionIds([]);
-      pushSnapshot(builtStories, builtStories[0].id, null);
-
-      if (data.caption || data.hashtags) {
-        setCaptionData((prev) => ({
-          ...prev,
-          caption: data.caption || prev.caption,
-          hashtags: data.hashtags || prev.hashtags,
-        }));
-      }
-      showToast(`Sequência IA "${data.projectTitle || 'Carrossel'}" criada com ${builtStories.length} slides e legenda pronta!`);
-    },
-    [pushSnapshot, setSelectionIds, showToast]
-  );
-
-  const insertAiArtwork = useCallback(
-    async (title: string, svg: string, width: number, height: number, mode: 'background' | 'layer') => {
-      const pngDataUrl = await rasterizeSvgToPngDataUrl(svg, width, height);
-      const assetId = await assetStore.registerAsset(pngDataUrl, title || 'Arte IA');
-      const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
-      const layer: ImageLayer = {
-        id: `img_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        type: 'image',
-        name: `IA · ${title || 'Arte'}`,
-        assetId,
-        x: spec.width / 2,
-        y: spec.height / 2,
-        w: mode === 'background' ? spec.width : Math.round(spec.width * 0.78),
-        h: mode === 'background' ? spec.height : Math.round(spec.height * 0.62),
-        scale: 100,
-        rotation: 0,
-        opacity: 100,
-        blend: 'source-over',
-        shadowPreset: mode === 'background' ? 'none' : 'float',
-        shadowBlur: mode === 'background' ? 0 : 24,
-        visible: true,
-        locked: false,
-        shape: 'none',
-        radius: mode === 'background' ? 0 : 28,
-      };
-      setStories((prev) => {
-        const next = prev.map((st) => {
-          if (st.id !== stateRef.current.currentStoryId) return st;
-          const nextLayers = mode === 'background' ? [layer, ...st.layers] : [...st.layers, layer];
-          return { ...st, layers: nextLayers };
-        });
-        pushSnapshot(next, stateRef.current.currentStoryId, layer.id);
-        return next;
-      });
-      setSelectionIds([layer.id]);
-      setAssetRevision((v) => v + 1);
-      showToast(mode === 'background' ? `Fundo IA "${title}" aplicado!` : `Ilustração IA "${title}" inserida no canvas!`);
-    },
-    [pushSnapshot, setSelectionIds, showToast]
-  );
 
   const value: StudioContextValue = {
     ready,
@@ -3606,8 +3347,6 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     updateReelsCaptions,
     updateProjectSchedule,
     autoFixStoryAudit,
-    applyAiGeneratedCarousel,
-    insertAiArtwork,
   };
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;

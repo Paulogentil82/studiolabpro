@@ -72,7 +72,6 @@ import {
   WidgetTheme,
   WidgetType,
 } from '../../types/studio';
-import { AiArtworkGeneratorCard, AiCarouselGeneratorCard } from './AiStudioCards';
 import { BrandSwatches } from './BrandSwatches';
 import { PhotoGradingCard } from './PhotoGradingCard';
 
@@ -193,8 +192,7 @@ export const ModelosTab: React.FC = () => {
         )}
       </div>
 
-      {/* Gerador de Sequência Completa + Legenda com IA */}
-      <AiCarouselGeneratorCard />
+
 
       {/* Multi-Slide Sequence Packs (4–5 Slides) */}
       <div className="space-y-2.5 p-3 rounded-xl bg-[#090D18] border border-[#845EF7]/30">
@@ -530,8 +528,7 @@ export const FotosGradesTab: React.FC = () => {
         </label>
       </div>
 
-      {/* Gerar Fundo / Ilustração Vetorial HD com IA */}
-      <AiArtworkGeneratorCard />
+
 
       {/* Moldura Comparativa Antes & Depois */}
       <div className="p-3 rounded-xl bg-[#090D18] border border-white/10 space-y-2.5">
