@@ -2396,7 +2396,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const fileName = `${cur.name.replace(/[^a-zA-Z0-9_-]/g, '_')}-${spec.width}x${spec.height}.png`;
     void triggerCanvasPngDownload(off, fileName).then((ok) => {
       if (ok) {
-        showToast(`Arte HD ${spec.width}×${spec.height} (${spec.shortLabel}) exportada!`);
+        showToast('Download solicitado');
       } else {
         showToast('Falha ao gerar o arquivo PNG HD. Tente novamente.');
       }
@@ -2450,7 +2450,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const fileName = `storylab-carrossel-continuo-${list.length}-slides-${strip.width}x${strip.height}.png`;
     void triggerCanvasPngDownload(strip, fileName).then((ok) => {
       if (ok) {
-        showToast(`Carrossel contínuo (${list.length} slides · ${strip.width}×${strip.height}px) exportado!`);
+        showToast('Download solicitado');
       } else {
         showToast('Falha ao gerar o PNG do carrossel contínuo.');
       }

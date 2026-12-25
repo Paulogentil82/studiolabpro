@@ -1564,33 +1564,113 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
   // -------------------------------------------------------------------------
   // B13 — Real App UI: Exportar HD PNG download via Blob + ObjectURL (desktop & mobile)
   // -------------------------------------------------------------------------
-  it('B13 — Exportar HD: baixa arquivo PNG válido e íntegro (magic bytes PNG) no desktop e no celular', async () => {
+  it('B13 — Exportar HD: arte com foto e granulação baixa PNG 1080×1920 íntegro com conteúdo renderizado (desktop e celular)', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-png-'));
     tmpDirs.push(tmpDir);
     const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-    // 1. Desktop: apply photo+grain template and export PNG HD
+    const verifyDownloadedPng = async (page, pngBytes, label) => {
+      assert.ok(pngBytes.length > 100_000, `${label}: PNG com foto e granulação deve ter > 100 KB (obtido ${pngBytes.length} bytes)`);
+      assert.ok(pngBytes.subarray(0, 8).equals(PNG_MAGIC), `${label}: cabeçalho binário deve ser PNG válido`);
+      const ihdrWidth = pngBytes.readUInt32BE(16);
+      const ihdrHeight = pngBytes.readUInt32BE(20);
+      assert.equal(ihdrWidth, 1080, `${label}: largura IHDR deve ser 1080`);
+      assert.equal(ihdrHeight, 1920, `${label}: altura IHDR deve ser 1920`);
+
+      const dataUrl = `data:image/png;base64,${pngBytes.toString('base64')}`;
+      const metrics = await page.evaluate(async (src) => {
+        const img = new Image();
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = () => reject(new Error('Falha ao decodificar PNG baixado'));
+          img.src = src;
+        });
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const { data, width, height } = ctx.getImageData(0, 0, c.width, c.height);
+
+        const colors = new Set();
+        let opaqueCount = 0;
+        let totalSamples = 0;
+        let neighborDiffSum = 0;
+        let neighborPairs = 0;
+        let nonDarkCenter = 0;
+
+        for (let y = 0; y < height; y += 8) {
+          for (let x = 0; x < width; x += 8) {
+            const idx = (y * width + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const a = data[idx + 3];
+            totalSamples++;
+            if (a === 255) opaqueCount++;
+            colors.add(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+            if (x > 200 && x < 880 && y > 400 && y < 1400 && (r + g + b) > 60) {
+              nonDarkCenter++;
+            }
+            if (x + 1 < width) {
+              const nIdx = idx + 4;
+              neighborDiffSum +=
+                Math.abs(r - data[nIdx]) +
+                Math.abs(g - data[nIdx + 1]) +
+                Math.abs(b - data[nIdx + 2]);
+              neighborPairs++;
+            }
+          }
+        }
+
+        return {
+          naturalWidth: img.naturalWidth,
+          naturalHeight: img.naturalHeight,
+          opaqueRatio: opaqueCount / Math.max(1, totalSamples),
+          distinctColors: colors.size,
+          avgNeighborDiff: neighborDiffSum / Math.max(1, neighborPairs),
+          nonDarkCenter,
+        };
+      }, dataUrl);
+
+      assert.equal(metrics.naturalWidth, 1080, `${label}: naturalWidth deve ser 1080`);
+      assert.equal(metrics.naturalHeight, 1920, `${label}: naturalHeight deve ser 1920`);
+      assert.ok(metrics.opaqueRatio > 0.99, `${label}: PNG deve ser opaco (ratio=${metrics.opaqueRatio})`);
+      assert.ok(metrics.distinctColors >= 100, `${label}: PNG deve conter foto/cores variadas (cores=${metrics.distinctColors})`);
+      assert.ok(metrics.nonDarkCenter > 200, `${label}: área central da foto deve estar renderizada`);
+      assert.ok(metrics.avgNeighborDiff > 2, `${label}: variação pixel-a-pixel deve refletir foto/granulação (diff=${metrics.avgNeighborDiff.toFixed(2)})`);
+    };
+
+    // 1. Desktop: aplicar modelo Diário 35mm (foto + granulação 60) e exportar PNG HD
     const ctxDesktop = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
     try {
       const page = await ctxDesktop.newPage();
       await page.goto(baseUrl, { waitUntil: 'load' });
       await waitForAppBoot(page);
 
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible', timeout: 10000 });
+      await lib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
+      await lib.locator('button[data-template-id="viagem-35mm"]').click();
+      await lib.getByRole('button', { name: /Criar nova página/ }).click();
+      await lib.waitFor({ state: 'hidden', timeout: 10000 });
+      await page.waitForTimeout(800);
+
       const [dl] = await Promise.all([
         page.waitForEvent('download', { timeout: 15000 }),
         page.getByRole('button', { name: /Exportar HD/ }).click(),
       ]);
+      await page.getByText('Download solicitado').waitFor({ state: 'visible', timeout: 5000 });
       assert.match(dl.suggestedFilename(), /\.png$/i, 'Arquivo baixado deve ter extensão .png');
       const outPath = path.join(tmpDir, dl.suggestedFilename());
       await dl.saveAs(outPath);
-      const bytes = fs.readFileSync(outPath);
-      assert.ok(bytes.length > 5000, 'PNG exportado deve ser não vazio');
-      assert.ok(bytes.subarray(0, 8).equals(PNG_MAGIC), 'Cabeçalho binário deve ser PNG válido');
+      await verifyDownloadedPng(page, fs.readFileSync(outPath), 'Desktop Diário 35mm');
     } finally {
       await ctxDesktop.close();
     }
 
-    // 2. Mobile 390x844: click HD button and confirm real PNG download
+    // 2. Mobile 390x844: aplicar modelo Diário 35mm (foto + granulação) e exportar PNG HD
     const ctxMobile = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
     try {
       const mpage = await ctxMobile.newPage();
@@ -1599,16 +1679,24 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await mpage.waitForSelector('canvas', { timeout: 15000 });
       await mpage.waitForTimeout(600);
 
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Modelos' }).click();
+      const mlib = mpage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await mlib.waitFor({ state: 'visible', timeout: 10000 });
+      await mlib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
+      await mlib.locator('button[data-template-id="viagem-35mm"]').click();
+      await mlib.getByRole('button', { name: /Criar nova página/ }).click();
+      await mlib.waitFor({ state: 'hidden', timeout: 10000 });
+      await mpage.waitForTimeout(800);
+
       const [mdl] = await Promise.all([
         mpage.waitForEvent('download', { timeout: 15000 }),
         mpage.locator('header button[title*="Exportar arte atual em PNG HD"]').click(),
       ]);
+      await mpage.getByText('Download solicitado').waitFor({ state: 'visible', timeout: 5000 });
       assert.match(mdl.suggestedFilename(), /\.png$/i);
       const mOutPath = path.join(tmpDir, `mobile-${mdl.suggestedFilename()}`);
       await mdl.saveAs(mOutPath);
-      const mBytes = fs.readFileSync(mOutPath);
-      assert.ok(mBytes.length > 5000);
-      assert.ok(mBytes.subarray(0, 8).equals(PNG_MAGIC));
+      await verifyDownloadedPng(mpage, fs.readFileSync(mOutPath), 'Mobile Diário 35mm');
     } finally {
       await ctxMobile.close();
     }
