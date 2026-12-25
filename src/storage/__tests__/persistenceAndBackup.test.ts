@@ -2529,6 +2529,62 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       }
     }
   });
+
+  it('P9.4 — Adaptação de formatos (9:16 → 4:5 e 1:1): cartões, fotos circulares, textos e logo permanecem proporcionais e dentro dos limites do canvas', async () => {
+    const { adaptStoryToFormat } = await import('../../canvasEngine/magicResize');
+    const demos = [
+      { assetId: 'demo_1', name: 'D1', dataUrl: 'data:image/png;base64,QQ==' },
+      { assetId: 'demo_2', name: 'D2', dataUrl: 'data:image/png;base64,Qg==' },
+      { assetId: 'demo_3', name: 'D3', dataUrl: 'data:image/png;base64,Qw==' },
+      { assetId: 'demo_4', name: 'D4', dataUrl: 'data:image/png;base64,RA==' },
+    ];
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+      logoAssetId: 'logo_ph',
+      logoName: 'PH.png',
+    };
+
+    const templateIds = [
+      'ph2-podio-empate',
+      'ph2-capa-carrossel',
+      'ph2-exercicio-destaque',
+      'ph2-apresentacao-consultoria',
+      'ph2-treino-dia-card',
+    ] as const;
+
+    for (const tplId of templateIds) {
+      const base916 = buildTemplateStory(tplId, createDefaultStory(tplId), demos, brand, {
+        includeBrandLogo: true,
+      });
+
+      for (const targetFmt of ['feed-4-5', 'post-1-1'] as const) {
+        const adapted = adaptStoryToFormat(base916, 'story-9-16', targetFmt);
+        const targetH = targetFmt === 'feed-4-5' ? 1350 : 1080;
+
+        assert.equal(adapted.layers.length, base916.layers.length);
+        for (const layer of adapted.layers) {
+          if (layer.type === 'brush') continue;
+          const effH = layer.h * ((layer.scale ?? 100) / 100);
+          assert.ok(
+            layer.y >= 0 && layer.y <= targetH,
+            `Camada ${layer.name} em ${tplId} (${targetFmt}) ficou fora do limite vertical: y=${layer.y}`
+          );
+          if (layer.type === 'image' && layer.shape === 'circle') {
+            assert.equal(layer.w, layer.h, `Foto circular deve manter proporção 1:1 em ${tplId} (${targetFmt})`);
+          }
+          if (layer.type === 'shape' && layer.shapeKind !== 'line') {
+            assert.ok(
+              effH <= targetH * 0.86,
+              `Cartão ${layer.name} em ${tplId} (${targetFmt}) excedeu altura segura: ${effH} > ${targetH * 0.86}`
+            );
+          }
+        }
+      }
+    }
+  });
 });
 
 

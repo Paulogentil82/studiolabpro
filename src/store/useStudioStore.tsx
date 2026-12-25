@@ -12,6 +12,7 @@ import {
   BuiltInTemplateId,
   buildSequencePack,
   buildTemplateStory,
+  BUILTIN_TEMPLATES,
   createDefaultStory,
   renderTextStickerToPng,
   SequencePackId,
@@ -1938,6 +1939,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       const fmt = stateRef.current.canvasFormat;
       const built = fmt !== 'story-9-16' ? adaptStoryToFormat(rawBuilt, 'story-9-16', fmt) : rawBuilt;
+      const tplMeta = BUILTIN_TEMPLATES.find((t) => t.id === tplId);
+      const adaptedSuffix =
+        tplMeta && tplMeta.format !== fmt
+          ? ` (adaptado de ${getCanvasFormatSpec(tplMeta.format).shortLabel} para ${getCanvasFormatSpec(fmt).shortLabel})`
+          : '';
 
       if (mode === 'new-story') {
         setStories((prev) => {
@@ -1948,7 +1954,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setCurrentStoryId(built.id);
         setSelectionIds([]);
         setActiveGridCellIdx(null);
-        showToast('Nova página criada com o modelo — todos os elementos são editáveis');
+        showToast(`Nova página criada com o modelo${adaptedSuffix} — todos os elementos são editáveis`);
         return;
       }
 
@@ -1959,7 +1965,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       });
       setSelectionIds([]);
       setActiveGridCellIdx(null);
-      showToast('Modelo aplicado — todos os elementos são editáveis');
+      showToast(`Modelo aplicado${adaptedSuffix} — todos os elementos são editáveis`);
     },
     [demoPhotos, pushSnapshot, setSelectionIds, showToast]
   );

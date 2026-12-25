@@ -621,6 +621,11 @@ export const TemplateLibraryModal: React.FC = () => {
                   ? `Como deseja aplicar "${pendingAction.tpl.title}"?`
                   : 'Como deseja abrir uma tela em branco?'}
               </span>
+              {pendingAction.kind === 'template' && pendingAction.tpl.format !== canvasFormat && (
+                <span className="block text-[11px] text-sky-200 mt-0.5">
+                  Formato ideal {getCanvasFormatSpec(pendingAction.tpl.format).shortLabel} — adaptado automaticamente para o formato atual do projeto ({formatSpec.label}).
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button

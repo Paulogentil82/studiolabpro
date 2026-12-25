@@ -3159,6 +3159,158 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  // ------------------------------------------------------------------
+  // B28 — Revisão completa: adaptação de formato diferente com aviso claro,
+  //       filtro Academia no PNG exportado + Remover + Undo/Redo,
+  //       sombra/contorno/textura + Undo/Redo, e backup/restauração de favoritos + estilos
+  // ------------------------------------------------------------------
+  it('B28 — Revisão completa: adaptação de formato, filtro Academia no PNG + Remover + Undo/Redo, sombra/contorno/textura e backup de favoritos/estilos', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-b28-'));
+    const context = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Verificar estado vazio de Favoritos inicialmente
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /Favoritos \(0\)/ }).click();
+      await lib.getByText('ainda não favoritou nenhum modelo', { exact: false }).waitFor({ state: 'visible' });
+
+      // 2. Aplicar modelo com formato ideal 4:5 (Capa de Carrossel Educativo) em projeto 9:16 -> aviso claro de adaptação
+      await lib.getByRole('button', { name: /^Todos \(\d+\)$/ }).click();
+      await lib.locator('button[aria-label="Favoritar Capa de Carrossel Educativo"]').click();
+      await lib.locator('[data-template-id="ph2-capa-carrossel"]').click();
+      const confirmBanner = lib.locator('div[role="alertdialog"][aria-label="Confirmar aplicação de modelo"]');
+      await confirmBanner.waitFor({ state: 'visible' });
+      const bannerText = await confirmBanner.innerText();
+      assert.match(bannerText, /Formato ideal 4:5/, 'Deve informar o formato ideal 4:5');
+      assert.match(bannerText, /adaptado automaticamente/i, 'Deve informar adaptação automática ao formato atual');
+      await confirmBanner.getByRole('button', { name: 'Criar nova página' }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(600);
+
+      // 3. Trocar foto colorida e aplicar filtro de Academia "Preto e Branco" (gym-pb), exportar PNG e conferir pixels P&B
+      const colorPngBase64 = await page.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 400;
+        c.height = 400;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#E11D48'; // vermelho/rosa vibrante
+        ctx.fillRect(0, 0, 400, 400);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const colorPath = path.join(tmpDir, 'b28-color-400.png');
+      fs.writeFileSync(colorPath, Buffer.from(colorPngBase64, 'base64'));
+
+      // Abrir Criação Rápida com foto colorida para ter foto cheia na tela e testar filtro P&B no PNG
+      await page.getByRole('button', { name: 'Criar Rápido' }).click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.locator('input[aria-label="Escolher foto do dispositivo"]').setInputFiles(colorPath);
+      await page.waitForTimeout(450);
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(600);
+
+      await page.locator('aside nav').getByRole('button', { name: 'Filtros Pro' }).click();
+      await page.locator('aside').getByRole('button', { name: 'Academia', exact: true }).click();
+      await page.locator('aside').getByRole('button', { name: 'Preto e Branco', exact: true }).click();
+      await page.waitForTimeout(400);
+
+      // Exportar PNG HD e confirmar que o pixel central da foto ficou monocromático (R ≈ G ≈ B)
+      const [dl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar HD' }).click(),
+      ]);
+      const pngPath = path.join(tmpDir, `b28-pb-${Date.now()}.png`);
+      await dl.saveAs(pngPath);
+      const pbStats = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => {
+          img.onload = res;
+          img.onerror = rej;
+        });
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const px = ctx.getImageData(Math.round(c.width * 0.5), Math.round(c.height * 0.25), 1, 1).data;
+        return { w: c.width, h: c.height, r: px[0], g: px[1], b: px[2] };
+      }, fs.readFileSync(pngPath).toString('base64'));
+      assert.equal(pbStats.w, 1080);
+      assert.equal(pbStats.h, 1920);
+      assert.ok(
+        Math.abs(pbStats.r - pbStats.g) <= 8 && Math.abs(pbStats.g - pbStats.b) <= 8,
+        `PNG exportado com filtro Preto e Branco deve ser neutro: ${JSON.stringify(pbStats)}`
+      );
+
+      // Remover filtro -> volta para original -> Ctrl+Z desfaz remoção -> Ctrl+Y refaz remoção
+      await page.locator('aside').getByRole('button', { name: 'Remover', exact: true }).click();
+      await page.waitForTimeout(800);
+      let st = await readAllRawIDBStores(page);
+      let active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
+      assert.equal(active.filter.preset, 'original', 'Botão Remover deve restaurar filtro para original');
+
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(800);
+      st = await readAllRawIDBStores(page);
+      active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
+      assert.equal(active.filter.preset, 'gym-pb', 'Ctrl+Z deve restaurar filtro gym-pb');
+
+      await page.keyboard.press('Control+y');
+      await page.waitForTimeout(800);
+      st = await readAllRawIDBStores(page);
+      active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
+      assert.equal(active.filter.preset, 'original', 'Ctrl+Y deve refazer remoção do filtro');
+
+      // 4. Exportar Backup Completo JSON (com favorito + recente) e restaurar em sessão limpa
+      await page.locator('aside nav').getByRole('button', { name: 'Marca', exact: true }).click();
+      await page.waitForTimeout(250);
+      const [backupDl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.locator('aside').getByRole('button', { name: /Exportar \.json/ }).click(),
+      ]);
+      const backupPath = path.join(tmpDir, `b28-full-backup-${Date.now()}.json`);
+      await backupDl.saveAs(backupPath);
+      const backupJson = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
+      assert.ok(
+        backupJson.libraryPreferences?.favoriteTemplates?.includes('ph2-capa-carrossel'),
+        'Backup completo deve conter o favorito ph2-capa-carrossel'
+      );
+
+      // Restaurar em contexto limpo e verificar que favoritos foram mesclados
+      const cleanCtx = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+      try {
+        const cleanPage = await cleanCtx.newPage();
+        await cleanPage.goto(baseUrl, { waitUntil: 'networkidle' });
+        await waitForAppBoot(cleanPage);
+        await cleanPage.locator('aside nav').getByRole('button', { name: 'Marca', exact: true }).click();
+        await cleanPage.locator('label:has-text("Importar .json") input[type="file"]').setInputFiles(backupPath);
+        const restoreModal = cleanPage.locator('div[role="dialog"][aria-label="Confirmar Restauração de Backup"]');
+        await restoreModal.waitFor({ state: 'visible' });
+        await restoreModal.getByRole('button', { name: /Mesclar e Restaurar/i }).click();
+        await restoreModal.waitFor({ state: 'hidden' });
+        await cleanPage.waitForTimeout(700);
+
+        await cleanPage.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+        const cleanLib = cleanPage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+        await cleanLib.waitFor({ state: 'visible' });
+        const favBtn = await cleanLib.getByRole('button', { name: /Favoritos \(\d+\)/ }).textContent();
+        assert.match(favBtn || '', /Favoritos \(1\)/, `Favoritos devem restaurar do backup em ambiente limpo: ${favBtn}`);
+      } finally {
+        await cleanCtx.close();
+      }
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 

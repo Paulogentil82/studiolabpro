@@ -31,11 +31,8 @@ export function adaptStoryToFormat(
   const newW = toSpec.width;
   const newH = toSpec.height;
 
-  const oldSafeH = oldH - fromSpec.safeTop - fromSpec.safeBottom;
-  const newSafeH = newH - toSpec.safeTop - toSpec.safeBottom;
   const heightRatio = newH / oldH;
   const dxCenter = (newW - oldW) / 2;
-  const dyCenter = (newH - oldH) / 2;
 
   const adaptedLayers: StudioLayer[] = story.layers.map((raw) => {
     const l = deepClone(raw);
@@ -88,34 +85,58 @@ export function adaptStoryToFormat(
       };
     }
 
-    // Foreground layers: map vertical coordinate smoothly from old safe zone to new safe zone
+    // Foreground layers: map vertical coordinate proportionally to preserve relative spacing
+    // between top logo slot, header, cards/photos, and bottom handle
     const normX = l.x / oldW;
-    const normSafeY = (l.y - fromSpec.safeTop) / Math.max(1, oldSafeH);
     const mappedX = Math.round(normX * newW);
-    let mappedY = Math.round(toSpec.safeTop + normSafeY * newSafeH);
+    let mappedY = Math.round(l.y * heightRatio);
 
-    // Gently reduce scale if shrinking vertically and layer would crowd the shorter frame
+    let nextW = l.w;
+    let nextH = l.h;
     let nextScale = l.scale ?? 100;
+
     if (heightRatio < 0.95) {
-      const maxAllowedH = newH * 0.82;
-      if (effH > maxAllowedH) {
-        nextScale = Math.max(35, Math.round(nextScale * (maxAllowedH / effH)));
+      const vScale = Math.max(0.55, Math.min(1, heightRatio));
+      if (l.type === 'shape') {
+        // Keep thin divider lines crisp, scale cards/pills/podium steps vertically
+        if (l.shapeKind !== 'line') {
+          nextH = Math.max(44, Math.round(l.h * vScale));
+        }
+      } else if (l.type === 'before-after') {
+        nextH = Math.max(220, Math.round(l.h * vScale));
+      } else if (l.type === 'image') {
+        if (l.shape === 'circle') {
+          const circleScale = Math.max(0.62, Math.sqrt(heightRatio));
+          nextW = Math.max(80, Math.round(l.w * circleScale));
+          nextH = Math.max(80, Math.round(l.h * circleScale));
+        } else {
+          nextH = Math.max(64, Math.round(l.h * vScale));
+        }
       } else if (l.type === 'widget' || l.type === 'sticker') {
-        const gentleFactor = Math.max(0.84, Math.sqrt(heightRatio));
-        nextScale = Math.max(40, Math.round(nextScale * gentleFactor));
+        const textFactor = Math.max(0.72, Math.sqrt(heightRatio));
+        nextScale = Math.max(40, Math.round(nextScale * textFactor));
+      }
+
+      const maxAllowedH = newH * 0.84;
+      const newEffH = nextH * (nextScale / 100);
+      if (newEffH > maxAllowedH) {
+        nextScale = Math.max(35, Math.round(nextScale * (maxAllowedH / newEffH)));
       }
     }
 
-    const finalHalfH = (l.h * (nextScale / 100)) / 2;
+    const finalHalfH = (nextH * (nextScale / 100)) / 2;
+    const padY = Math.max(16, Math.round(24 * heightRatio));
     mappedY = Math.max(
-      Math.round(Math.min(toSpec.safeTop + 20, finalHalfH + 24)),
-      Math.min(Math.round(newH - Math.min(toSpec.safeBottom + 20, finalHalfH + 24)), mappedY)
+      Math.round(finalHalfH + padY),
+      Math.min(Math.round(newH - finalHalfH - padY), mappedY)
     );
 
     return {
       ...l,
       x: mappedX,
       y: mappedY,
+      w: nextW,
+      h: nextH,
       scale: nextScale,
     };
   });
