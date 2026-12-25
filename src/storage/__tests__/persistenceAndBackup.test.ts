@@ -2106,6 +2106,61 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(rBa.afterCropX, 0.4);
     assert.equal(rBa.afterCropY, -0.3);
   });
+
+  it('P7.3 — GridLayer: edição de célula isolada, backup e restauração preservam enquadramento por célula sem afetar as demais', () => {
+    const brand = {
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'] as [string, string, string, string, string],
+      primaryFont: 'Playfair Display',
+      secondaryFont: 'Montserrat',
+      handle: '@phpersonalmg',
+    };
+    const demos = [
+      { assetId: 'demo_g1', name: 'G1', dataUrl: 'data:image/png;base64,QQ==' },
+      { assetId: 'demo_g2', name: 'G2', dataUrl: 'data:image/png;base64,Qg==' },
+      { assetId: 'demo_g3', name: 'G3', dataUrl: 'data:image/png;base64,Qw==' },
+      { assetId: 'demo_g4', name: 'G4', dataUrl: 'data:image/png;base64,RA==' },
+    ];
+
+    const gridStory = buildTemplateStory('mural-4', createDefaultStory('Mural'), demos, brand);
+    const gridLayer = gridStory.layers.find((l) => l.type === 'grid');
+    assert.ok(gridLayer && gridLayer.type === 'grid');
+    assert.equal(gridLayer.cells.length, 4);
+
+    // Edita apenas a célula 2 (índice 1)
+    gridLayer.cells = gridLayer.cells.map((c, idx) =>
+      idx === 1 ? { ...c, zoom: 1.9, offsetX: -0.65, offsetY: 0.4 } : c
+    );
+
+    const proj: ProjectRecord = {
+      id: 'proj_grid_framing',
+      name: 'Mural Enquadrado',
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      canvasFormat: 'story-9-16',
+      stories: [gridStory],
+      currentStoryId: gridStory.id,
+      brand,
+    };
+
+    const payload = buildSingleProjectExportPayload(proj, {
+      demo_g1: 'data:image/png;base64,QQ==',
+      demo_g2: 'data:image/png;base64,Qg==',
+      demo_g3: 'data:image/png;base64,Qw==',
+      demo_g4: 'data:image/png;base64,RA==',
+    });
+    const val = validateBackupJson(JSON.stringify(payload), { expectedKind: 'single-project' });
+    assert.equal(val.valid, true, `Backup de GridLayer deve ser válido: ${val.errors.join('; ')}`);
+
+    const restoredGrid = val.normalized!.projects[0].stories[0].layers.find((l) => l.type === 'grid');
+    assert.ok(restoredGrid && restoredGrid.type === 'grid');
+    assert.equal(restoredGrid.cells[1].zoom, 1.9);
+    assert.equal(restoredGrid.cells[1].offsetX, -0.65);
+    assert.equal(restoredGrid.cells[1].offsetY, 0.4);
+    assert.equal(restoredGrid.cells[0].zoom, 1);
+    assert.equal(restoredGrid.cells[2].zoom, 1);
+    assert.equal(restoredGrid.cells[3].zoom, 1);
+  });
 });
+
 
 

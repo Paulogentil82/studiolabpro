@@ -2221,6 +2221,260 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await ctxMobile.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B19 — Real App UI (Desktop): Grid cell editing, PNG HD & isolated layer PNG match, undo, reload, safe swap
+  // -------------------------------------------------------------------------
+  it('B19 — Grade/Colagem (desktop): editar célula isolada, exportar PNG HD + camada isolada fiéis, undo, reabrir e troca segura', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-grid-edit-'));
+    tmpDirs.push(tmpDir);
+    const replacementPhoto = path.join(tmpDir, 'cell-nova.png');
+    fs.writeFileSync(replacementPhoto, Buffer.from(PNG_GREEN.split(',')[1], 'base64'));
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      // Generate a 400x200 two-tone PNG (left half RED #FF0000, right half BLUE #0000FF)
+      const splitPngBase64 = await page.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 400;
+        c.height = 200;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#FF0000';
+        ctx.fillRect(0, 0, 200, 200);
+        ctx.fillStyle = '#0000FF';
+        ctx.fillRect(200, 0, 200, 200);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const splitPhotoPath = path.join(tmpDir, 'grid-split-400x200.png');
+      fs.writeFileSync(splitPhotoPath, Buffer.from(splitPngBase64, 'base64'));
+
+      // 1. Apply Mural 2x2 Semana (contains a 4-cell GridLayer)
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
+      await lib.locator('button[data-template-id="mural-4"]').click();
+      await lib.getByRole('button', { name: /Criar nova página/ }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      const initStores = await readAllRawIDBStores(page);
+      const initStory = initStores.workspace[0].stories.find(
+        (s) => s.id === initStores.workspace[0].currentStoryId
+      );
+      const origGrid = initStory.layers.find((l) => l.type === 'grid');
+      assert.ok(origGrid && origGrid.cells.length === 4);
+
+      // 2. Select grid layer -> click "Ajustar célula 1" -> switch to Célula 2 -> swap photo & frame RED side
+      await page.locator('aside').first().getByText(origGrid.name, { exact: false }).first().click();
+      await page.getByRole('button', { name: /Ajustar célula 1/ }).click();
+      const qm = page.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+
+      await qm.getByRole('button', { name: 'Célula 2', exact: true }).click();
+      await qm.locator('label:has-text("Trocar foto da célula 2") input[type="file"]').setInputFiles(splitPhotoPath);
+      await page.waitForTimeout(500);
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      const xSlider = qm.getByLabel('Posição horizontal da foto');
+      await xSlider.fill('1');
+      await xSlider.dispatchEvent('change');
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      // Verify ONLY Cell 2 changed; grid geometry & cells 1, 3, 4 are untouched
+      const framedStores = await readAllRawIDBStores(page);
+      const framedGrid = framedStores.workspace[0].stories
+        .find((s) => s.id === framedStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === origGrid.id);
+      assert.equal(framedGrid.x, origGrid.x);
+      assert.equal(framedGrid.y, origGrid.y);
+      assert.equal(framedGrid.w, origGrid.w);
+      assert.equal(framedGrid.h, origGrid.h);
+      assert.equal(framedGrid.gap, origGrid.gap);
+      assert.ok(framedGrid.cells[1].zoom > 1.2);
+      assert.equal(framedGrid.cells[1].offsetX, 1);
+      assert.deepEqual(framedGrid.cells[0], origGrid.cells[0], 'Célula 1 não deve ser alterada');
+      assert.deepEqual(framedGrid.cells[2], origGrid.cells[2], 'Célula 3 não deve ser alterada');
+      assert.deepEqual(framedGrid.cells[3], origGrid.cells[3], 'Célula 4 não deve ser alterada');
+
+      // 3. Export PNG HD and verify Cell 2 center pixel is predominantly RED (framed!)
+      const cell2CenterX = Math.round(origGrid.x + origGrid.w / 4);
+      const cell2CenterY = Math.round(origGrid.y - origGrid.h / 4);
+      const [dlStory] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: /Exportar HD/ }).click(),
+      ]);
+      const storyPngPath = path.join(tmpDir, dlStory.suggestedFilename());
+      await dlStory.saveAs(storyPngPath);
+      const storyRgb = await page.evaluate(
+        async ({ src, px, py }) => {
+          const img = new Image();
+          await new Promise((res, rej) => {
+            img.onload = res;
+            img.onerror = rej;
+            img.src = src;
+          });
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          const d = ctx.getImageData(px, py, 1, 1).data;
+          return { r: d[0], g: d[1], b: d[2] };
+        },
+        { src: `data:image/png;base64,${fs.readFileSync(storyPngPath).toString('base64')}`, px: cell2CenterX, py: cell2CenterY }
+      );
+      assert.ok(storyRgb.r > storyRgb.b + 80, `Exportação PNG HD deve refletir célula 2 enquadrada no vermelho (rgb=${JSON.stringify(storyRgb)})`);
+
+      // 4. Also export isolated Grid layer PNG and verify Cell 2 (top-right quadrant) is predominantly RED!
+      const [dlIso] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.locator('button[title="Baixar camada como PNG transparente"]').click(),
+      ]);
+      const isoPngPath = path.join(tmpDir, `iso-${dlIso.suggestedFilename()}`);
+      await dlIso.saveAs(isoPngPath);
+      const isoRgb = await page.evaluate(async (src) => {
+        const img = new Image();
+        await new Promise((res, rej) => {
+          img.onload = res;
+          img.onerror = rej;
+          img.src = src;
+        });
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const d = ctx.getImageData(Math.round(c.width * 0.75), Math.round(c.height * 0.25), 1, 1).data;
+        return { r: d[0], g: d[1], b: d[2] };
+      }, `data:image/png;base64,${fs.readFileSync(isoPngPath).toString('base64')}`);
+      assert.ok(isoRgb.r > isoRgb.b + 80, `Exportação de camada isolada deve refletir célula 2 enquadrada no vermelho (rgb=${JSON.stringify(isoRgb)})`);
+
+      // 5. Reload page -> verify Cell 2 framing persisted
+      await page.reload({ waitUntil: 'load' });
+      await waitForAppBoot(page);
+      await page.waitForTimeout(500);
+      const reloadedStores = await readAllRawIDBStores(page);
+      const reloadedGrid = reloadedStores.workspace[0].stories
+        .find((s) => s.id === reloadedStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === origGrid.id);
+      assert.ok(reloadedGrid.cells[1].zoom > 1.2);
+      assert.equal(reloadedGrid.cells[1].offsetX, 1);
+
+      // 6. Centralizar / Restaurar Cell 2 -> Undo (Ctrl+Z) restores framing -> Swap photo resets Cell 2 safely
+      await page.locator('aside').first().getByText(origGrid.name, { exact: false }).first().click();
+      await page.getByRole('button', { name: /Ajustar célula/ }).click();
+      await qm.waitFor({ state: 'visible' });
+      await qm.getByRole('button', { name: 'Célula 2', exact: true }).click();
+      await qm.getByRole('button', { name: 'Centralizar e restaurar enquadramento' }).click();
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(800);
+      const undoneStores = await readAllRawIDBStores(page);
+      const undoneGrid = undoneStores.workspace[0].stories
+        .find((s) => s.id === undoneStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === origGrid.id);
+      assert.ok(undoneGrid.cells[1].zoom > 1.2, 'Undo deve restaurar zoom da célula 2');
+      assert.equal(undoneGrid.cells[1].offsetX, 1);
+
+      // Swap Cell 2 photo -> resets Cell 2 framing safely with toast while preserving other cells
+      await page.locator('aside').first().getByText(origGrid.name, { exact: false }).first().click();
+      await page.getByRole('button', { name: /Ajustar célula/ }).click();
+      await qm.waitFor({ state: 'visible' });
+      await qm.getByRole('button', { name: 'Célula 2', exact: true }).click();
+      await qm.locator('label:has-text("Trocar foto da célula 2") input[type="file"]').setInputFiles(replacementPhoto);
+      await page.getByText(/enquadramento centralizado/i).waitFor({ state: 'visible', timeout: 5000 });
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      const finalStores = await readAllRawIDBStores(page);
+      const finalGrid = finalStores.workspace[0].stories
+        .find((s) => s.id === finalStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === origGrid.id);
+      assert.equal(finalGrid.cells[1].zoom, 1);
+      assert.equal(finalGrid.cells[1].offsetX, 0);
+      assert.equal(finalGrid.cells[1].offsetY, 0);
+      assert.deepEqual(finalGrid.cells[0], origGrid.cells[0]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B20 — Real App UI Mobile (390x844): Grid cell drag framing & isolated edit on mobile
+  // -------------------------------------------------------------------------
+  it('B20 — Celular (390×844): abrir edição rápida de célula da grade, arrastar prévia e preservar demais células', async () => {
+    const ctxMobile = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const mpage = await ctxMobile.newPage();
+    try {
+      await mpage.goto(baseUrl, { waitUntil: 'load' });
+      await mpage.waitForSelector('header', { timeout: 15000 });
+      await mpage.waitForSelector('canvas', { timeout: 15000 });
+      await mpage.waitForTimeout(600);
+
+      // Apply Mural 2x2 Semana on mobile
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Modelos' }).click();
+      const lib = mpage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
+      await lib.locator('button[data-template-id="mural-4"]').click();
+      await lib.getByRole('button', { name: /Criar nova página/ }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(700);
+
+      const beforeStores = await readAllRawIDBStores(mpage);
+      const origGrid = beforeStores.workspace[0].stories
+        .find((s) => s.id === beforeStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.type === 'grid');
+      assert.ok(origGrid);
+
+      // Select grid via mobile Camadas drawer -> open Ajustar célula -> switch to Célula 3 -> zoom + drag
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Camadas' }).click();
+      await mpage.getByText(origGrid.name, { exact: false }).first().click();
+      await mpage.locator('button[aria-label="Fechar painel de camadas"]').click();
+      await mpage.getByRole('button', { name: /Ajustar célula/ }).click();
+      const qm = mpage.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+
+      await qm.getByRole('button', { name: 'Célula 3', exact: true }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      const previewCanvas = qm.locator('canvas[aria-label="Prévia interativa de enquadramento da foto"]');
+      const box = await previewCanvas.boundingBox();
+      assert.ok(box && box.width > 80 && box.height > 80);
+      await mpage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await mpage.mouse.down();
+      await mpage.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 20, { steps: 5 });
+      await mpage.mouse.up();
+
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(900);
+
+      const afterStores = await readAllRawIDBStores(mpage);
+      const afterGrid = afterStores.workspace[0].stories
+        .find((s) => s.id === afterStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === origGrid.id);
+      assert.ok(afterGrid.cells[2].zoom > 1.2, 'Célula 3 deve manter zoom ajustado no celular');
+      assert.ok(afterGrid.cells[2].offsetX > 0.1, 'Arraste na prévia deve deslocar célula 3');
+      assert.deepEqual(afterGrid.cells[0], origGrid.cells[0], 'Célula 1 deve permanecer inalterada');
+      assert.deepEqual(afterGrid.cells[1], origGrid.cells[1], 'Célula 2 deve permanecer inalterada');
+      assert.deepEqual(afterGrid.cells[3], origGrid.cells[3], 'Célula 4 deve permanecer inalterada');
+    } finally {
+      await ctxMobile.close();
+    }
+  });
 });
+
 
 

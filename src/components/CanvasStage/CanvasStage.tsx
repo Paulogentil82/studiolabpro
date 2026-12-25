@@ -52,6 +52,8 @@ import {
   renderStoryCanvas,
   sampleStoryPixelHex,
 } from '../../canvasEngine/renderer';
+import { hasCustomFraming } from '../../canvasEngine/imageFraming';
+import { assetStore } from '../../storage/indexedDB';
 import { LayerAlignMode, useStudio } from '../../store/useStudioStore';
 import {
   BrandKit,
@@ -441,13 +443,10 @@ export const CanvasStage: React.FC = () => {
           hit.type === 'widget' ||
           hit.type === 'shape' ||
           hit.type === 'before-after' ||
-          hit.type === 'image'
+          hit.type === 'image' ||
+          hit.type === 'grid'
         ) {
           setQuickEditLayerId(hit.id);
-          return;
-        }
-        if (hit.type === 'grid') {
-          setActiveTab('fotos');
           return;
         }
       } else {
@@ -1744,6 +1743,73 @@ export const CanvasStage: React.FC = () => {
                 </button>
               </>
             )}
+
+            {selectedLayer.type === 'grid' && (() => {
+              const cellIdx = Math.max(
+                0,
+                Math.min(selectedLayer.cells.length - 1, activeGridCellIdx ?? 0)
+              );
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeGridCellIdx === null) setActiveGridCellIdx(0);
+                      setQuickEditLayerId(selectedLayer.id);
+                    }}
+                    className="px-2.5 py-1 rounded-full bg-[#845EF7]/25 hover:bg-[#845EF7] text-white font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                    title="Editar foto e enquadramento da célula selecionada"
+                  >
+                    <Crop className="w-3 h-3" />
+                    <span>Ajustar célula {cellIdx + 1}</span>
+                  </button>
+                  <label
+                    className="px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0 cursor-pointer border border-white/10"
+                    title={`Trocar foto da célula ${cellIdx + 1} preservando a grade`}
+                  >
+                    <Upload className="w-3 h-3 text-[#845EF7]" />
+                    <span>Trocar Foto</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        try {
+                          const prevCell = selectedLayer.cells[cellIdx];
+                          const hadCustom = Boolean(
+                            prevCell && hasCustomFraming(prevCell.zoom, prevCell.offsetX, prevCell.offsetY)
+                          );
+                          const assetId = await assetStore.registerFile(file);
+                          updateLayer(
+                            selectedLayer.id,
+                            (l) =>
+                              l.type === 'grid'
+                                ? {
+                                    ...l,
+                                    cells: l.cells.map((c, idx) =>
+                                      idx === cellIdx ? { ...c, assetId, zoom: 1, offsetX: 0, offsetY: 0 } : c
+                                    ),
+                                  }
+                                : l,
+                            true
+                          );
+                          showToast(
+                            hadCustom
+                              ? `Foto da célula ${cellIdx + 1} trocada · enquadramento centralizado para a nova imagem.`
+                              : `Foto da célula ${cellIdx + 1} atualizada preservando a grade!`
+                          );
+                        } catch {
+                          showToast('Não foi possível carregar a foto para a célula.');
+                        }
+                      }}
+                    />
+                  </label>
+                </>
+              );
+            })()}
 
             {selectedLayer.type !== 'brush' && (
               <button

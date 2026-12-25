@@ -600,10 +600,13 @@ export const FotosGradesTab: React.FC = () => {
                       const assetId = await assetStore.registerFile(file);
                       updateLayer(
                         selectedLayer.id,
-                        (l) => (l.type === 'before-after' ? { ...l, beforeAssetId: assetId } : l),
+                        (l) =>
+                          l.type === 'before-after'
+                            ? { ...l, beforeAssetId: assetId, beforeCropZoom: 1, beforeCropX: 0, beforeCropY: 0 }
+                            : l,
                         true
                       );
-                      showToast('Foto "Antes" atualizada!');
+                      showToast('Foto "Antes" atualizada · enquadramento centralizado!');
                     } catch {
                       // Error already surfaced to saveStatus & toast
                     } finally {
@@ -626,10 +629,13 @@ export const FotosGradesTab: React.FC = () => {
                       const assetId = await assetStore.registerFile(file);
                       updateLayer(
                         selectedLayer.id,
-                        (l) => (l.type === 'before-after' ? { ...l, afterAssetId: assetId } : l),
+                        (l) =>
+                          l.type === 'before-after'
+                            ? { ...l, afterAssetId: assetId, afterCropZoom: 1, afterCropX: 0, afterCropY: 0 }
+                            : l,
                         true
                       );
-                      showToast('Foto "Depois" atualizada!');
+                      showToast('Foto "Depois" atualizada · enquadramento centralizado!');
                     } catch {
                       // Error already surfaced to saveStatus & toast
                     } finally {
@@ -1183,9 +1189,32 @@ export const FotosGradesTab: React.FC = () => {
         {/* Active Grid Inspector */}
         {activeGrid && activeCell && (
           <div className="p-3 rounded-xl bg-[#090D18] border border-[#FF6B8B]/40 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-white">Editar Grade Selecionada</span>
-              <span className="text-[11px] font-mono text-[#FF6B8B]">Célula {activeCellIdx + 1}</span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-mono text-[#FF6B8B]">Célula {activeCellIdx + 1}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayer(
+                      activeGrid.id,
+                      (l) =>
+                        l.type === 'grid'
+                          ? {
+                              ...l,
+                              cells: l.cells.map((c, idx) =>
+                                idx === activeCellIdx ? { ...c, zoom: 1, offsetX: 0, offsetY: 0 } : c
+                              ),
+                            }
+                          : l,
+                      true
+                    )
+                  }
+                  className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold text-slate-200 transition"
+                >
+                  Centralizar
+                </button>
+              </div>
             </div>
 
             {/* Cell selector buttons */}
@@ -1227,7 +1256,7 @@ export const FotosGradesTab: React.FC = () => {
                 <input
                   type="range"
                   min={1}
-                  max={2.6}
+                  max={3}
                   step={0.05}
                   value={activeCell.zoom}
                   onChange={(e) => {
@@ -1241,6 +1270,7 @@ export const FotosGradesTab: React.FC = () => {
                     });
                   }}
                   onMouseUp={commitHistory}
+                  onTouchEnd={commitHistory}
                   className="studio-slider"
                 />
               </div>

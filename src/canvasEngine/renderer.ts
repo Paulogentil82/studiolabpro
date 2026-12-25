@@ -1147,17 +1147,27 @@ function drawGridLayer(
 
     const img = cell ? assetStore.getImage(cell.assetId) : null;
     if (img && img.complete && img.naturalWidth > 0) {
-      const baseScale = Math.max(rect.w / img.naturalWidth, rect.h / img.naturalHeight);
-      const zoom = cell?.zoom || 1;
-      const dw = img.naturalWidth * baseScale * zoom;
-      const dh = img.naturalHeight * baseScale * zoom;
-      const maxPanX = Math.max(0, (dw - rect.w) / 2);
-      const maxPanY = Math.max(0, (dh - rect.h) / 2);
-      const panX = (cell?.offsetX || 0) * maxPanX;
-      const panY = (cell?.offsetY || 0) * maxPanY;
+      const cover = computeCoverDrawRect(
+        rect.w,
+        rect.h,
+        img.naturalWidth,
+        img.naturalHeight,
+        cell?.zoom,
+        cell?.offsetX,
+        cell?.offsetY
+      );
       const cx = rect.x + rect.w / 2;
       const cy = rect.y + rect.h / 2;
-      drawFilteredImageIntoRect(ctx, img, cx - dw / 2 + panX, cy - dh / 2 + panY, dw, dh, story, bypassFilters);
+      drawFilteredImageIntoRect(
+        ctx,
+        img,
+        cx + cover.drawX,
+        cy + cover.drawY,
+        cover.drawW,
+        cover.drawH,
+        story,
+        bypassFilters
+      );
     } else {
       ctx.fillStyle = '#1A233D';
       ctx.fillRect(rect.x, rect.y, rect.w, rect.h);

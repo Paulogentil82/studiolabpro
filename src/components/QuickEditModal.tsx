@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, Check, Plus, Trash2, Upload, X } from 'lucide-react';
 import { hasCustomFraming } from '../canvasEngine/imageFraming';
+import { getGridCellRects } from '../canvasEngine/renderer';
 import { assetStore } from '../storage/indexedDB';
 import { useStudio } from '../store/useStudioStore';
 import { WidgetTheme } from '../types/studio';
@@ -11,6 +12,8 @@ export const QuickEditModal: React.FC = () => {
     currentStory,
     quickEditLayerId,
     setQuickEditLayerId,
+    activeGridCellIdx,
+    setActiveGridCellIdx,
     updateLayer,
     replaceImageLayerPhoto,
     commitHistory,
@@ -19,7 +22,7 @@ export const QuickEditModal: React.FC = () => {
     brand,
   } = useStudio();
 
-  const [uploadingSlot, setUploadingSlot] = useState<'before' | 'after' | 'image' | null>(null);
+  const [uploadingSlot, setUploadingSlot] = useState<'before' | 'after' | 'image' | 'grid' | null>(null);
   const [baFramingTab, setBaFramingTab] = useState<'before' | 'after'>('before');
 
   if (!quickEditLayerId) return null;
@@ -64,6 +67,39 @@ export const QuickEditModal: React.FC = () => {
     }
   };
 
+  const handleGridCellUpload = async (cellIdx: number, file: File) => {
+    setUploadingSlot('grid');
+    try {
+      const prevCell = layer.type === 'grid' ? layer.cells[cellIdx] : null;
+      const hadCustom = Boolean(
+        prevCell && hasCustomFraming(prevCell.zoom, prevCell.offsetX, prevCell.offsetY)
+      );
+      const assetId = await assetStore.registerFile(file);
+      updateLayer(
+        layer.id,
+        (l) =>
+          l.type === 'grid'
+            ? {
+                ...l,
+                cells: l.cells.map((c, idx) =>
+                  idx === cellIdx ? { ...c, assetId, zoom: 1, offsetX: 0, offsetY: 0 } : c
+                ),
+              }
+            : l,
+        true
+      );
+      showToast(
+        hadCustom
+          ? `Foto da célula ${cellIdx + 1} trocada · enquadramento centralizado para a nova imagem.`
+          : `Foto da célula ${cellIdx + 1} atualizada preservando a grade!`
+      );
+    } catch (err) {
+      reportStorageError(err);
+    } finally {
+      setUploadingSlot(null);
+    }
+  };
+
   return (
     <div
       onClick={close}
@@ -78,7 +114,11 @@ export const QuickEditModal: React.FC = () => {
       >
         <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
           <h3 className="text-sm font-bold text-white truncate pr-2">
-            {layer.type === 'image' ? `Enquadramento · ${layer.name}` : `Edição Rápida · ${layer.name}`}
+            {layer.type === 'image'
+              ? `Enquadramento · ${layer.name}`
+              : layer.type === 'grid'
+              ? `Células da Grade · ${layer.name}`
+              : `Edição Rápida · ${layer.name}`}
           </h3>
           <button
             type="button"
@@ -89,6 +129,85 @@ export const QuickEditModal: React.FC = () => {
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Grid / Collage Individual Cell Editor */}
+        {layer.type === 'grid' && (() => {
+          const rects = getGridCellRects(layer.gridPreset, layer.w, layer.h, layer.gap);
+          const safeCellIdx = Math.max(0, Math.min(layer.cells.length - 1, activeGridCellIdx ?? 0));
+          const activeCell = layer.cells[safeCellIdx];
+          const activeRect = rects[safeCellIdx] || { w: layer.w, h: layer.h };
+          if (!activeCell) return null;
+
+          return (
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {layer.cells.map((cell, idx) => (
+                  <button
+                    key={cell.id}
+                    type="button"
+                    onClick={() => setActiveGridCellIdx(idx)}
+                    className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                      safeCellIdx === idx
+                        ? 'bg-[#845EF7] text-white shadow'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    Célula {idx + 1}
+                  </button>
+                ))}
+              </div>
+
+              <PhotoFramingControl
+                assetId={activeCell.assetId}
+                frameW={activeRect.w}
+                frameH={activeRect.h}
+                cropZoom={activeCell.zoom}
+                cropX={activeCell.offsetX}
+                cropY={activeCell.offsetY}
+                radius={layer.radius}
+                label={`Célula ${safeCellIdx + 1} de ${layer.cells.length}`}
+                onChange={(next, commit) =>
+                  updateLayer(
+                    layer.id,
+                    (l) =>
+                      l.type === 'grid'
+                        ? {
+                            ...l,
+                            cells: l.cells.map((c, idx) =>
+                              idx === safeCellIdx
+                                ? { ...c, zoom: next.cropZoom, offsetX: next.cropX, offsetY: next.cropY }
+                                : c
+                            ),
+                          }
+                        : l,
+                    Boolean(commit)
+                  )
+                }
+                onCommit={commitHistory}
+              />
+
+              <label className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-white font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition">
+                <Upload className="w-3.5 h-3.5 text-[#845EF7]" />
+                <span>
+                  {uploadingSlot === 'grid'
+                    ? 'Trocando foto...'
+                    : `Trocar foto da célula ${safeCellIdx + 1}`}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={uploadingSlot !== null}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) void handleGridCellUpload(safeCellIdx, f);
+                  }}
+                />
+              </label>
+            </div>
+          );
+        })()}
 
         {/* Before & After Comparison */}
         {layer.type === 'before-after' && (
