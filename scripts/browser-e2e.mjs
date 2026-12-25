@@ -1,0 +1,876 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import esbuild from 'esbuild';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('/usr/local/share/bun-global/node_modules/playwright');
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DIST_DIR = path.join(ROOT_DIR, 'dist');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon',
+};
+
+// 3 distinct valid 1x1 PNG data URLs (red, blue, green)
+const PNG_RED =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const PNG_BLUE =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==';
+const PNG_GREEN =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+async function buildStorageHarnessBundle() {
+  const result = await esbuild.build({
+    stdin: {
+      contents: `
+        import * as idb from './src/storage/indexedDB.ts';
+        import * as backup from './src/storage/backupManager.ts';
+        window.__STUDIO_HARNESS__ = { ...idb, ...backup };
+      `,
+      resolveDir: ROOT_DIR,
+      loader: 'ts',
+    },
+    bundle: true,
+    write: false,
+    format: 'iife',
+    platform: 'browser',
+    target: 'es2022',
+  });
+  return result.outputFiles[0].text;
+}
+
+function startEphemeralDistServer(harnessJs) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = (req.url || '/').split('?')[0];
+
+      if (urlPath === '/__test_harness.html') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end('<!doctype html><html><head><meta charset="utf-8"><title>Storage Harness</title></head><body><script src="/__test_harness.js"></script></body></html>');
+        return;
+      }
+
+      if (urlPath === '/__test_harness.js') {
+        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(harnessJs);
+        return;
+      }
+
+      let relPath = urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, '');
+      let fullPath = path.join(DIST_DIR, relPath);
+
+      if (!fullPath.startsWith(DIST_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+        fullPath = path.join(DIST_DIR, 'index.html');
+      }
+
+      const ext = path.extname(fullPath).toLowerCase();
+      const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+      const headers = { 'Content-Type': contentType };
+      if (relPath === 'sw.js' || relPath === 'registerSW.js') {
+        headers['Service-Worker-Allowed'] = '/';
+        headers['Cache-Control'] = 'no-cache';
+      }
+
+      res.writeHead(200, headers);
+      fs.createReadStream(fullPath).pipe(res);
+    });
+
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolve({
+        server,
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+      });
+    });
+  });
+}
+
+function makeSampleProject(id, name, assetId, text = 'Texto Base') {
+  return {
+    id,
+    name,
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000,
+    canvasFormat: 'story-9-16',
+    currentStoryId: `${id}_s1`,
+    brand: {
+      handle: '@marca.teste',
+      colors: ['#845EF7', '#FF6B8B', '#0F172A', '#FFFFFF', '#F59E0B'],
+      primaryFont: 'Playfair Display',
+      secondaryFont: 'Plus Jakarta Sans',
+    },
+    audio: null,
+    captionData: {
+      caption: `Legenda ${name}`,
+      hashtags: '#studiolabpro',
+      bio: '',
+    },
+    stories: [
+      {
+        id: `${id}_s1`,
+        name: 'Story 1',
+        bg: '#0F172A',
+        layers: [
+          {
+            id: `${id}_img1`,
+            name: 'Foto',
+            type: 'image',
+            assetId,
+            x: 540,
+            y: 960,
+            w: 1080,
+            h: 1920,
+            scale: 100,
+            rotation: 0,
+            opacity: 100,
+            blend: 'source-over',
+            shadowPreset: 'none',
+            shadowBlur: 0,
+            visible: true,
+            locked: false,
+            imageShape: 'rect',
+            imageRadius: 0,
+            fit: 'cover',
+            flipH: false,
+            flipV: false,
+            borderWidth: 0,
+            borderColor: '#FFFFFF',
+          },
+          {
+            id: `${id}_txt1`,
+            name: 'Título',
+            type: 'sticker',
+            text,
+            fontFamily: 'Plus Jakarta Sans',
+            fontSize: 64,
+            fontWeight: 700,
+            italic: false,
+            color: '#FFFFFF',
+            color2: '#845EF7',
+            align: 'center',
+            lineHeight: 1.2,
+            letterSpacing: 0,
+            effect: 'clean',
+            curveRadius: 0,
+            maxWidth: 800,
+            outlineColor: '#000000',
+            outlineWidth: 0,
+            x: 540,
+            y: 400,
+            w: 700,
+            h: 120,
+            scale: 100,
+            rotation: 0,
+            opacity: 100,
+            blend: 'source-over',
+            shadowPreset: 'none',
+            shadowBlur: 0,
+            visible: true,
+            locked: false,
+          },
+        ],
+        filter: {
+          preset: 'none',
+          intensity: 100,
+          brightness: 100,
+          contrast: 100,
+          saturation: 100,
+          temperature: 0,
+          vignette: 0,
+          scrimTop: 0,
+          scrimBottom: 0,
+        },
+        gobo: { type: 'none', opacity: 0, blur: 0, rotation: 0 },
+        effects: {
+          grain: false,
+          grainAmount: 0,
+          lightLeak: false,
+          lightLeakAmount: 0,
+          softBloom: false,
+          softBloomAmount: 0,
+        },
+      },
+    ],
+  };
+}
+
+async function readAllRawIDBStores(page) {
+  return page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = window.indexedDB.open('StoryLabStudioDB_v3', 2);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const storeNames = ['assets', 'projects', 'stickers', 'templates', 'workspace'];
+    const tx = db.transaction(storeNames, 'readonly');
+    const out = {};
+    await Promise.all(
+      storeNames.map(
+        (name) =>
+          new Promise((resolve, reject) => {
+            const req = tx.objectStore(name).getAll();
+            req.onsuccess = () => {
+              out[name] = req.result || [];
+              resolve();
+            };
+            req.onerror = () => reject(req.error);
+          })
+      )
+    );
+    db.close();
+    return out;
+  });
+}
+
+async function waitForAppBoot(page) {
+  await page.waitForSelector('header', { timeout: 15000 });
+  await page.waitForFunction(
+    () => document.body.innerText.includes('StoryLab Studio') && document.querySelector('canvas') !== null,
+    null,
+    { timeout: 15000 }
+  );
+  // Wait briefly until initial save settles (or status becomes Salvo)
+  await page.waitForFunction(
+    () => {
+      const headerText = document.querySelector('header')?.innerText || '';
+      return headerText.includes('Salvo') || headerText.includes('Erro ao salvar');
+    },
+    null,
+    { timeout: 15000 }
+  );
+}
+
+describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)', { timeout: 120000 }, () => {
+  let server;
+  let baseUrl;
+  let browser;
+  const tmpDirs = [];
+
+  before(async () => {
+    assert.ok(fs.existsSync(path.join(DIST_DIR, 'index.html')), 'dist/index.html precisa existir (execute npm run build antes)');
+    const harnessJs = await buildStorageHarnessBundle();
+    const started = await startEphemeralDistServer(harnessJs);
+    server = started.server;
+    baseUrl = started.baseUrl;
+    browser = await chromium.launch({ headless: true });
+  });
+
+  after(async () => {
+    if (browser) await browser.close();
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    for (const dir of tmpDirs) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B1 — Real Chromium IndexedDB atomic rollback after synchronous exception
+  // -------------------------------------------------------------------------
+  it('B1 — IndexedDB real: exceção síncrona após enfileirar assets + 1º de 2 projetos aborta transação e reverte todos os 5 stores', async () => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      await page.goto(`${baseUrl}/__test_harness.html`, { waitUntil: 'load' });
+
+      const seedProj = makeSampleProject('proj_orig', 'Projeto Original Real', 'asset_orig', 'Intacto');
+      const bProj1 = makeSampleProject('proj_b1', 'Backup Real 1', 'asset_b1', 'B1');
+      const bProj2 = makeSampleProject('proj_b2', 'Backup Real 2', 'asset_b2', 'B2');
+
+      const result = await page.evaluate(
+        async ({ seedProj, bProj1, bProj2, PNG_RED, PNG_BLUE, PNG_GREEN }) => {
+          const H = window.__STUDIO_HARNESS__;
+
+          // 1. Seed pre-existing records in real Chromium IndexedDB
+          await H.assetStore.registerAsset(PNG_RED, 'Foto Original', 'asset_orig', true);
+          const pRes = await H.saveProjectDB(seedProj);
+          const sRes = await H.saveStickerDB({
+            id: 'stk_orig',
+            name: 'Sticker Orig',
+            assetId: 'asset_orig',
+            category: 'PNGs',
+            favorite: false,
+            createdAt: 1700000000000,
+            width: 100,
+            height: 100,
+          });
+          const tRes = await H.saveTemplateDB({
+            id: 'tpl_orig',
+            name: 'Template Orig',
+            createdAt: 1700000000000,
+            thumbnailAssetId: 'asset_orig',
+            storySnapshot: seedProj.stories[0],
+          });
+
+          // 2. Attempt atomic restore of 2 assets + 2 projects + workspace, throwing synchronously BEFORE project index 1
+          let queuedRecordsBeforeThrow = [];
+          const commitRes = await H.commitAtomicBackupRestoreDB(
+            {
+              assets: [
+                { id: 'asset_b1', name: 'B1', dataUrl: PNG_BLUE, createdAt: 1700000001000 },
+                { id: 'asset_b2', name: 'B2', dataUrl: PNG_GREEN, createdAt: 1700000001001 },
+              ],
+              projects: [bProj1, bProj2],
+              stickers: [
+                {
+                  id: 'stk_b1',
+                  name: 'Sticker Backup',
+                  assetId: 'asset_b1',
+                  category: 'PNGs',
+                  favorite: false,
+                  createdAt: 1700000001002,
+                  width: 100,
+                  height: 100,
+                },
+              ],
+              templates: [],
+              workspace: {
+                key: 'main',
+                activeProjectId: bProj1.id,
+                stories: bProj1.stories,
+                currentStoryId: bProj1.currentStoryId,
+                brand: bProj1.brand,
+                updatedAt: Date.now(),
+              },
+            },
+            {
+              onBeforeRecordWrite: (storeName, index) => {
+                if (storeName === H.STORES.projects && index === 1) {
+                  throw Object.assign(new Error('Simulated sync exception before 2nd project'), {
+                    name: 'QuotaExceededError',
+                  });
+                }
+                queuedRecordsBeforeThrow.push(`${storeName}[${index}]`);
+              },
+            }
+          );
+
+          // 3. Wait 200ms so any unaborted IDB transaction would have committed
+          await new Promise((r) => setTimeout(r, 200));
+
+          return {
+            seedOk: pRes.ok && sRes.ok && tRes.ok,
+            queuedRecordsBeforeThrow,
+            commitRes,
+          };
+        },
+        { seedProj, bProj1, bProj2, PNG_RED, PNG_BLUE, PNG_GREEN }
+      );
+
+      assert.equal(result.seedOk, true);
+      assert.deepEqual(result.queuedRecordsBeforeThrow, ['assets[0]', 'assets[1]', 'projects[0]']);
+      assert.equal(result.commitRes.ok, false);
+      assert.equal(result.commitRes.quotaExceeded, true);
+      assert.equal(result.commitRes.rolledBack, true, 'tx.onabort deve confirmar rollback');
+      assert.equal(result.commitRes.atomicRollback, true, 'rollback no IndexedDB real deve ser atômico');
+
+      // Inspect ALL 5 raw IndexedDB object stores directly
+      const stores = await readAllRawIDBStores(page);
+      assert.deepEqual(
+        stores.assets.map((a) => a.id),
+        ['asset_orig'],
+        'Nenhum asset do backup pode ter vazado para o store assets'
+      );
+      assert.equal(stores.assets[0].dataUrl, PNG_RED);
+      assert.deepEqual(
+        stores.projects.map((p) => p.id),
+        ['proj_orig'],
+        'Projeto 1 do backup NÃO pode ter sido gravado parcialmente'
+      );
+      assert.deepEqual(
+        stores.stickers.map((s) => s.id),
+        ['stk_orig']
+      );
+      assert.deepEqual(
+        stores.templates.map((t) => t.id),
+        ['tpl_orig']
+      );
+      assert.equal(stores.workspace.length, 0, 'Workspace NÃO pode ter sido gravado');
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B2 — Real Chromium IndexedDB old data vs newer localStorage + close/reopen
+  // -------------------------------------------------------------------------
+  it('B2 — IndexedDB real antigo + gravação mais recente no localStorage + fechar e reabrir navegador recupera e reconcilia a versão mais nova', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-idb-ls-'));
+    tmpDirs.push(userDataDir);
+
+    const oldProj = makeSampleProject('proj_reconcile', 'Versão Antiga IDB', 'demo_1', 'Texto Antigo IDB');
+    const delProj = makeSampleProject('proj_to_delete', 'Projeto A Excluir', 'demo_1', 'Excluir');
+    const newProj = makeSampleProject('proj_reconcile', 'Versão Nova LocalStorage', 'demo_1', 'Texto Novo LS');
+
+    // Session 1: write old data to real IndexedDB, then simulate IDB outage & write newer data + deletion tombstone to localStorage
+    const ctx1 = await chromium.launchPersistentContext(userDataDir, { headless: true });
+    try {
+      const page1 = await ctx1.newPage();
+      await page1.goto(`${baseUrl}/__test_harness.html`, { waitUntil: 'load' });
+
+      const session1Res = await page1.evaluate(
+        async ({ oldProj, delProj, newProj }) => {
+          const H = window.__STUDIO_HARNESS__;
+
+          const pOld = await H.saveProjectDB(oldProj);
+          const pDel = await H.saveProjectDB(delProj);
+          const wOld = await H.saveWorkspaceDB({
+            key: 'main',
+            activeProjectId: oldProj.id,
+            stories: oldProj.stories,
+            currentStoryId: oldProj.currentStoryId,
+            brand: oldProj.brand,
+            updatedAt: 1700000000000,
+          });
+
+          // Simulate temporary IndexedDB failure so writes fall back to localStorage
+          H.resetStudioDBConnectionForTests();
+          const origOpen = window.indexedDB.open.bind(window.indexedDB);
+          window.indexedDB.open = () => {
+            const req = {
+              result: null,
+              error: new DOMException('Simulated IDB unavailable', 'InvalidStateError'),
+              onupgradeneeded: null,
+              onsuccess: null,
+              onerror: null,
+              onblocked: null,
+            };
+            queueMicrotask(() => {
+              if (typeof req.onerror === 'function') req.onerror({ target: req });
+            });
+            return req;
+          };
+
+          const pNew = await H.saveProjectDB(newProj);
+          const wNew = await H.saveWorkspaceDB({
+            key: 'main',
+            activeProjectId: newProj.id,
+            stories: newProj.stories,
+            currentStoryId: newProj.currentStoryId,
+            brand: newProj.brand,
+            updatedAt: 1700000100000,
+          });
+          const dRes = await H.deleteProjectDB(delProj.id);
+
+          // Restore open before closing
+          window.indexedDB.open = origOpen;
+          return { pOld, pDel, wOld, pNew, wNew, dRes };
+        },
+        { oldProj, delProj, newProj }
+      );
+
+      assert.equal(session1Res.pOld.storage, 'indexeddb');
+      assert.equal(session1Res.wOld.storage, 'indexeddb');
+      assert.equal(session1Res.pNew.ok, true);
+      assert.equal(session1Res.pNew.storage, 'localstorage');
+      assert.equal(session1Res.pNew.fallbackUsed, true);
+      assert.equal(session1Res.wNew.ok, true);
+      assert.equal(session1Res.wNew.storage, 'localstorage');
+      assert.equal(session1Res.dRes.ok, true);
+      assert.equal(session1Res.dRes.storage, 'localstorage');
+    } finally {
+      await ctx1.close();
+    }
+
+    // Session 2: brand new browser context reopening the same profile (IndexedDB works normally again!)
+    const ctx2 = await chromium.launchPersistentContext(userDataDir, { headless: true });
+    try {
+      const page2 = await ctx2.newPage();
+      await page2.goto(`${baseUrl}/__test_harness.html`, { waitUntil: 'load' });
+
+      const beforeReconcileRaw = await readAllRawIDBStores(page2);
+      // Confirm raw IDB still held the OLD version before load*() ran!
+      assert.equal(
+        beforeReconcileRaw.projects.find((p) => p.id === 'proj_reconcile')?.name,
+        'Versão Antiga IDB'
+      );
+      assert.ok(
+        beforeReconcileRaw.projects.some((p) => p.id === 'proj_to_delete'),
+        'IDB ainda continha projeto excluído antes da reconciliação'
+      );
+
+      const loaded = await page2.evaluate(async () => {
+        const H = window.__STUDIO_HARNESS__;
+        const ws = await H.loadWorkspaceDB();
+        const projects = await H.loadAllProjectsDB();
+        return { ws, projects };
+      });
+
+      assert.ok(loaded.ws, 'Workspace deve ser carregado');
+      assert.equal(loaded.ws.stories[0].layers[1].text, 'Texto Novo LS');
+      assert.equal(loaded.projects.length, 1, 'Projeto excluído no fallback não pode ressuscitar');
+      assert.equal(loaded.projects[0].name, 'Versão Nova LocalStorage');
+      assert.equal(loaded.projects[0].stories[0].layers[1].text, 'Texto Novo LS');
+
+      // Inspect raw IndexedDB after load*() — must be reconciled!
+      const afterReconcileRaw = await readAllRawIDBStores(page2);
+      assert.equal(afterReconcileRaw.projects.length, 1);
+      assert.equal(afterReconcileRaw.projects[0].name, 'Versão Nova LocalStorage');
+      assert.equal(afterReconcileRaw.workspace[0].stories[0].layers[1].text, 'Texto Novo LS');
+    } finally {
+      await ctx2.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B3 — Real App UI: Project switch aborted on write failure
+  // -------------------------------------------------------------------------
+  it('B3 — App real: falha ao salvar durante troca de projeto aborta a troca, preserva edição em memória e exibe Erro ao salvar', async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      // Open ProjectsModal and create 2nd project "Campanha B"
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      await page.locator('input[placeholder*="Nome da nova campanha"]').fill('Campanha B');
+      await page.getByRole('button', { name: 'Novo Projeto' }).click();
+      // Close ProjectsModal if still open
+      const closeBtn = page.locator('div[role="dialog"][aria-label="Biblioteca de Projetos e Backup"] button[aria-label="Fechar"]');
+      if (await closeBtn.isVisible()) {
+        await closeBtn.click();
+      }
+
+      // Confirm active project is "Campanha B"
+      await page.waitForFunction(
+        () => (document.querySelector('button[title="Abrir Biblioteca de Projetos e Backups"]')?.textContent || '').includes('Campanha B'),
+        null,
+        { timeout: 10000 }
+      );
+
+      // Rename active story to a recognizable edited title
+      await page.locator('button[title="Renomear Story"]').click();
+      const renameInput = page.locator('header form input');
+      await renameInput.fill('Edicao Critica Mem');
+      await renameInput.press('Enter');
+      await page.waitForFunction(() => (document.querySelector('header')?.innerText || '').includes('Edicao Critica Mem'), null, { timeout: 10000 });
+
+      // Now break BOTH IndexedDB writes and localStorage writes (QuotaExceededError)
+      await page.evaluate(() => {
+        IDBObjectStore.prototype.put = function () {
+          throw new DOMException('Simulated QuotaExceededError on IDB put', 'QuotaExceededError');
+        };
+        Storage.prototype.setItem = function () {
+          throw new DOMException('Simulated QuotaExceededError on localStorage', 'QuotaExceededError');
+        };
+      });
+
+      // Open ProjectsModal and try to switch to "Projeto Principal"
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      await page.getByRole('button', { name: 'Abrir', exact: true }).first().click();
+
+      // Wait for error state to surface in TopBar
+      await page.waitForFunction(
+        () => (document.querySelector('header')?.innerText || '').includes('Erro ao salvar'),
+        null,
+        { timeout: 10000 }
+      );
+
+      const headerSnapshot = await page.evaluate(() => ({
+        activeBtn: document.querySelector('button[title="Abrir Biblioteca de Projetos e Backups"]')?.textContent || '',
+        headerText: document.querySelector('header')?.innerText || '',
+      }));
+
+      assert.match(headerSnapshot.activeBtn, /Campanha B/, 'Troca de projeto deve ser abortada mantendo Campanha B ativa');
+      assert.match(headerSnapshot.headerText, /Edicao Critica Mem/, 'Edição em memória deve permanecer intacta');
+      assert.match(headerSnapshot.headerText, /Erro ao salvar/, 'Indicador deve mostrar Erro ao salvar');
+      assert.doesNotMatch(headerSnapshot.headerText, /\bSalvo\b/, 'Não pode mostrar Salvo após falha');
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B4 — Real App UI: Immediate edit + immediate export before autosave + restore
+  // -------------------------------------------------------------------------
+  it('B4 — App real: editar e exportar imediatamente antes do autosave inclui a edição no JSON e restaura corretamente', async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await context.newPage();
+    let exportedFilePath = '';
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      // Rename active story and IMMEDIATELY open ProjectsModal & click Exportar Projeto Atual (< 650ms autosave)
+      await page.locator('button[title="Renomear Story"]').click();
+      const renameInput = page.locator('header form input');
+      await renameInput.fill('Slide Imediato 99');
+      await renameInput.press('Enter');
+
+      // Immediately open modal and click Exportar Projeto Atual without waiting for autosave
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      const [download] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar Projeto Atual' }).click(),
+      ]);
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-dl-'));
+      tmpDirs.push(tmpDir);
+      exportedFilePath = path.join(tmpDir, download.suggestedFilename() || 'project.json');
+      await download.saveAs(exportedFilePath);
+
+      const exportedData = JSON.parse(fs.readFileSync(exportedFilePath, 'utf-8'));
+      assert.equal(exportedData.type, 'single-project');
+      assert.equal(
+        exportedData.project.stories[0].name,
+        'Slide Imediato 99',
+        'Arquivo exportado imediatamente deve conter a edição mais recente'
+      );
+    } finally {
+      await context.close();
+    }
+
+    // Restore in a completely clean browser context (fresh IndexedDB + fresh localStorage)
+    const cleanContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const cleanPage = await cleanContext.newPage();
+    try {
+      await cleanPage.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(cleanPage);
+
+      await cleanPage.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      const importInput = cleanPage.locator('label[title*="projeto individual"] input[type="file"]');
+      await importInput.setInputFiles(exportedFilePath);
+
+      // Imported project must open immediately and display the restored story name
+      await cleanPage.waitForFunction(
+        () => (document.querySelector('header')?.innerText || '').includes('Slide Imediato 99'),
+        { timeout: 15000 }
+      );
+      const headerText = await cleanPage.locator('header').innerText();
+      assert.match(headerText, /Slide Imediato 99/);
+    } finally {
+      await cleanContext.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B5 — Real App UI: Media collision with different bytes during Full Backup Restore
+  // -------------------------------------------------------------------------
+  it('B5 — App real: restauração de backup geral com colisão de ID de mídia e bytes diferentes preserva mídia existente e remapeia backup', async () => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    try {
+      // Seed real IndexedDB using harness first (same origin!)
+      await page.goto(`${baseUrl}/__test_harness.html`, { waitUntil: 'load' });
+      const existingProj = makeSampleProject(
+        'proj_col_existing',
+        'Campanha Local Original',
+        'asset_collision_media',
+        'Local Original'
+      );
+
+      await page.evaluate(
+        async ({ existingProj, PNG_RED }) => {
+          const H = window.__STUDIO_HARNESS__;
+          await H.assetStore.registerAsset(PNG_RED, 'Foto Local Vermelha', 'asset_collision_media', true);
+          await H.saveProjectDB(existingProj);
+          await H.saveWorkspaceDB({
+            key: 'main',
+            activeProjectId: existingProj.id,
+            stories: existingProj.stories,
+            currentStoryId: existingProj.currentStoryId,
+            brand: existingProj.brand,
+            updatedAt: Date.now(),
+          });
+        },
+        { existingProj, PNG_RED }
+      );
+
+      // Prepare 2-project full backup file where Project 1 collides on BOTH project ID and asset_collision_media (with DIFFERENT bytes!)
+      const backupProj1 = makeSampleProject(
+        'proj_col_existing',
+        'Campanha Backup Colisao',
+        'asset_collision_media',
+        'Backup Azul'
+      );
+      const backupProj2 = makeSampleProject(
+        'proj_backup_second',
+        'Campanha Backup 2',
+        'asset_unique_second',
+        'Backup Verde'
+      );
+      const fullBackupPayload = {
+        type: 'full-backup',
+        version: '3.3',
+        app: 'StudioLabPro',
+        exportedAt: new Date().toISOString(),
+        projects: [backupProj1, backupProj2],
+        stickers: [],
+        templates: [],
+        brand: backupProj1.brand,
+        assets: {
+          asset_collision_media: PNG_BLUE,
+          asset_unique_second: PNG_GREEN,
+        },
+      };
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-col-'));
+      tmpDirs.push(tmpDir);
+      const backupPath = path.join(tmpDir, 'full-backup-collision.json');
+      fs.writeFileSync(backupPath, JSON.stringify(fullBackupPayload), 'utf-8');
+
+      // Open the REAL StudioLabPro app now
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      // Open ProjectsModal and upload the full backup file
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      const restoreInput = page.locator('label[title*="Restaurar backup geral"] input[type="file"]');
+      await restoreInput.setInputFiles(backupPath);
+
+      // RestoreConfirmModal must appear with merge preview & collision notice
+      const confirmDialog = page.locator('div[role="dialog"][aria-label="Confirmar Restauração de Backup"]');
+      await confirmDialog.waitFor({ state: 'visible', timeout: 10000 });
+      const dialogText = await confirmDialog.innerText();
+      assert.match(dialogText, /Confirmar Restauração \(Modo Mesclar\)/);
+      assert.match(dialogText, /IDs repetidos serão remapeados/);
+      assert.match(dialogText, /1 projeto\(s\), 1 mídia\(s\)/);
+
+      // Confirm merge & restore
+      await confirmDialog.getByRole('button', { name: 'Mesclar e Restaurar' }).click();
+      await confirmDialog.waitFor({ state: 'hidden', timeout: 15000 });
+
+      // Inspect raw Chromium IndexedDB directly to verify zero data corruption & exact asset bytes
+      const stores = await readAllRawIDBStores(page);
+      assert.equal(stores.projects.length, 3, 'Deve conter 1 projeto existente + 2 projetos restaurados');
+
+      const dbExisting = stores.projects.find((p) => p.id === 'proj_col_existing');
+      const dbRestored1 = stores.projects.find((p) => p.name === 'Campanha Backup Colisao (Restaurado)');
+      const dbRestored2 = stores.projects.find((p) => p.id === 'proj_backup_second');
+      assert.ok(dbExisting, 'Projeto existente deve permanecer preservado');
+      assert.ok(dbRestored1, 'Projeto 1 do backup deve ter sido salvo com novo ID');
+      assert.ok(dbRestored2, 'Projeto 2 do backup deve ter sido salvo');
+
+      const assetMap = new Map(stores.assets.map((a) => [a.id, a.dataUrl]));
+      const existingAssetId = dbExisting.stories[0].layers[0].assetId;
+      const restored1AssetId = dbRestored1.stories[0].layers[0].assetId;
+      const restored2AssetId = dbRestored2.stories[0].layers[0].assetId;
+
+      assert.equal(existingAssetId, 'asset_collision_media');
+      assert.notEqual(restored1AssetId, 'asset_collision_media', 'Mídia colidente com bytes diferentes deve ser remapeada');
+      assert.equal(restored2AssetId, 'asset_unique_second');
+
+      assert.equal(assetMap.get(existingAssetId), PNG_RED, 'Bytes da mídia existente NÃO podem ser sobrescritos');
+      assert.equal(assetMap.get(restored1AssetId), PNG_BLUE, 'Bytes da mídia restaurada 1 devem estar intactos');
+      assert.equal(assetMap.get(restored2AssetId), PNG_GREEN, 'Bytes da mídia restaurada 2 devem estar intactos');
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B6 — Real App UI: Offline reload via Service Worker + edit + local save + export
+  // -------------------------------------------------------------------------
+  it('B6 — App real offline: recarregar offline via Service Worker, editar, salvar localmente, exportar JSON e persistir após novo reload offline', async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      acceptDownloads: true,
+      serviceWorkers: 'allow',
+    });
+    const page = await context.newPage();
+
+    try {
+      // 1. First load online to install & activate Service Worker
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      const swReady = await page.evaluate(async () => {
+        if (!('serviceWorker' in navigator)) return { supported: false };
+        const reg = await navigator.serviceWorker.ready;
+        return {
+          supported: true,
+          activeState: reg.active?.state || null,
+          hasController: Boolean(navigator.serviceWorker.controller),
+        };
+      });
+      assert.equal(swReady.supported, true, 'Service Worker deve ser suportado');
+      assert.equal(swReady.activeState, 'activated', 'Service Worker deve estar ativo');
+
+      // Reload once online if SW didn't control the very first navigation yet
+      if (!swReady.hasController) {
+        await page.reload({ waitUntil: 'load' });
+        await waitForAppBoot(page);
+      }
+      const hasController = await page.evaluate(() => Boolean(navigator.serviceWorker.controller));
+      assert.equal(hasController, true, 'Página deve estar controlada pelo Service Worker antes de ficar offline');
+
+      // 2. Switch browser context completely OFFLINE and reload!
+      await context.setOffline(true);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitForAppBoot(page);
+
+      // Verify offline banner is visible
+      await page.waitForFunction(
+        () => document.body.innerText.includes('Modo Offline'),
+        { timeout: 10000 }
+      );
+
+      // 3. Edit offline: add a new story and rename it
+      await page.locator('button[title="Adicionar novo Story à sequência"]').click();
+      await page.locator('button[title="Renomear Story"]').click();
+      const renameInput = page.locator('header form input');
+      await renameInput.fill('Criado Offline');
+      await renameInput.press('Enter');
+
+      // Wait for local save confirmation ("Salvo")
+      await page.waitForTimeout(800);
+      await page.waitForFunction(
+        () => {
+          const t = document.querySelector('header')?.innerText || '';
+          return t.includes('Criado Offline') && t.includes('Salvo');
+        },
+        { timeout: 10000 }
+      );
+
+      // 4. Export project JSON while OFFLINE and verify downloaded file
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      const [download] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar Projeto Atual' }).click(),
+      ]);
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-off-'));
+      tmpDirs.push(tmpDir);
+      const offJsonPath = path.join(tmpDir, download.suggestedFilename() || 'offline-export.json');
+      await download.saveAs(offJsonPath);
+
+      const exportedOffline = JSON.parse(fs.readFileSync(offJsonPath, 'utf-8'));
+      assert.ok(
+        exportedOffline.project.stories.some((s) => s.name === 'Criado Offline'),
+        'Exportação offline deve incluir o story recém-criado'
+      );
+
+      // 5. Reload AGAIN while STILL OFFLINE and confirm persistence
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitForAppBoot(page);
+      const headerAfterOfflineReload = await page.locator('header').innerText();
+      assert.match(headerAfterOfflineReload, /Criado Offline/, 'Edição feita offline deve persistir após recarregar offline');
+    } finally {
+      await context.close();
+    }
+  });
+});

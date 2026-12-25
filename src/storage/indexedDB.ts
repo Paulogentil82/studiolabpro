@@ -28,9 +28,30 @@ export const LS_KEYS = {
   projects: 'sl_v3_projects',
   stickers: 'sl_v3_stickers',
   templates: 'sl_v3_templates',
+  revision: 'sl_v3_rev',
+  tombstones: 'sl_v3_tombstones',
 } as const;
 
-export interface WorkspacePayload {
+/**
+ * Storage consistency & reconciliation contract:
+ * - Primary source of truth: IndexedDB (`StoryLabStudioDB_v3`).
+ * - Fallback store (when IndexedDB fails): `localStorage` (`sl_v3_*`), only for JSON metadata
+ *   (workspace, projects, stickers, templates) — binary assets never silently degrade to localStorage.
+ * - Versioning: every write stamps a strictly monotonic `_storageRev` integer (persisted in
+ *   `sl_v3_rev` and tracked in memory). Legacy records without `_storageRev` are compared via
+ *   `(updatedAt ?? createdAt ?? 0) * 1000`.
+ * - Read & Reconciliation: `loadWorkspaceDB`, `loadAllProjectsDB`, `loadAllStickersDB`, and
+ *   `loadAllTemplatesDB` ALWAYS read BOTH IndexedDB and `localStorage` (plus deletion tombstones),
+ *   pick the highest `_storageRev` per key/id, and reconcile newer `localStorage` entries back into
+ *   IndexedDB once IndexedDB is reachable again.
+ * - Write guarantee: `save*DB` only returns `{ ok: true }` after IndexedDB commits OR after
+ *   `localStorage` write + immediate readback verification confirms the exact `_storageRev` is readable.
+ */
+export interface VersionedStorageMeta {
+  _storageRev?: number;
+}
+
+export interface WorkspacePayload extends VersionedStorageMeta {
   key: 'main';
   activeProjectId?: string;
   canvasFormat?: CanvasFormatId;
@@ -44,11 +65,27 @@ export interface WorkspacePayload {
   updatedAt: number;
 }
 
+type VersionedProjectRecord = ProjectRecord & VersionedStorageMeta;
+type VersionedSavedSticker = SavedSticker & VersionedStorageMeta;
+type VersionedUserTemplate = UserTemplate & VersionedStorageMeta;
+
+interface TombstoneStoreMap {
+  projects?: Record<string, number>;
+  stickers?: Record<string, number>;
+  templates?: Record<string, number>;
+}
+
 export interface StorageWriteResult {
   ok: boolean;
   storage?: 'indexeddb' | 'localstorage';
   error?: string;
   quotaExceeded?: boolean;
+  revision?: number;
+  fallbackUsed?: boolean;
+  /** True only when rollback was confirmed (IndexedDB tx.onabort or before tx opened). */
+  rolledBack?: boolean;
+  /** True when atomic IndexedDB transaction guaranteed rollback; false for best-effort localStorage. */
+  atomicRollback?: boolean;
 }
 
 export interface AtomicRestoreBatch {
@@ -76,12 +113,16 @@ export class StoragePersistenceError extends Error {
   }
 }
 
-export function classifyStorageError(err: unknown, fallbackMessage = 'Falha ao gravar no armazenamento local.'): {
+export function classifyStorageError(
+  err: unknown,
+  fallbackMessage = 'Falha ao gravar no armazenamento local.'
+): {
   error: string;
   quotaExceeded: boolean;
 } {
   if (!err) return { error: fallbackMessage, quotaExceeded: false };
-  const name = typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name || '') : '';
+  const name =
+    typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name || '') : '';
   const msg =
     typeof err === 'string'
       ? err
@@ -133,10 +174,111 @@ function getLocalStorageGlobal(): Storage | null {
   return null;
 }
 
+// ==================== MONOTONIC REVISION HELPERS ====================
+let lastMemRevision = 0;
+
+export function nextStorageRevision(): number {
+  let storedRev = 0;
+  const ls = getLocalStorageGlobal();
+  if (ls) {
+    try {
+      const raw = ls.getItem(LS_KEYS.revision);
+      const parsed = raw ? Number(raw) : 0;
+      if (Number.isFinite(parsed) && parsed > 0) storedRev = parsed;
+    } catch {
+      // ignore
+    }
+  }
+  const nowBase = Date.now() * 1000;
+  const next = Math.max(nowBase, lastMemRevision + 1, storedRev + 1);
+  lastMemRevision = next;
+  if (ls) {
+    try {
+      ls.setItem(LS_KEYS.revision, String(next));
+    } catch {
+      // best-effort revision persistence
+    }
+  }
+  return next;
+}
+
+export function getRecordVersion(rec?: { _storageRev?: number; updatedAt?: number; createdAt?: number } | null): number {
+  if (!rec) return -1;
+  if (typeof rec._storageRev === 'number' && Number.isFinite(rec._storageRev)) {
+    return rec._storageRev;
+  }
+  const ts =
+    typeof rec.updatedAt === 'number'
+      ? rec.updatedAt
+      : typeof rec.createdAt === 'number'
+      ? rec.createdAt
+      : 0;
+  return ts * 1000;
+}
+
+function readTombstones(): TombstoneStoreMap {
+  return readLocalStorageJson<TombstoneStoreMap>(LS_KEYS.tombstones) || {};
+}
+
+function writeTombstones(map: TombstoneStoreMap): StorageWriteResult {
+  const ls = getLocalStorageGlobal();
+  if (!ls) return { ok: false, error: 'localStorage indisponível.' };
+  const hasAny =
+    Object.keys(map.projects || {}).length > 0 ||
+    Object.keys(map.stickers || {}).length > 0 ||
+    Object.keys(map.templates || {}).length > 0;
+  if (!hasAny) {
+    try {
+      ls.removeItem(LS_KEYS.tombstones);
+      return { ok: true, storage: 'localstorage' };
+    } catch (err) {
+      return { ok: false, ...classifyStorageError(err, 'Falha ao limpar tombstones.') };
+    }
+  }
+  return writeLocalStorageJson(LS_KEYS.tombstones, map);
+}
+
+function clearTombstoneBestEffort(bucket: keyof TombstoneStoreMap, id: string): void {
+  const map = readTombstones();
+  if (map[bucket] && Object.prototype.hasOwnProperty.call(map[bucket], id)) {
+    delete map[bucket]![id];
+    writeTombstones(map);
+  }
+}
+
+function removeFromLocalStorageListBestEffort<T extends { id: string }>(lsKey: string, id: string): void {
+  const ls = getLocalStorageGlobal();
+  if (!ls) return;
+  const list = readLocalStorageJson<T[]>(lsKey);
+  if (!list || list.length === 0) return;
+  const filtered = list.filter((item) => item.id !== id);
+  try {
+    if (filtered.length === 0) {
+      ls.removeItem(lsKey);
+    } else {
+      ls.setItem(lsKey, JSON.stringify(filtered));
+    }
+  } catch {
+    // best-effort cleanup
+  }
+}
+
+function removeLocalStorageKeyBestEffort(lsKey: string): void {
+  const ls = getLocalStorageGlobal();
+  if (!ls) return;
+  try {
+    ls.removeItem(lsKey);
+  } catch {
+    // best-effort cleanup
+  }
+}
+
+// ==================== DATABASE CONNECTION ====================
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 export function resetStudioDBConnectionForTests(): void {
   dbPromise = null;
+  lastMemRevision = 0;
 }
 
 export function openStudioDB(): Promise<IDBDatabase | null> {
@@ -197,28 +339,42 @@ async function putRecord<T>(storeName: string, value: T): Promise<StorageWriteRe
   }
   return new Promise((resolve) => {
     let settled = false;
+    let tx: IDBTransaction | null = null;
+    let capturedError: unknown = null;
     const finish = (res: StorageWriteResult) => {
       if (settled) return;
       settled = true;
       resolve(res);
     };
     try {
-      const tx = db.transaction(storeName, 'readwrite');
-      const req = tx.objectStore(storeName).put(value);
-      req.onerror = () => {
-        const info = classifyStorageError(req.error || tx.error, `Falha ao gravar em ${storeName}.`);
-        finish({ ok: false, ...info });
-      };
+      tx = db.transaction(storeName, 'readwrite');
       tx.oncomplete = () => finish({ ok: true, storage: 'indexeddb' });
       tx.onerror = () => {
-        const info = classifyStorageError(tx.error || req.error, `Falha na transação de ${storeName}.`);
+        if (!capturedError) capturedError = tx?.error;
+        const info = classifyStorageError(capturedError, `Falha na transação de ${storeName}.`);
         finish({ ok: false, ...info });
       };
       tx.onabort = () => {
-        const info = classifyStorageError(tx.error || req.error, `Transação abortada em ${storeName}.`);
-        finish({ ok: false, ...info });
+        const info = classifyStorageError(
+          capturedError || tx?.error,
+          `Transação abortada em ${storeName}.`
+        );
+        finish({ ok: false, ...info, rolledBack: true, atomicRollback: true });
+      };
+      const req = tx.objectStore(storeName).put(value);
+      req.onerror = () => {
+        if (!capturedError) capturedError = req.error || tx?.error;
       };
     } catch (err) {
+      capturedError = err;
+      if (tx) {
+        try {
+          tx.abort();
+          return;
+        } catch {
+          // fall through
+        }
+      }
       const info = classifyStorageError(err, `Erro ao iniciar gravação em ${storeName}.`);
       finish({ ok: false, ...info });
     }
@@ -266,28 +422,44 @@ async function deleteRecord(storeName: string, key: string): Promise<StorageWrit
   }
   return new Promise((resolve) => {
     let settled = false;
+    let tx: IDBTransaction | null = null;
+    let capturedError: unknown = null;
     const finish = (res: StorageWriteResult) => {
       if (settled) return;
       settled = true;
       resolve(res);
     };
     try {
-      const tx = db.transaction(storeName, 'readwrite');
-      const req = tx.objectStore(storeName).delete(key);
-      req.onerror = () => {
-        const info = classifyStorageError(req.error || tx.error, `Falha ao excluir de ${storeName}.`);
-        finish({ ok: false, ...info });
-      };
+      tx = db.transaction(storeName, 'readwrite');
       tx.oncomplete = () => finish({ ok: true, storage: 'indexeddb' });
       tx.onerror = () => {
-        const info = classifyStorageError(tx.error || req.error, `Falha na transação de exclusão em ${storeName}.`);
+        const info = classifyStorageError(
+          capturedError || tx?.error,
+          `Falha na transação de exclusão em ${storeName}.`
+        );
         finish({ ok: false, ...info });
       };
       tx.onabort = () => {
-        const info = classifyStorageError(tx.error || req.error, `Transação de exclusão abortada em ${storeName}.`);
-        finish({ ok: false, ...info });
+        const info = classifyStorageError(
+          capturedError || tx?.error,
+          `Transação de exclusão abortada em ${storeName}.`
+        );
+        finish({ ok: false, ...info, rolledBack: true, atomicRollback: true });
+      };
+      const req = tx.objectStore(storeName).delete(key);
+      req.onerror = () => {
+        if (!capturedError) capturedError = req.error || tx?.error;
       };
     } catch (err) {
+      capturedError = err;
+      if (tx) {
+        try {
+          tx.abort();
+          return;
+        } catch {
+          // fall through
+        }
+      }
       const info = classifyStorageError(err, `Erro ao excluir registro em ${storeName}.`);
       finish({ ok: false, ...info });
     }
@@ -432,7 +604,6 @@ class StudioAssetStore {
       return this.warmImage(assetId, dataUrl);
     }
 
-    // Attempt lazy fetch from IDB if not yet hydrated
     if (!this.loading.has(assetId)) {
       this.loading.add(assetId);
       getRecord<AssetRecord>(STORES.assets, assetId).then((rec) => {
@@ -523,7 +694,7 @@ function writeLocalStorageJson(key: string, value: unknown): StorageWriteResult 
   }
   try {
     ls.setItem(key, JSON.stringify(value));
-    return { ok: true, storage: 'localstorage' };
+    return { ok: true, storage: 'localstorage', fallbackUsed: true };
   } catch (err) {
     const info = classifyStorageError(err, 'Falha ao gravar no localStorage.');
     return { ok: false, ...info };
@@ -541,151 +712,351 @@ function readLocalStorageJson<T>(key: string): T | null {
   }
 }
 
-// ==================== WORKSPACE / STICKERS / TEMPLATES / PROJECTS PERSISTENCE ====================
+// ==================== VERSIONED WORKSPACE / COLLECTION RECONCILIATION ====================
 export async function saveWorkspaceDB(payload: WorkspacePayload): Promise<StorageWriteResult> {
-  const idbRes = await putRecord(STORES.workspace, payload);
-  if (idbRes.ok) return idbRes;
-  const lsRes = writeLocalStorageJson(LS_KEYS.workspace, payload);
-  if (lsRes.ok) return lsRes;
+  const rev = nextStorageRevision();
+  const stamped: WorkspacePayload = {
+    ...payload,
+    updatedAt: payload.updatedAt || Date.now(),
+    _storageRev: rev,
+  };
+
+  const idbRes = await putRecord(STORES.workspace, stamped);
+  if (idbRes.ok) {
+    // IndexedDB accepted the latest revision; prune any older fallback copy
+    removeLocalStorageKeyBestEffort(LS_KEYS.workspace);
+    return { ok: true, storage: 'indexeddb', revision: rev };
+  }
+
+  // Fallback to localStorage and verify readback so we never falsely report "saved"
+  const lsRes = writeLocalStorageJson(LS_KEYS.workspace, stamped);
+  if (lsRes.ok) {
+    const verified = readLocalStorageJson<WorkspacePayload>(LS_KEYS.workspace);
+    if (verified && verified._storageRev === rev) {
+      return { ok: true, storage: 'localstorage', revision: rev, fallbackUsed: true };
+    }
+    return {
+      ok: false,
+      error: 'A gravação no fallback localStorage não pôde ser confirmada na leitura de verificação.',
+    };
+  }
+
   return {
     ok: false,
     quotaExceeded: Boolean(idbRes.quotaExceeded || lsRes.quotaExceeded),
-    error: idbRes.quotaExceeded || lsRes.quotaExceeded
-      ? 'Espaço de armazenamento esgotado (cota excedida) ao salvar workspace.'
-      : idbRes.error || lsRes.error || 'Falha ao salvar workspace.',
+    error:
+      idbRes.quotaExceeded || lsRes.quotaExceeded
+        ? 'Espaço de armazenamento esgotado (cota excedida) ao salvar workspace.'
+        : idbRes.error || lsRes.error || 'Falha ao salvar workspace.',
   };
 }
 
 export async function loadWorkspaceDB(): Promise<WorkspacePayload | null> {
-  const rec = await getRecord<WorkspacePayload>(STORES.workspace, 'main');
-  if (rec) return rec;
-  return readLocalStorageJson<WorkspacePayload>(LS_KEYS.workspace);
+  const [idbRec, lsRec] = await Promise.all([
+    getRecord<WorkspacePayload>(STORES.workspace, 'main'),
+    Promise.resolve(readLocalStorageJson<WorkspacePayload>(LS_KEYS.workspace)),
+  ]);
+
+  if (!idbRec && !lsRec) return null;
+
+  const idbVer = getRecordVersion(idbRec);
+  const lsVer = getRecordVersion(lsRec);
+
+  if (lsRec && lsVer > idbVer) {
+    // localStorage has a newer fallback write — reconcile back into IndexedDB if now available
+    const reconcileRes = await putRecord(STORES.workspace, lsRec);
+    if (reconcileRes.ok) {
+      removeLocalStorageKeyBestEffort(LS_KEYS.workspace);
+    }
+    return lsRec;
+  }
+
+  if (idbRec && lsRec && idbVer >= lsVer) {
+    // IndexedDB is equal or newer — clean up stale fallback copy
+    removeLocalStorageKeyBestEffort(LS_KEYS.workspace);
+  }
+
+  return idbRec || lsRec;
+}
+
+async function saveCollectionRecordDB<T extends { id: string; updatedAt?: number; createdAt?: number } & VersionedStorageMeta>(
+  storeName: typeof STORES.projects | typeof STORES.stickers | typeof STORES.templates,
+  lsKey: string,
+  tombstoneBucket: keyof TombstoneStoreMap,
+  record: T,
+  label: string
+): Promise<StorageWriteResult> {
+  const rev = nextStorageRevision();
+  const stamped: T = { ...record, _storageRev: rev };
+
+  const idbRes = await putRecord(storeName, stamped);
+  if (idbRes.ok) {
+    removeFromLocalStorageListBestEffort<T>(lsKey, stamped.id);
+    clearTombstoneBestEffort(tombstoneBucket, stamped.id);
+    return { ok: true, storage: 'indexeddb', revision: rev };
+  }
+
+  // Fallback to localStorage: merge into existing fallback list and verify readback!
+  const existingLs = readLocalStorageJson<T[]>(lsKey) || [];
+  const mergedLs = [stamped, ...existingLs.filter((item) => item.id !== stamped.id)];
+  const lsRes = writeLocalStorageJson(lsKey, mergedLs);
+  if (lsRes.ok) {
+    clearTombstoneBestEffort(tombstoneBucket, stamped.id);
+    const verifiedList = readLocalStorageJson<T[]>(lsKey) || [];
+    const verified = verifiedList.find((item) => item.id === stamped.id);
+    if (verified && verified._storageRev === rev) {
+      return { ok: true, storage: 'localstorage', revision: rev, fallbackUsed: true };
+    }
+    return {
+      ok: false,
+      error: `A gravação de ${label} no fallback localStorage não pôde ser confirmada na verificação.`,
+    };
+  }
+
+  return {
+    ok: false,
+    quotaExceeded: Boolean(idbRes.quotaExceeded || lsRes.quotaExceeded),
+    error:
+      idbRes.quotaExceeded || lsRes.quotaExceeded
+        ? `Espaço de armazenamento esgotado (cota excedida) ao salvar ${label}.`
+        : idbRes.error || lsRes.error || `Falha ao salvar ${label}.`,
+  };
+}
+
+async function deleteCollectionRecordDB<T extends { id: string }>(
+  storeName: typeof STORES.projects | typeof STORES.stickers | typeof STORES.templates,
+  lsKey: string,
+  tombstoneBucket: keyof TombstoneStoreMap,
+  id: string
+): Promise<StorageWriteResult> {
+  const rev = nextStorageRevision();
+  const idbRes = await deleteRecord(storeName, id);
+  if (idbRes.ok) {
+    removeFromLocalStorageListBestEffort<T>(lsKey, id);
+    clearTombstoneBestEffort(tombstoneBucket, id);
+    return { ok: true, storage: 'indexeddb', revision: rev };
+  }
+
+  // Fallback deletion: remove from localStorage list AND record a tombstone so stale IDB data won't resurrect it
+  const existingLs = readLocalStorageJson<T[]>(lsKey) || [];
+  const nextLs = existingLs.filter((item) => item.id !== id);
+  const lsWriteRes =
+    nextLs.length === 0
+      ? (removeLocalStorageKeyBestEffort(lsKey), { ok: true as const, storage: 'localstorage' as const })
+      : writeLocalStorageJson(lsKey, nextLs);
+
+  const tombstones = readTombstones();
+  tombstones[tombstoneBucket] = { ...(tombstones[tombstoneBucket] || {}), [id]: rev };
+  const tombRes = writeTombstones(tombstones);
+
+  if (lsWriteRes.ok && tombRes.ok) {
+    const checkTomb = readTombstones()[tombstoneBucket]?.[id];
+    if (checkTomb === rev) {
+      return { ok: true, storage: 'localstorage', revision: rev, fallbackUsed: true };
+    }
+  }
+
+  return {
+    ok: false,
+    quotaExceeded: Boolean(idbRes.quotaExceeded || tombRes.quotaExceeded),
+    error: idbRes.error || tombRes.error || 'Falha ao excluir registro do armazenamento local.',
+  };
+}
+
+async function loadReconciledCollectionDB<
+  T extends { id: string; updatedAt?: number; createdAt?: number } & VersionedStorageMeta
+>(
+  storeName: typeof STORES.projects | typeof STORES.stickers | typeof STORES.templates,
+  lsKey: string,
+  tombstoneBucket: keyof TombstoneStoreMap,
+  sortFn: (a: T, b: T) => number
+): Promise<T[]> {
+  const [idbItems, lsItems] = await Promise.all([
+    getAllRecords<T>(storeName),
+    Promise.resolve(readLocalStorageJson<T[]>(lsKey) || []),
+  ]);
+  const tombstones = readTombstones();
+  const bucketTombstones = tombstones[tombstoneBucket] || {};
+
+  const merged = new Map<string, T>();
+  const idbVersions = new Map<string, number>();
+
+  for (const item of idbItems) {
+    merged.set(item.id, item);
+    idbVersions.set(item.id, getRecordVersion(item));
+  }
+
+  const lsWinners: T[] = [];
+  const staleLsIds: string[] = [];
+
+  for (const lsItem of lsItems) {
+    const lsVer = getRecordVersion(lsItem);
+    const idbVer = idbVersions.has(lsItem.id) ? idbVersions.get(lsItem.id)! : -1;
+    if (lsVer > idbVer) {
+      merged.set(lsItem.id, lsItem);
+      lsWinners.push(lsItem);
+    } else {
+      staleLsIds.push(lsItem.id);
+    }
+  }
+
+  // Apply deletion tombstones that are newer than the latest surviving record
+  const pendingDeletes: string[] = [];
+  for (const [delId, delRev] of Object.entries(bucketTombstones)) {
+    const current = merged.get(delId);
+    if (!current || delRev >= getRecordVersion(current)) {
+      merged.delete(delId);
+      pendingDeletes.push(delId);
+    }
+  }
+
+  // Reconcile localStorage winners back into IndexedDB (when IndexedDB is reachable)
+  if (lsWinners.length > 0 || staleLsIds.length > 0) {
+    const reconciledIds = new Set<string>(staleLsIds);
+    for (const winner of lsWinners) {
+      // Only reconcile if not deleted by a newer tombstone
+      if (!merged.has(winner.id)) {
+        reconciledIds.add(winner.id);
+        continue;
+      }
+      const res = await putRecord(storeName, winner);
+      if (res.ok) {
+        reconciledIds.add(winner.id);
+      }
+    }
+    if (reconciledIds.size > 0) {
+      const remainingLs = lsItems.filter((item) => !reconciledIds.has(item.id));
+      if (remainingLs.length === 0) {
+        removeLocalStorageKeyBestEffort(lsKey);
+      } else {
+        writeLocalStorageJson(lsKey, remainingLs);
+      }
+    }
+  }
+
+  // Reconcile pending tombstones into IndexedDB
+  if (pendingDeletes.length > 0) {
+    let tombChanged = false;
+    for (const delId of pendingDeletes) {
+      const res = await deleteRecord(storeName, delId);
+      if (res.ok && tombstones[tombstoneBucket]) {
+        delete tombstones[tombstoneBucket]![delId];
+        tombChanged = true;
+      }
+    }
+    if (tombChanged) {
+      writeTombstones(tombstones);
+    }
+  }
+
+  return Array.from(merged.values()).sort(sortFn);
 }
 
 export async function saveStickerDB(sticker: SavedSticker): Promise<StorageWriteResult> {
-  const idbRes = await putRecord(STORES.stickers, sticker);
-  if (idbRes.ok) return idbRes;
-  const existing = readLocalStorageJson<SavedSticker[]>(LS_KEYS.stickers) || [];
-  const merged = [sticker, ...existing.filter((s) => s.id !== sticker.id)];
-  const lsRes = writeLocalStorageJson(LS_KEYS.stickers, merged);
-  if (lsRes.ok) return lsRes;
-  return {
-    ok: false,
-    quotaExceeded: Boolean(idbRes.quotaExceeded || lsRes.quotaExceeded),
-    error: idbRes.error || lsRes.error || 'Falha ao salvar figurinha.',
-  };
+  return saveCollectionRecordDB<VersionedSavedSticker>(
+    STORES.stickers,
+    LS_KEYS.stickers,
+    'stickers',
+    sticker,
+    'figurinha'
+  );
 }
 
 export async function deleteStickerDB(id: string): Promise<StorageWriteResult> {
-  const idbRes = await deleteRecord(STORES.stickers, id);
-  if (idbRes.ok) return idbRes;
-  const existing = readLocalStorageJson<SavedSticker[]>(LS_KEYS.stickers) || [];
-  return writeLocalStorageJson(
-    LS_KEYS.stickers,
-    existing.filter((s) => s.id !== id)
-  );
+  return deleteCollectionRecordDB<SavedSticker>(STORES.stickers, LS_KEYS.stickers, 'stickers', id);
 }
 
 export async function loadAllStickersDB(): Promise<SavedSticker[]> {
-  const items = await getAllRecords<SavedSticker>(STORES.stickers);
-  if (items.length > 0) {
-    return items.sort((a, b) => b.createdAt - a.createdAt);
-  }
-  const lsItems = readLocalStorageJson<SavedSticker[]>(LS_KEYS.stickers);
-  return lsItems ? lsItems.sort((a, b) => b.createdAt - a.createdAt) : [];
+  return loadReconciledCollectionDB<VersionedSavedSticker>(
+    STORES.stickers,
+    LS_KEYS.stickers,
+    'stickers',
+    (a, b) => b.createdAt - a.createdAt
+  );
 }
 
 export async function saveTemplateDB(tpl: UserTemplate): Promise<StorageWriteResult> {
-  const idbRes = await putRecord(STORES.templates, tpl);
-  if (idbRes.ok) return idbRes;
-  const existing = readLocalStorageJson<UserTemplate[]>(LS_KEYS.templates) || [];
-  const merged = [tpl, ...existing.filter((t) => t.id !== tpl.id)];
-  const lsRes = writeLocalStorageJson(LS_KEYS.templates, merged);
-  if (lsRes.ok) return lsRes;
-  return {
-    ok: false,
-    quotaExceeded: Boolean(idbRes.quotaExceeded || lsRes.quotaExceeded),
-    error: idbRes.error || lsRes.error || 'Falha ao salvar template.',
-  };
+  return saveCollectionRecordDB<VersionedUserTemplate>(
+    STORES.templates,
+    LS_KEYS.templates,
+    'templates',
+    tpl,
+    'template'
+  );
 }
 
 export async function deleteTemplateDB(id: string): Promise<StorageWriteResult> {
-  const idbRes = await deleteRecord(STORES.templates, id);
-  if (idbRes.ok) return idbRes;
-  const existing = readLocalStorageJson<UserTemplate[]>(LS_KEYS.templates) || [];
-  return writeLocalStorageJson(
-    LS_KEYS.templates,
-    existing.filter((t) => t.id !== id)
-  );
+  return deleteCollectionRecordDB<UserTemplate>(STORES.templates, LS_KEYS.templates, 'templates', id);
 }
 
 export async function loadAllTemplatesDB(): Promise<UserTemplate[]> {
-  const items = await getAllRecords<UserTemplate>(STORES.templates);
-  if (items.length > 0) {
-    return items.sort((a, b) => b.createdAt - a.createdAt);
-  }
-  const lsItems = readLocalStorageJson<UserTemplate[]>(LS_KEYS.templates);
-  return lsItems ? lsItems.sort((a, b) => b.createdAt - a.createdAt) : [];
-}
-
-export async function saveProjectDB(project: ProjectRecord): Promise<StorageWriteResult> {
-  const idbRes = await putRecord(STORES.projects, project);
-  if (idbRes.ok) return idbRes;
-  const existing = readLocalStorageJson<ProjectRecord[]>(LS_KEYS.projects) || [];
-  const merged = [project, ...existing.filter((p) => p.id !== project.id)];
-  const lsRes = writeLocalStorageJson(LS_KEYS.projects, merged);
-  if (lsRes.ok) return lsRes;
-  return {
-    ok: false,
-    quotaExceeded: Boolean(idbRes.quotaExceeded || lsRes.quotaExceeded),
-    error: idbRes.quotaExceeded || lsRes.quotaExceeded
-      ? 'Espaço de armazenamento esgotado (cota excedida) ao salvar projeto.'
-      : idbRes.error || lsRes.error || 'Falha ao salvar projeto.',
-  };
-}
-
-export async function deleteProjectDB(id: string): Promise<StorageWriteResult> {
-  const idbRes = await deleteRecord(STORES.projects, id);
-  if (idbRes.ok) return idbRes;
-  const existing = readLocalStorageJson<ProjectRecord[]>(LS_KEYS.projects) || [];
-  return writeLocalStorageJson(
-    LS_KEYS.projects,
-    existing.filter((p) => p.id !== id)
+  return loadReconciledCollectionDB<VersionedUserTemplate>(
+    STORES.templates,
+    LS_KEYS.templates,
+    'templates',
+    (a, b) => b.createdAt - a.createdAt
   );
 }
 
+export async function saveProjectDB(project: ProjectRecord): Promise<StorageWriteResult> {
+  return saveCollectionRecordDB<VersionedProjectRecord>(
+    STORES.projects,
+    LS_KEYS.projects,
+    'projects',
+    project,
+    'projeto'
+  );
+}
+
+export async function deleteProjectDB(id: string): Promise<StorageWriteResult> {
+  return deleteCollectionRecordDB<ProjectRecord>(STORES.projects, LS_KEYS.projects, 'projects', id);
+}
+
 export async function loadAllProjectsDB(): Promise<ProjectRecord[]> {
-  const items = await getAllRecords<ProjectRecord>(STORES.projects);
-  if (items.length > 0) {
-    return items.sort((a, b) => b.updatedAt - a.updatedAt);
-  }
-  const lsItems = readLocalStorageJson<ProjectRecord[]>(LS_KEYS.projects);
-  return lsItems ? lsItems.sort((a, b) => b.updatedAt - a.updatedAt) : [];
+  return loadReconciledCollectionDB<VersionedProjectRecord>(
+    STORES.projects,
+    LS_KEYS.projects,
+    'projects',
+    (a, b) => b.updatedAt - a.updatedAt
+  );
 }
 
 // ==================== ATOMIC MULTI-STORE RESTORE TRANSACTION ====================
 /**
  * Persists assets, projects, stickers, templates, and optional workspace atomically
  * in a single IndexedDB readwrite transaction across all 5 stores.
- * If ANY write fails (error, quota exceeded, or abort), IndexedDB rolls back the
- * entire transaction so zero partial records are committed.
+ *
+ * Synchronous exceptions after queuing operations explicitly abort the open transaction
+ * and AWAIT the definitive `tx.onabort` / `tx.oncomplete` outcome before resolving.
+ * Never claims rollback succeeded unless `tx.onabort` confirms it (or tx never opened).
+ *
+ * When IndexedDB is unavailable and fallback uses localStorage, rollback is explicitly
+ * marked as best-effort (`atomicRollback: false`) because localStorage has no transactions.
  */
 export async function commitAtomicBackupRestoreDB(
   batch: AtomicRestoreBatch,
   options?: AtomicRestoreOptions
 ): Promise<StorageWriteResult> {
+  const rev = nextStorageRevision();
   const db = await openStudioDB();
+
   if (!db) {
-    // If IndexedDB is unavailable and the backup includes binary assets, do not drop them silently
     if (batch.assets.length > 0) {
       return {
         ok: false,
+        rolledBack: true,
+        atomicRollback: true,
         error: 'IndexedDB indisponível: não é possível gravar as mídias do backup com segurança.',
       };
     }
     const ls = getLocalStorageGlobal();
     if (!ls) {
-      return { ok: false, error: 'Nenhum armazenamento local disponível para restaurar o backup.' };
+      return {
+        ok: false,
+        rolledBack: true,
+        atomicRollback: true,
+        error: 'Nenhum armazenamento local disponível para restaurar o backup.',
+      };
     }
     const prevProjects = ls.getItem(LS_KEYS.projects);
     const prevStickers = ls.getItem(LS_KEYS.stickers);
@@ -693,39 +1064,40 @@ export async function commitAtomicBackupRestoreDB(
     const prevWorkspace = ls.getItem(LS_KEYS.workspace);
 
     try {
-      const existingProjects = prevProjects ? (JSON.parse(prevProjects) as ProjectRecord[]) : [];
-      const existingStickers = prevStickers ? (JSON.parse(prevStickers) as SavedSticker[]) : [];
-      const existingTemplates = prevTemplates ? (JSON.parse(prevTemplates) as UserTemplate[]) : [];
+      const existingProjects = prevProjects ? (JSON.parse(prevProjects) as VersionedProjectRecord[]) : [];
+      const existingStickers = prevStickers ? (JSON.parse(prevStickers) as VersionedSavedSticker[]) : [];
+      const existingTemplates = prevTemplates ? (JSON.parse(prevTemplates) as VersionedUserTemplate[]) : [];
 
       const projMap = new Map(existingProjects.map((p) => [p.id, p]));
       batch.projects.forEach((p, idx) => {
         options?.onBeforeRecordWrite?.(STORES.projects, idx, p);
-        projMap.set(p.id, p);
+        projMap.set(p.id, { ...p, _storageRev: rev });
       });
       ls.setItem(LS_KEYS.projects, JSON.stringify(Array.from(projMap.values())));
 
       const stkMap = new Map(existingStickers.map((s) => [s.id, s]));
       batch.stickers.forEach((s, idx) => {
         options?.onBeforeRecordWrite?.(STORES.stickers, idx, s);
-        stkMap.set(s.id, s);
+        stkMap.set(s.id, { ...s, _storageRev: rev });
       });
       ls.setItem(LS_KEYS.stickers, JSON.stringify(Array.from(stkMap.values())));
 
       const tplMap = new Map(existingTemplates.map((t) => [t.id, t]));
       batch.templates.forEach((t, idx) => {
         options?.onBeforeRecordWrite?.(STORES.templates, idx, t);
-        tplMap.set(t.id, t);
+        tplMap.set(t.id, { ...t, _storageRev: rev });
       });
       ls.setItem(LS_KEYS.templates, JSON.stringify(Array.from(tplMap.values())));
 
       if (batch.workspace) {
-        options?.onBeforeRecordWrite?.(STORES.workspace, 0, batch.workspace);
-        ls.setItem(LS_KEYS.workspace, JSON.stringify(batch.workspace));
+        const wsStamped: WorkspacePayload = { ...batch.workspace, _storageRev: rev };
+        options?.onBeforeRecordWrite?.(STORES.workspace, 0, wsStamped);
+        ls.setItem(LS_KEYS.workspace, JSON.stringify(wsStamped));
       }
 
-      return { ok: true, storage: 'localstorage' };
+      return { ok: true, storage: 'localstorage', revision: rev, fallbackUsed: true };
     } catch (err) {
-      // Roll back localStorage to pre-restore snapshot
+      let bestEffortRestored = true;
       try {
         if (prevProjects === null) ls.removeItem(LS_KEYS.projects);
         else ls.setItem(LS_KEYS.projects, prevProjects);
@@ -736,10 +1108,21 @@ export async function commitAtomicBackupRestoreDB(
         if (prevWorkspace === null) ls.removeItem(LS_KEYS.workspace);
         else ls.setItem(LS_KEYS.workspace, prevWorkspace);
       } catch {
-        // Best-effort rollback
+        bestEffortRestored = false;
       }
-      const info = classifyStorageError(err, 'Falha ao gravar backup no armazenamento local.');
-      return { ok: false, ...info };
+      const info = classifyStorageError(
+        err,
+        bestEffortRestored
+          ? 'Falha ao gravar backup no localStorage. Foi executada reversão de melhor esforço (localStorage não garante rollback atômico).'
+          : 'Falha ao gravar backup no localStorage e a reversão de melhor esforço também falhou.'
+      );
+      return {
+        ok: false,
+        ...info,
+        rolledBack: bestEffortRestored,
+        atomicRollback: false,
+        fallbackUsed: true,
+      };
     }
   }
 
@@ -753,7 +1136,10 @@ export async function commitAtomicBackupRestoreDB(
 
   return new Promise((resolve) => {
     let settled = false;
+    let tx: IDBTransaction | null = null;
     let capturedError: unknown = null;
+    let abortRequested = false;
+
     const finish = (res: StorageWriteResult) => {
       if (settled) return;
       settled = true;
@@ -761,64 +1147,164 @@ export async function commitAtomicBackupRestoreDB(
     };
 
     try {
-      const tx = db.transaction(storeNames, 'readwrite');
+      tx = db.transaction(storeNames, 'readwrite');
+
+      tx.oncomplete = () => {
+        if (abortRequested || capturedError) {
+          // Transaction committed despite an error/abort request — NEVER claim rollback succeeded!
+          const info = classifyStorageError(
+            capturedError,
+            'Erro durante a restauração; a transação foi confirmada antes do aborto e pode conter dados parciais.'
+          );
+          finish({
+            ok: false,
+            ...info,
+            rolledBack: false,
+            atomicRollback: false,
+          });
+          return;
+        }
+
+        // Hydrate committed assets into in-memory cache ONLY after tx.oncomplete
+        for (const rec of batch.assets) {
+          assetStore.cacheAssetInMemory(rec.id, rec.dataUrl);
+        }
+        // Clean up any older localStorage fallback copies superseded by this authoritative IDB commit
+        if (batch.workspace) removeLocalStorageKeyBestEffort(LS_KEYS.workspace);
+        for (const p of batch.projects) {
+          removeFromLocalStorageListBestEffort<ProjectRecord>(LS_KEYS.projects, p.id);
+          clearTombstoneBestEffort('projects', p.id);
+        }
+        for (const s of batch.stickers) {
+          removeFromLocalStorageListBestEffort<SavedSticker>(LS_KEYS.stickers, s.id);
+          clearTombstoneBestEffort('stickers', s.id);
+        }
+        for (const t of batch.templates) {
+          removeFromLocalStorageListBestEffort<UserTemplate>(LS_KEYS.templates, t.id);
+          clearTombstoneBestEffort('templates', t.id);
+        }
+
+        finish({
+          ok: true,
+          storage: 'indexeddb',
+          revision: rev,
+          rolledBack: false,
+          atomicRollback: true,
+        });
+      };
+
+      tx.onerror = () => {
+        if (!capturedError && tx?.error) capturedError = tx.error;
+        // Wait for tx.onabort to confirm rollback; explicitly request abort if not already requested
+        if (!abortRequested && tx) {
+          abortRequested = true;
+          try {
+            tx.abort();
+          } catch {
+            // Transaction may already be aborting; wait for onabort/oncomplete
+          }
+        }
+      };
+
+      tx.onabort = () => {
+        // IndexedDB definitively aborted and rolled back all queued operations across all 5 stores
+        const info = classifyStorageError(
+          capturedError || tx?.error,
+          'Restauração abortada e revertida atomicamente no IndexedDB.'
+        );
+        finish({
+          ok: false,
+          ...info,
+          rolledBack: true,
+          atomicRollback: true,
+        });
+      };
+
       const assetsStore = tx.objectStore(STORES.assets);
       const projectsStore = tx.objectStore(STORES.projects);
       const stickersStore = tx.objectStore(STORES.stickers);
       const templatesStore = tx.objectStore(STORES.templates);
       const workspaceStore = tx.objectStore(STORES.workspace);
 
-      tx.oncomplete = () => {
-        // Hydrate committed assets into in-memory cache only AFTER transaction commits
-        for (const rec of batch.assets) {
-          assetStore.cacheAssetInMemory(rec.id, rec.dataUrl);
-        }
-        finish({ ok: true, storage: 'indexeddb' });
-      };
-
-      tx.onerror = () => {
-        const info = classifyStorageError(
-          capturedError || tx.error,
-          'Falha na transação de restauração. Alterações revertidas.'
-        );
-        finish({ ok: false, ...info });
-      };
-
-      tx.onabort = () => {
-        const info = classifyStorageError(
-          capturedError || tx.error,
-          'Restauração abortada e revertida atomicamente.'
-        );
-        finish({ ok: false, ...info });
-      };
-
       const safePut = (store: IDBObjectStore, storeName: string, idx: number, value: unknown) => {
         options?.onBeforeRecordWrite?.(storeName, idx, value);
         const req = store.put(value);
         req.onerror = () => {
-          if (!capturedError) capturedError = req.error || tx.error;
-          try {
-            tx.abort();
-          } catch {
-            // already aborting
+          if (!capturedError) capturedError = req.error || tx?.error;
+          if (!abortRequested && tx) {
+            abortRequested = true;
+            try {
+              tx.abort();
+            } catch {
+              // already aborting
+            }
           }
         };
       };
 
+      const stampedProjects: VersionedProjectRecord[] = batch.projects.map((p) => ({
+        ...p,
+        _storageRev: rev,
+      }));
+      const stampedStickers: VersionedSavedSticker[] = batch.stickers.map((s) => ({
+        ...s,
+        _storageRev: rev,
+      }));
+      const stampedTemplates: VersionedUserTemplate[] = batch.templates.map((t) => ({
+        ...t,
+        _storageRev: rev,
+      }));
+      const stampedWorkspace: WorkspacePayload | undefined = batch.workspace
+        ? { ...batch.workspace, _storageRev: rev }
+        : undefined;
+
       batch.assets.forEach((rec, idx) => safePut(assetsStore, STORES.assets, idx, rec));
-      batch.projects.forEach((proj, idx) => safePut(projectsStore, STORES.projects, idx, proj));
-      batch.stickers.forEach((stk, idx) => safePut(stickersStore, STORES.stickers, idx, stk));
-      batch.templates.forEach((tpl, idx) => safePut(templatesStore, STORES.templates, idx, tpl));
-      if (batch.workspace) {
-        safePut(workspaceStore, STORES.workspace, 0, batch.workspace);
+      stampedProjects.forEach((proj, idx) => safePut(projectsStore, STORES.projects, idx, proj));
+      stampedStickers.forEach((stk, idx) => safePut(stickersStore, STORES.stickers, idx, stk));
+      stampedTemplates.forEach((tpl, idx) => safePut(templatesStore, STORES.templates, idx, tpl));
+      if (stampedWorkspace) {
+        safePut(workspaceStore, STORES.workspace, 0, stampedWorkspace);
       }
     } catch (err) {
       capturedError = err;
+      if (tx) {
+        // CRITICAL: explicitly abort the open transaction and AWAIT tx.onabort / tx.oncomplete!
+        abortRequested = true;
+        try {
+          tx.abort();
+          return;
+        } catch (abortErr) {
+          // tx.abort() threw (e.g. transaction already finished). Give already-queued onabort/oncomplete
+          // a chance to fire; if neither fires, report honestly WITHOUT claiming rollback succeeded.
+          setTimeout(() => {
+            if (!settled) {
+              const info = classifyStorageError(
+                capturedError || abortErr,
+                'Erro durante a restauração; não foi possível confirmar a reversão da transação.'
+              );
+              finish({
+                ok: false,
+                ...info,
+                rolledBack: false,
+                atomicRollback: false,
+              });
+            }
+          }, 50);
+          return;
+        }
+      }
+
+      // Transaction was never opened -> nothing was queued.
       const info = classifyStorageError(
         err,
-        'Falha durante a gravação do backup. Nenhuma alteração foi confirmada.'
+        'Falha ao iniciar transação de restauração no IndexedDB (nenhuma operação foi enfileirada).'
       );
-      finish({ ok: false, ...info });
+      finish({
+        ok: false,
+        ...info,
+        rolledBack: true,
+        atomicRollback: true,
+      });
     }
   });
 }

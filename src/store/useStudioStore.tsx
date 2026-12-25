@@ -3582,11 +3582,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
       const commitRes = await commitAtomicBackupRestoreDB(plan.batch);
       if (!commitRes.ok) {
-        // IndexedDB transaction rolled back atomically; do NOT alter React state
         const msg = commitRes.error || 'Falha ao gravar backup.';
         setSaveStatus('error');
         setSaveErrorMessage(msg);
-        showToast(`Erro ao restaurar backup: ${msg} Dados existentes preservados.`);
+        if (commitRes.rolledBack && commitRes.atomicRollback) {
+          showToast(`Erro ao restaurar backup: ${msg} Reversão atômica confirmada.`);
+        } else if (commitRes.rolledBack) {
+          showToast(
+            `Erro ao restaurar backup: ${msg} Reversão de melhor esforço aplicada no localStorage (sem garantia atômica).`
+          );
+        } else {
+          showToast(
+            `Erro ao restaurar backup: ${msg} Atenção: não foi possível confirmar reversão completa; revise seus projetos.`
+          );
+        }
         setPendingRestoreBackup(null);
         return;
       }

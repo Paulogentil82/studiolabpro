@@ -613,6 +613,99 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
     assert.equal((currentStories[0].layers[1] as { text: string }).text, 'Edição Não Salva Crucial');
   });
 
+  it('P1.4 — IndexedDB com dados antigos + gravação mais recente no localStorage: recupera a versão mais nova e reconcilia o IndexedDB', async () => {
+    const oldProj = makeProject('p_sync', 'Versão Antiga IDB', 'a_sync', { text: 'Texto Antigo IDB' });
+    const oldWs: WorkspacePayload = {
+      key: 'main',
+      activeProjectId: oldProj.id,
+      stories: oldProj.stories,
+      currentStoryId: oldProj.currentStoryId,
+      brand: oldProj.brand,
+      updatedAt: 1700000000000,
+    };
+
+    // 1. Grava versão antiga no IndexedDB
+    const idbProjRes = await saveProjectDB(oldProj);
+    const idbWsRes = await saveWorkspaceDB(oldWs);
+    assert.equal(idbProjRes.ok, true);
+    assert.equal(idbProjRes.storage, 'indexeddb');
+    assert.equal(idbWsRes.ok, true);
+    assert.equal(idbWsRes.storage, 'indexeddb');
+
+    // 2. IndexedDB fica indisponível; usuário grava versão mais recente via fallback de localStorage
+    resetStudioDBConnectionForTests();
+    mockIDB.config.failOpen = true;
+
+    const newerProj = makeProject('p_sync', 'Versão Nova Fallback LS', 'a_sync', { text: 'Texto Novo LS' });
+    const newerWs: WorkspacePayload = {
+      key: 'main',
+      activeProjectId: newerProj.id,
+      stories: newerProj.stories,
+      currentStoryId: newerProj.currentStoryId,
+      brand: newerProj.brand,
+      updatedAt: 1700000050000,
+    };
+
+    const lsProjRes = await saveProjectDB(newerProj);
+    const lsWsRes = await saveWorkspaceDB(newerWs);
+    assert.equal(lsProjRes.ok, true);
+    assert.equal(lsProjRes.storage, 'localstorage');
+    assert.equal(lsProjRes.fallbackUsed, true);
+    assert.ok((lsProjRes.revision || 0) > (idbProjRes.revision || 0));
+    assert.equal(lsWsRes.ok, true);
+    assert.equal(lsWsRes.storage, 'localstorage');
+    assert.equal(lsWsRes.fallbackUsed, true);
+
+    // 3. IndexedDB volta a funcionar (simulando reabertura do navegador) — ainda contém os dados antigos!
+    resetStudioDBConnectionForTests();
+    mockIDB.config.failOpen = false;
+
+    const loadedWs = await loadWorkspaceDB();
+    const loadedProjs = await loadAllProjectsDB();
+
+    // Deve retornar os dados MAIS RECENTES do localStorage (nunca ocultados pelo IDB antigo)
+    assert.ok(loadedWs);
+    assert.equal((loadedWs!.stories[0].layers[1] as { text: string }).text, 'Texto Novo LS');
+    assert.equal(loadedProjs.length, 1);
+    assert.equal(loadedProjs[0].name, 'Versão Nova Fallback LS');
+    assert.equal((loadedProjs[0].stories[0].layers[1] as { text: string }).text, 'Texto Novo LS');
+
+    // 4. Prova de reconciliação: limpa localStorage e verifica que o IndexedDB já foi atualizado com a versão mais nova
+    mockLS.clear();
+    const wsAfterReconcile = await loadWorkspaceDB();
+    const projsAfterReconcile = await loadAllProjectsDB();
+    assert.ok(wsAfterReconcile);
+    assert.equal((wsAfterReconcile!.stories[0].layers[1] as { text: string }).text, 'Texto Novo LS');
+    assert.equal(projsAfterReconcile.length, 1);
+    assert.equal(projsAfterReconcile[0].name, 'Versão Nova Fallback LS');
+  });
+
+  it('P1.5 — Exclusão no fallback via tombstone impede ressurreição de projeto antigo no IndexedDB', async () => {
+    const p1 = makeProject('p_keep', 'Projeto Mantido', 'a1');
+    const p2 = makeProject('p_del', 'Projeto Excluído', 'a2');
+    assert.equal((await saveProjectDB(p1)).ok, true);
+    assert.equal((await saveProjectDB(p2)).ok, true);
+
+    // IndexedDB fica indisponível durante a exclusão de p_del
+    resetStudioDBConnectionForTests();
+    mockIDB.config.failOpen = true;
+    const delRes = await deleteProjectDB('p_del');
+    assert.equal(delRes.ok, true);
+    assert.equal(delRes.storage, 'localstorage');
+    assert.equal(delRes.fallbackUsed, true);
+
+    // IndexedDB volta — p_del ainda estava lá, mas tombstone deve impedir ressurreição e limpar IDB
+    resetStudioDBConnectionForTests();
+    mockIDB.config.failOpen = false;
+    const loaded = await loadAllProjectsDB();
+    assert.deepEqual(loaded.map((p) => p.id), ['p_keep']);
+
+    // Após reconciliação, mesmo limpando localStorage, p_del não volta
+    mockLS.clear();
+    const reloaded = await loadAllProjectsDB();
+    assert.deepEqual(reloaded.map((p) => p.id), ['p_keep']);
+  });
+
   // ------------------------------------------------------------------
   // PRIORIDADE 2 — BACKUP CONSISTENTE (edição imediata + assets ausentes)
   // ------------------------------------------------------------------
@@ -898,11 +991,19 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
 
     assert.equal(commitRes.ok, false);
     assert.equal(commitRes.quotaExceeded, true);
+    assert.equal(commitRes.rolledBack, true, 'Rollback deve ser explicitamente confirmado por tx.onabort');
+    assert.equal(commitRes.atomicRollback, true, 'IndexedDB deve confirmar rollback atômico');
 
-    // Prova real de rollback: lê novamente do IndexedDB!
+    // Aguarda macrotasks pendentes para provar que a transação abortada NÃO faz auto-commit tardio
+    await new Promise((resolve) => setTimeout(resolve, 35));
+
+    // Prova real de rollback: verifica TODOS os 5 stores do IndexedDB
     const dbProjects = await loadAllProjectsDB();
     assert.equal(dbProjects.length, 1, 'Projeto 1 do backup NÃO pode ter ficado parcialmente gravado');
     assert.equal(dbProjects[0].id, 'proj_orig');
+    assert.equal((await loadAllStickersDB()).length, 0);
+    assert.equal((await loadAllTemplatesDB()).length, 0);
+    assert.equal(await loadWorkspaceDB(), null);
 
     // Assets do backup também NÃO podem ter sido confirmados no DB nem no cache em memória
     assert.equal(assetStore.getDataUrl('asset_b1'), undefined);
@@ -939,6 +1040,8 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
 
     assert.equal(res.ok, false);
     assert.equal(res.quotaExceeded, true);
+    assert.equal(res.rolledBack, true);
+    assert.equal(res.atomicRollback, false, 'Fallback localStorage é best-effort, nunca atômico');
 
     const loaded = await loadAllProjectsDB();
     assert.equal(loaded.length, 1);

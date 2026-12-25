@@ -138,7 +138,7 @@ export const RestoreConfirmModal: React.FC = () => {
               )}
 
               <p className="text-[11px] text-emerald-200/90 bg-emerald-500/10 border border-emerald-500/20 p-2.5 rounded-xl leading-snug">
-                A gravação usa transação atômica no IndexedDB: se ocorrer qualquer erro durante o processo, nenhuma alteração parcial é aplicada.
+                No IndexedDB, a gravação usa transação atômica com aborto explícito em caso de erro. Se o navegador recorrer ao fallback de localStorage, a reversão é apenas de melhor esforço (sem atomicidade transacional).
               </p>
             </div>
 
