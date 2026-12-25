@@ -9,21 +9,22 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { CANVAS_H, CANVAS_W, renderStoryCanvas } from '../canvasEngine/renderer';
+import { renderStoryCanvas } from '../canvasEngine/renderer';
+import { adaptStoryToFormat } from '../canvasEngine/magicResize';
 import {
   BUILTIN_TEMPLATES,
   BuiltInTemplateId,
   BuiltInTemplateMeta,
   buildTemplateStory,
   createDefaultStory,
+  storyHasContent,
   TEMPLATE_CATEGORY_ORDER,
   TemplateCategory,
 } from '../canvasEngine/templates';
 import { useStudio } from '../store/useStudioStore';
-import { BrandKit, DemoPhotoItem, getCanvasFormatSpec } from '../types/studio';
+import { BrandKit, CanvasFormatId, DemoPhotoItem, getCanvasFormatSpec } from '../types/studio';
 
 const PREVIEW_W = 216;
-const PREVIEW_H = 384;
 
 const TemplatePreviewCanvas: React.FC<{
   tpl: BuiltInTemplateMeta;
@@ -31,7 +32,8 @@ const TemplatePreviewCanvas: React.FC<{
   brand: BrandKit;
   includeBrandLogo: boolean;
   assetRevision: number;
-}> = React.memo(({ tpl, demos, brand, includeBrandLogo, assetRevision }) => {
+  canvasFormat: CanvasFormatId;
+}> = React.memo(({ tpl, demos, brand, includeBrandLogo, assetRevision, canvasFormat }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -40,31 +42,33 @@ const TemplatePreviewCanvas: React.FC<{
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const story = buildTemplateStory(tpl.id, createDefaultStory(tpl.title), demos, brand, {
+    const rawStory = buildTemplateStory(tpl.id, createDefaultStory(tpl.title), demos, brand, {
       includeBrandLogo,
     });
 
+    const spec = getCanvasFormatSpec(canvasFormat);
+    const story = canvasFormat === 'story-9-16' ? rawStory : adaptStoryToFormat(rawStory, 'story-9-16', canvasFormat);
     const off = document.createElement('canvas');
-    off.width = CANVAS_W;
-    off.height = CANVAS_H;
+    off.width = spec.width;
+    off.height = spec.height;
     const octx = off.getContext('2d');
     if (!octx) return;
 
     renderStoryCanvas(octx, story, {
       isExport: true,
       brand,
-      canvasFormat: 'story-9-16',
+      canvasFormat,
     });
 
-    ctx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
-    ctx.drawImage(off, 0, 0, PREVIEW_W, PREVIEW_H);
-  }, [tpl.id, tpl.title, demos, brand, includeBrandLogo, assetRevision]);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+  }, [tpl.id, tpl.title, demos, brand, includeBrandLogo, assetRevision, canvasFormat]);
 
   return (
     <canvas
       ref={canvasRef}
       width={PREVIEW_W}
-      height={PREVIEW_H}
+      height={Math.round(PREVIEW_W * getCanvasFormatSpec(canvasFormat).height / getCanvasFormatSpec(canvasFormat).width)}
       className="w-full h-full object-cover block"
     />
   );
@@ -82,6 +86,7 @@ export const TemplateLibraryModal: React.FC = () => {
     setTemplateLibraryOpen,
     setQuickCreateOpen,
     currentStory,
+    canvasFormat,
     demoPhotos,
     brand,
     assetRevision,
@@ -110,7 +115,8 @@ export const TemplateLibraryModal: React.FC = () => {
 
   if (!templateLibraryOpen) return null;
 
-  const currentHasContent = (currentStory?.layers?.length || 0) > 0;
+  const currentHasContent = storyHasContent(currentStory);
+  const formatSpec = getCanvasFormatSpec(canvasFormat);
 
   const handleSelectTemplate = (tpl: BuiltInTemplateMeta) => {
     if (!currentHasContent) {
@@ -240,6 +246,7 @@ export const TemplateLibraryModal: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <span className="text-[11px] text-slate-300">Formato do projeto: {formatSpec.label}</span>
             {hasBrandLogo ? (
               <button
                 type="button"
@@ -314,7 +321,7 @@ export const TemplateLibraryModal: React.FC = () => {
               onClick={handleSelectBlank}
               className="group rounded-2xl bg-[#0B1020] hover:bg-slate-800/80 border border-dashed border-white/25 hover:border-[#845EF7] p-2.5 text-left flex flex-col transition"
             >
-              <div className="w-full aspect-[9/16] rounded-xl bg-[#070A13] border border-white/10 flex flex-col items-center justify-center gap-2 text-slate-300 group-hover:text-white transition">
+              <div style={{ aspectRatio: `${formatSpec.width} / ${formatSpec.height}` }} className="w-full rounded-xl bg-[#070A13] border border-white/10 flex flex-col items-center justify-center gap-2 text-slate-300 group-hover:text-white transition">
                 <Square className="w-8 h-8 text-slate-500 group-hover:text-[#845EF7] transition" />
                 <span className="text-xs font-bold">Tela em branco</span>
                 <span className="text-[10px] text-slate-400 px-2 text-center">
@@ -325,7 +332,7 @@ export const TemplateLibraryModal: React.FC = () => {
                 <div className="flex items-center justify-between gap-1">
                   <span className="text-[10px] font-bold text-slate-400 truncate">Livre</span>
                   <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-slate-300">
-                    9:16
+                    {formatSpec.shortLabel}
                   </span>
                 </div>
                 <div className="text-xs font-extrabold text-white truncate mt-0.5">
@@ -335,7 +342,7 @@ export const TemplateLibraryModal: React.FC = () => {
             </button>
 
             {visibleTemplates.map((tpl) => {
-              const fmtSpec = getCanvasFormatSpec(tpl.format);
+              const fmtSpec = formatSpec;
               return (
                 <button
                   key={tpl.id}
@@ -344,13 +351,14 @@ export const TemplateLibraryModal: React.FC = () => {
                   onClick={() => handleSelectTemplate(tpl)}
                   className="group rounded-2xl bg-[#0B1020] hover:bg-slate-800/80 border border-white/10 hover:border-[#845EF7]/70 p-2.5 text-left flex flex-col transition"
                 >
-                  <div className="w-full aspect-[9/16] rounded-xl overflow-hidden bg-[#070A13] border border-white/10 relative">
+                  <div style={{ aspectRatio: `${formatSpec.width} / ${formatSpec.height}` }} className="w-full rounded-xl overflow-hidden bg-[#070A13] border border-white/10 relative">
                     <TemplatePreviewCanvas
                       tpl={tpl}
                       demos={demoPhotos}
                       brand={brand}
                       includeBrandLogo={includeBrandLogo}
                       assetRevision={assetRevision}
+                      canvasFormat={canvasFormat}
                     />
                     <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition flex items-end justify-center p-2 opacity-0 group-hover:opacity-100">
                       <span className="px-2.5 py-1 rounded-full bg-[#845EF7] text-white text-[10.5px] font-bold shadow flex items-center gap-1">

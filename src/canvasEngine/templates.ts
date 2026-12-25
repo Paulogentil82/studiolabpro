@@ -48,6 +48,25 @@ export function createDefaultStory(name = 'Story 1'): StoryDoc {
   };
 }
 
+// Treat every non-default page setting as content, even when it has no layers.
+export function storyHasContent(story: StoryDoc | null | undefined): boolean {
+  if (!story) return false;
+  const { id: _id, name: _name, ...actual } = story;
+  const { id: _defaultId, name: _defaultName, ...defaults } = createDefaultStory();
+  const same = (a: unknown, b: unknown): boolean => {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i]));
+    }
+    const x = a as Record<string, unknown>;
+    const y = b as Record<string, unknown>;
+    const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+    return [...keys].every((key) => same(x[key], y[key]));
+  };
+  return !same(actual, defaults);
+}
+
 export type TemplateCategory =
   | 'Minimalista'
   | 'Treino e academia'

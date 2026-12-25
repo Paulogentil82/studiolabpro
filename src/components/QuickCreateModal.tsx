@@ -17,12 +17,14 @@ import {
   QuickCreateLayoutId,
   QuickCreateTextStyle,
 } from '../canvasEngine/quickCreate';
-import { CANVAS_H, CANVAS_W, renderStoryCanvas } from '../canvasEngine/renderer';
+import { renderStoryCanvas } from '../canvasEngine/renderer';
+import { adaptStoryToFormat } from '../canvasEngine/magicResize';
+import { storyHasContent } from '../canvasEngine/templates';
+import { getCanvasFormatSpec } from '../types/studio';
 import { assetStore } from '../storage/indexedDB';
 import { useStudio } from '../store/useStudioStore';
 
 const PREVIEW_W = 270;
-const PREVIEW_H = 480;
 
 const ACCENT_PRESETS = ['#845EF7', '#10B981', '#F59E0B', '#38BDF8', '#F97316', '#EC4899'];
 const TEXT_COLOR_PRESETS = ['#FFFFFF', '#F8FAFC', '#FACC15', '#E2E8F0'];
@@ -38,6 +40,7 @@ export const QuickCreateModal: React.FC = () => {
     quickCreateOpen,
     setQuickCreateOpen,
     currentStory,
+    canvasFormat,
     demoPhotos,
     brand,
     applyQuickCreateStory,
@@ -58,6 +61,9 @@ export const QuickCreateModal: React.FC = () => {
   const [previewTick, setPreviewTick] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const uploadGeneration = useRef(0);
+  const uploadInProgress = useRef(false);
+  const formatSpec = getCanvasFormatSpec(canvasFormat);
 
   useEffect(() => {
     if (quickCreateOpen) {
@@ -106,20 +112,21 @@ export const QuickCreateModal: React.FC = () => {
     if (!ctx) return;
 
     const off = document.createElement('canvas');
-    off.width = CANVAS_W;
-    off.height = CANVAS_H;
+    off.width = formatSpec.width;
+    off.height = formatSpec.height;
     const octx = off.getContext('2d');
     if (!octx) return;
 
-    renderStoryCanvas(octx, previewStory, {
+    const adaptedPreview = canvasFormat === 'story-9-16' ? previewStory : adaptStoryToFormat(previewStory, 'story-9-16', canvasFormat);
+    renderStoryCanvas(octx, adaptedPreview, {
       isExport: true,
       brand,
-      canvasFormat: 'story-9-16',
+      canvasFormat,
     });
 
-    ctx.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
-    ctx.drawImage(off, 0, 0, PREVIEW_W, PREVIEW_H);
-  }, [quickCreateOpen, previewStory, brand, previewTick]);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+  }, [quickCreateOpen, previewStory, brand, previewTick, canvasFormat, formatSpec]);
 
   if (!quickCreateOpen) return null;
 
@@ -141,27 +148,37 @@ export const QuickCreateModal: React.FC = () => {
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (!file || uploadInProgress.current) return;
+    uploadInProgress.current = true;
+    const generation = ++uploadGeneration.current;
     setUploadingPhoto(true);
     try {
       const assetId = await assetStore.registerFile(file);
+      if (generation !== uploadGeneration.current) return;
       setPhotoAssetId(assetId);
       setPhotoLabel(file.name);
       setPreviewTick((v) => v + 1);
     } catch (err) {
-      reportStorageError(err);
+      if (generation === uploadGeneration.current) reportStorageError(err);
     } finally {
-      setUploadingPhoto(false);
+      if (generation === uploadGeneration.current) {
+        uploadInProgress.current = false;
+        setUploadingPhoto(false);
+      }
     }
   };
 
   const handleCancel = () => {
-    // Canceling never touches the active project or stories
+    // Ignore any upload still completing after cancellation.
+    uploadGeneration.current++;
+    uploadInProgress.current = false;
+    setUploadingPhoto(false);
     setQuickCreateOpen(false);
   };
 
   const handleOpenInEditor = () => {
-    const mode = (currentStory?.layers?.length || 0) > 0 ? 'new-story' : 'replace';
+    if (uploadInProgress.current) return;
+    const mode = storyHasContent(currentStory) ? 'new-story' : 'replace';
     const finalStory = buildQuickCreateStory(config, brand);
     applyQuickCreateStory(finalStory, mode);
     setQuickCreateOpen(false);
@@ -212,16 +229,16 @@ export const QuickCreateModal: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 grid grid-cols-1 md:grid-cols-12 gap-4">
           {/* Live Preview */}
           <div className="md:col-span-5 flex flex-col items-center justify-start gap-2">
-            <div className="w-[180px] sm:w-[220px] md:w-[250px] aspect-[9/16] rounded-2xl overflow-hidden border border-white/15 bg-[#070A13] shadow-2xl">
+            <div style={{ aspectRatio: `${formatSpec.width} / ${formatSpec.height}` }} className="w-[180px] sm:w-[220px] md:w-[250px] rounded-2xl overflow-hidden border border-white/15 bg-[#070A13] shadow-2xl">
               <canvas
                 ref={canvasRef}
                 width={PREVIEW_W}
-                height={PREVIEW_H}
+                height={Math.round(PREVIEW_W * formatSpec.height / formatSpec.width)}
                 className="w-full h-full object-cover block"
               />
             </div>
             <span className="text-[11px] text-slate-400 text-center">
-              Prévia fiel · Story 9:16 (1080×1920)
+              Prévia no formato do projeto · {formatSpec.label} ({formatSpec.width}×{formatSpec.height})
             </span>
           </div>
 
@@ -247,6 +264,7 @@ export const QuickCreateModal: React.FC = () => {
                   <input
                     type="file"
                     accept="image/*"
+                    disabled={uploadingPhoto}
                     onChange={handlePhotoUpload}
                     className="hidden"
                     aria-label="Escolher foto do dispositivo"
@@ -461,9 +479,10 @@ export const QuickCreateModal: React.FC = () => {
           <button
             type="button"
             onClick={handleOpenInEditor}
-            className="min-h-[44px] px-5 rounded-xl accent-grad hover:opacity-95 text-xs font-extrabold text-white shadow-lg shadow-[#845EF7]/25 transition"
+            disabled={uploadingPhoto}
+            className="min-h-[44px] px-5 rounded-xl accent-grad hover:opacity-95 text-xs font-extrabold text-white shadow-lg shadow-[#845EF7]/25 transition disabled:opacity-50 disabled:cursor-wait"
           >
-            Abrir no Editor Completo
+            {uploadingPhoto ? 'Carregando foto...' : 'Abrir no Editor Completo'}
           </button>
         </div>
       </div>

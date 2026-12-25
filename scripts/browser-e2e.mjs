@@ -1472,4 +1472,85 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  it('B12 — fundo personalizado é preservado, formato quadrado é mostrado e upload pendente bloqueia abertura', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-safe-'));
+    tmpDirs.push(tmpDir);
+    const photo = path.join(tmpDir, 'foto.png');
+    fs.writeFileSync(photo, Buffer.from(PNG_GREEN.split(',')[1], 'base64'));
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+      await page.waitForTimeout(1000);
+      await page.evaluate(async () => {
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open('StoryLabStudioDB_v3');
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('workspace', 'readwrite');
+          const store = tx.objectStore('workspace');
+          const req = store.get('main');
+          req.onsuccess = () => {
+            const ws = req.result;
+            const story = ws.stories.find(s => s.id === ws.currentStoryId);
+            story.layers = [];
+            story.bg = '#123456';
+            ws.canvasFormat = 'post-1-1';
+            ws._storageRev = Date.now() * 1000 + 10000;
+            store.put(ws);
+          };
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        localStorage.removeItem('sl_v3_workspace');
+        db.close();
+      });
+      await page.reload({ waitUntil: 'load' });
+      await waitForAppBoot(page);
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      assert.match(await lib.innerText(), /Formato do projeto: Post Quadrado/);
+      const libCanvas = lib.locator('canvas').first();
+      assert.deepEqual(await libCanvas.evaluate(c => [c.width, c.height]), [216, 216]);
+      await lib.locator('button[data-template-id="ph-agenda-aberta"]').click();
+      const confirm = lib.getByRole('alertdialog');
+      assert.equal(await confirm.isVisible(), true);
+      await confirm.getByRole('button', { name: 'Cancelar' }).click();
+      await lib.getByRole('button', { name: 'Editor', exact: true }).click();
+
+      await page.evaluate(() => {
+        const original = FileReader.prototype.readAsDataURL;
+        FileReader.prototype.readAsDataURL = function (file) {
+          setTimeout(() => original.call(this, file), 1500);
+        };
+      });
+      await page.locator('button[title="Criar Story no Modo Rápido"]').click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      assert.match(await qc.innerText(), /Post Quadrado/);
+      assert.deepEqual(await qc.locator('canvas').evaluate(c => [c.width, c.height]), [270, 270]);
+      await qc.locator('input[aria-label="Escolher foto do dispositivo"]').setInputFiles(photo);
+      const pending = qc.getByRole('button', { name: 'Carregando foto...' });
+      await pending.waitFor({ state: 'visible' });
+      assert.equal(await pending.isDisabled(), true);
+      const open = qc.getByRole('button', { name: 'Abrir no Editor Completo' });
+      await open.waitFor({ state: 'visible', timeout: 10000 });
+      await open.click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(1000);
+      const saved = await readAllRawIDBStores(page);
+      const stories = saved.workspace[0].stories;
+      assert.ok(stories.some(s => s.bg === '#123456' && s.layers.length === 0), 'Página anterior deve permanecer intacta');
+      const active = stories.find(s => s.id === saved.workspace[0].currentStoryId);
+      assert.ok(active.layers.some(l => l.type === 'image' && saved.assets.some(a => a.id === l.assetId && a.dataUrl === PNG_GREEN)));
+    } finally {
+      await context.close();
+    }
+  });
+
 });

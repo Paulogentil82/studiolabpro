@@ -40,6 +40,7 @@ import {
   BUILTIN_TEMPLATES,
   buildTemplateStory,
   createDefaultStory,
+  storyHasContent,
   TEMPLATE_CATEGORY_ORDER,
 } from '../../canvasEngine/templates';
 import {
@@ -1772,5 +1773,20 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
       /genai|gemini|openai|anthropic|huggingface|replicate|stability|langchain/i.test(dep)
     );
     assert.deepEqual(forbidden, [], 'Nenhuma dependência de geração por IA pode estar presente');
+  });
+});
+
+
+describe('P6.4 — proteção de páginas personalizadas', () => {
+  it('distingue página padrão de fundo, filtros, efeitos e opções modificados', () => {
+    const blank = createDefaultStory('Uma página');
+    assert.equal(storyHasContent(blank), false);
+    assert.equal(storyHasContent({ ...blank, id: 'outra', name: 'Renomeada' }), false);
+    assert.equal(storyHasContent({ ...blank, bg: '#123456' }), true);
+    assert.equal(storyHasContent({ ...blank, filter: { ...blank.filter, brightness: 95 } }), true);
+    assert.equal(storyHasContent({ ...blank, effects: { ...blank.effects, grain: true } }), true);
+    assert.equal(storyHasContent({ ...blank, durationSec: 8 }), true);
+    const withLayers = buildQuickCreateStory({ layoutId: 'foto-titulo', headline: 'Teste', subtext: '', accentColor: '#000000', textColor: '#ffffff', fontFamily: 'Arial', textStyle: 'clean', includeBrandLogo: false }, { colors: ['#000000', '#ffffff', '#888888', '#555555', '#222222'], primaryFont: 'Arial', secondaryFont: 'Arial', handle: '@teste' });
+    assert.equal(storyHasContent(withLayers), true);
   });
 });
