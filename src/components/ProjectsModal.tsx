@@ -36,6 +36,8 @@ export const ProjectsModal: React.FC = () => {
     duplicateProject,
     renameProject,
     deleteProject,
+    exportCurrentProjectJson,
+    importProjectJson,
     exportFullBackupJson,
     importFullBackupJson,
   } = useStudio();
@@ -65,10 +67,17 @@ export const ProjectsModal: React.FC = () => {
     setEditingId(null);
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     await importFullBackupJson(file);
+    e.target.value = '';
+  };
+
+  const handleImportProjectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await importProjectJson(file);
     e.target.value = '';
     setProjectsModalOpen(false);
   };
@@ -96,7 +105,7 @@ export const ProjectsModal: React.FC = () => {
                 Meus Projetos & Campanhas
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
-                Alterne entre clientes/campanhas ou faça backup local offline
+                Gerencie projetos, exporte campanhas e faça backup geral offline
               </p>
             </div>
           </div>
@@ -133,19 +142,46 @@ export const ProjectsModal: React.FC = () => {
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={exportFullBackupJson}
+              onClick={exportCurrentProjectJson}
               className="py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-100 flex items-center justify-center gap-1.5 transition"
+              title="Exportar apenas o projeto atualmente aberto com seus assets"
             >
               <FileDown className="w-3.5 h-3.5 text-[#845EF7]" />
-              <span>Exportar Backup (.json)</span>
+              <span>Exportar Projeto Atual</span>
             </button>
-            <label className="py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-100 flex items-center justify-center gap-1.5 cursor-pointer transition">
+
+            <label className="py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-100 flex items-center justify-center gap-1.5 cursor-pointer transition"
+              title="Importar um arquivo .json de projeto individual"
+            >
               <FileUp className="w-3.5 h-3.5 text-[#FF6B8B]" />
-              <span>Importar Backup (.json)</span>
+              <span>Importar Projeto</span>
               <input
                 type="file"
                 accept=".json,application/json"
-                onChange={handleImportFile}
+                onChange={handleImportProjectFile}
+                className="hidden"
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={exportFullBackupJson}
+              className="py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-100 flex items-center justify-center gap-1.5 transition"
+              title="Exportar backup completo contendo todos os projetos, figurinhas e assets"
+            >
+              <FileDown className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Backup Geral (.json)</span>
+            </button>
+
+            <label className="py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-100 flex items-center justify-center gap-1.5 cursor-pointer transition"
+              title="Restaurar backup geral com prévia e confirmação"
+            >
+              <FileUp className="w-3.5 h-3.5 text-amber-400" />
+              <span>Restaurar Backup Geral</span>
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportBackup}
                 className="hidden"
               />
             </label>

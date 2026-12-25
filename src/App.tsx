@@ -6,6 +6,7 @@ import { MagicCutoutModal } from './components/MagicCutoutModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { ProjectsModal } from './components/ProjectsModal';
 import { QuickEditModal } from './components/QuickEditModal';
+import { RestoreConfirmModal } from './components/RestoreConfirmModal';
 import { StoryPreviewModal } from './components/StoryPreviewModal';
 import { LayersSidebar } from './components/Sidebar/LayersSidebar';
 import { TopBar } from './components/TopBar';
@@ -41,6 +42,7 @@ const StudioWorkspace: React.FC = () => {
       <QuickEditModal />
       <StoryPreviewModal />
       <ProjectsModal />
+      <RestoreConfirmModal />
       <FeedPlannerModal />
       <MagicCutoutModal />
       <OfflineIndicator />

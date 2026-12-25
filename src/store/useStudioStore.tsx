@@ -271,8 +271,24 @@ interface StudioContextValue {
   shareCurrentStory: () => Promise<void>;
   copyCurrentStoryPng: () => Promise<void>;
   exportIsolatedLayerPng: (layerId: string, mode: 'copy' | 'download') => Promise<void>;
+  exportCurrentProjectJson: () => void;
+  importProjectJson: (file: File) => Promise<void>;
   exportFullBackupJson: () => void;
   importFullBackupJson: (file: File) => Promise<void>;
+  pendingRestoreBackup: {
+    payload: any;
+    fileName: string;
+    summary: {
+      projectsCount: number;
+      storiesCount: number;
+      stickersCount: number;
+      templatesCount: number;
+      assetsCount: number;
+    };
+  } | null;
+  confirmRestoreFullBackup: () => Promise<void>;
+  cancelRestoreFullBackup: () => void;
+  saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   extractPaletteFromCurrentStory: () => void;
   extractedPhotoPalette: [string, string, string, string, string] | null;
   extractPaletteFromAsset: (assetId: string, applyDirectly?: boolean) => Promise<void>;
@@ -368,6 +384,18 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [extractedPhotoPalette, setExtractedPhotoPalette] = useState<
     [string, string, string, string, string] | null
   >(null);
+  const [pendingRestoreBackup, setPendingRestoreBackup] = useState<{
+    payload: any;
+    fileName: string;
+    summary: {
+      projectsCount: number;
+      storiesCount: number;
+      stickersCount: number;
+      templatesCount: number;
+      assetsCount: number;
+    };
+  } | null>(null);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
   const canvasFormatSpec = useMemo(() => getCanvasFormatSpec(canvasFormat), [canvasFormat]);
 
@@ -2306,91 +2334,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showToast]
   );
 
-  const exportFullBackupJson = useCallback(() => {
-    const ids = collectAssetIdsFromStories(
-      stateRef.current.stories,
-      stickers,
-      userTemplates,
-      stateRef.current.brand,
-      stateRef.current.projectAudio
-    );
-    const assetsMap = assetStore.exportAssetsMap(ids);
-    const payload = {
-      app: 'StoryLab Studio Pro',
-      version: '3.2',
-      exportedAt: new Date().toISOString(),
-      canvasFormat: stateRef.current.canvasFormat,
-      audio: stateRef.current.projectAudio,
-      captionData: stateRef.current.captionData,
-      stories: stateRef.current.stories,
-      brand: stateRef.current.brand,
-      stickers,
-      userTemplates,
-      assets: assetsMap,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `storylab-studio-backup-${Date.now()}.json`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-    showToast('Backup completo .json exportado com todos os assets!');
-  }, [stickers, userTemplates, showToast]);
 
-  const importFullBackupJson = useCallback(
-    async (file: File) => {
-      try {
-        const text = await file.text();
-        const data = JSON.parse(text);
-        if (!Array.isArray(data.stories) || data.stories.length === 0) {
-          showToast('Arquivo de backup inválido.');
-          return;
-        }
-        if (data.assets && typeof data.assets === 'object') {
-          await assetStore.importAssetsMap(data.assets as Record<string, string>);
-        }
-        const restoredBrand: BrandKit = { ...DEFAULT_BRAND, ...(data.brand || {}) };
-        const restoredFormat: CanvasFormatId = data.canvasFormat || 'story-9-16';
-        const restoredAudio: ProjectAudioConfig | null = data.audio || null;
-        const restoredCaption: ProjectCaptionData = { ...DEFAULT_CAPTION, ...(data.captionData || {}) };
-        setBrand(restoredBrand);
-        setCanvasFormat(restoredFormat);
-        setProjectAudio(restoredAudio);
-        setCaptionData(restoredCaption);
-        setStories(data.stories);
-        setCurrentStoryId(data.stories[0].id);
-        setSelectionIds([]);
-
-        if (Array.isArray(data.stickers)) {
-          for (const st of data.stickers as SavedSticker[]) await saveStickerDB(st);
-          setStickers(data.stickers);
-        }
-        if (Array.isArray(data.userTemplates)) {
-          for (const tp of data.userTemplates as UserTemplate[]) await saveTemplateDB(tp);
-          setUserTemplates(data.userTemplates);
-        }
-
-        pushSnapshot(data.stories, data.stories[0].id, null);
-        await saveWorkspaceDB({
-          key: 'main',
-          activeProjectId: stateRef.current.activeProjectId,
-          canvasFormat: restoredFormat,
-          audio: restoredAudio,
-          captionData: restoredCaption,
-          stories: data.stories,
-          currentStoryId: data.stories[0].id,
-          brand: restoredBrand,
-          updatedAt: Date.now(),
-        });
-        setAssetRevision((v) => v + 1);
-        showToast('Backup completo restaurado com sucesso!');
-      } catch {
-        showToast('Não foi possível ler o arquivo JSON.');
-      }
-    },
-    [pushSnapshot, setSelectionIds, showToast]
-  );
 
   const extractPaletteFromCurrentStory = useCallback(() => {
     const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
@@ -3128,6 +3072,181 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [pushSnapshot, setSelectionIds, showToast]
   );
 
+  const exportCurrentProjectJson = useCallback(() => {
+    flushActiveProjectSnapshot();
+    const curProj = projects.find((p) => p.id === activeProjectId) || {
+      id: activeProjectId || 'proj_current',
+      name: activeProjectName || 'Projeto Atual',
+      canvasFormat,
+      audio: projectAudio,
+      captionData,
+      stories,
+      currentStoryId,
+      brand,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const ids = collectAssetIdsFromStories(curProj.stories, [], [], curProj.brand, curProj.audio);
+    if (curProj.brand?.logoAssetId) ids.push(curProj.brand.logoAssetId);
+    const assetsMap = assetStore.exportAssetsMap(ids);
+    const payload = {
+      type: 'single-project',
+      version: '3.2',
+      exportedAt: new Date().toISOString(),
+      project: curProj,
+      assets: assetsMap,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `projeto-${curProj.name.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}-${Date.now()}.json`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast(`Projeto "${curProj.name}" exportado com sucesso!`);
+  }, [projects, activeProjectId, activeProjectName, canvasFormat, projectAudio, captionData, stories, currentStoryId, brand, showToast, flushActiveProjectSnapshot]);
+
+  const importProjectJson = useCallback(async (file: File) => {
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      const proj = data.project || data;
+      if (!proj || !Array.isArray(proj.stories) || proj.stories.length === 0) {
+        showToast('Arquivo de projeto inválido.');
+        return;
+      }
+      if (data.assets && typeof data.assets === 'object') {
+        await assetStore.importAssetsMap(data.assets as Record<string, string>);
+      }
+      const now = Date.now();
+      const newProjId = `proj_${now}_${Math.random().toString(36).slice(2, 5)}`;
+      const restoredProj: ProjectRecord = {
+        ...proj,
+        id: newProjId,
+        name: `${proj.name || 'Projeto'} (Importado)`,
+        updatedAt: now,
+      };
+      await saveProjectDB(restoredProj);
+      setProjects((prev) => [restoredProj, ...prev]);
+      switchProject(restoredProj.id);
+      showToast(`Projeto "${restoredProj.name}" importado com sucesso!`);
+    } catch {
+      showToast('Falha ao ler o arquivo JSON do projeto.');
+    }
+  }, [switchProject, showToast]);
+
+  const exportFullBackupJson = useCallback(() => {
+    flushActiveProjectSnapshot();
+    const allAssetIds = new Set<string>();
+    projects.forEach((p) => {
+      const pIds = collectAssetIdsFromStories(p.stories, [], [], p.brand, p.audio);
+      pIds.forEach((id) => allAssetIds.add(id));
+      if (p.brand?.logoAssetId) allAssetIds.add(p.brand.logoAssetId);
+    });
+    stickers.forEach((s) => allAssetIds.add(s.assetId));
+    userTemplates.forEach((t) => {
+      allAssetIds.add(t.thumbnailAssetId);
+      const tIds = collectAssetIdsFromStories([t.storySnapshot], [], [], undefined, undefined);
+      tIds.forEach((id) => allAssetIds.add(id));
+    });
+    const assetsMap = assetStore.exportAssetsMap(Array.from(allAssetIds));
+    const payload = {
+      type: 'full-backup',
+      version: '3.2',
+      exportedAt: new Date().toISOString(),
+      projects,
+      stickers,
+      userTemplates,
+      brand,
+      assets: assetsMap,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `storylab-full-backup-${Date.now()}.json`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast('Backup geral exportado com todos os projetos e assets!');
+  }, [projects, stickers, userTemplates, brand, showToast, flushActiveProjectSnapshot]);
+
+  const importFullBackupJson = useCallback(async (file: File) => {
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      const isFull = Array.isArray(data.projects) || data.type === 'full-backup';
+      const parsedProjects = isFull ? data.projects : [data.project || data];
+      if (!Array.isArray(parsedProjects) || parsedProjects.length === 0) {
+        showToast('Arquivo de backup inválido.');
+        return;
+      }
+      let totalStories = 0;
+      parsedProjects.forEach((p: any) => {
+        if (Array.isArray(p.stories)) totalStories += p.stories.length;
+      });
+      const stickersCount = Array.isArray(data.stickers) ? data.stickers.length : 0;
+      const templatesCount = Array.isArray(data.userTemplates) ? data.userTemplates.length : 0;
+      const assetsCount = data.assets && typeof data.assets === 'object' ? Object.keys(data.assets).length : 0;
+
+      setPendingRestoreBackup({
+        payload: data,
+        fileName: file.name,
+        summary: {
+          projectsCount: parsedProjects.length,
+          storiesCount: totalStories,
+          stickersCount,
+          templatesCount,
+          assetsCount,
+        },
+      });
+    } catch {
+      showToast('Não foi possível ler o arquivo JSON de backup.');
+    }
+  }, [showToast]);
+
+  const confirmRestoreFullBackup = useCallback(async () => {
+    if (!pendingRestoreBackup) return;
+    try {
+      const data = pendingRestoreBackup.payload;
+      if (data.assets && typeof data.assets === 'object') {
+        await assetStore.importAssetsMap(data.assets as Record<string, string>);
+      }
+      const parsedProjects = Array.isArray(data.projects) ? data.projects : [data.project || data];
+      if (parsedProjects.length > 0) {
+        for (const p of parsedProjects) {
+          await saveProjectDB(p);
+        }
+        setProjects(parsedProjects);
+        const firstProj = parsedProjects[0];
+        setActiveProjectId(firstProj.id);
+        setCanvasFormat(firstProj.canvasFormat || 'story-9-16');
+        setProjectAudio(firstProj.audio ? clone(firstProj.audio) : null);
+        setCaptionData({ ...DEFAULT_CAPTION, ...(firstProj.captionData || {}) });
+        setStories(clone(firstProj.stories));
+        setCurrentStoryId(firstProj.currentStoryId || firstProj.stories[0]?.id);
+        setBrand({ ...DEFAULT_BRAND, ...(firstProj.brand || {}) });
+      }
+      if (Array.isArray(data.stickers)) {
+        for (const st of data.stickers as SavedSticker[]) await saveStickerDB(st);
+        setStickers(data.stickers);
+      }
+      if (Array.isArray(data.userTemplates)) {
+        for (const tp of data.userTemplates as UserTemplate[]) await saveTemplateDB(tp);
+        setUserTemplates(data.userTemplates);
+      }
+      setPendingRestoreBackup(null);
+      setAssetRevision((v) => v + 1);
+      showToast('Backup geral restaurado com sucesso!');
+    } catch {
+      showToast('Erro ao aplicar restauração do backup.');
+      setPendingRestoreBackup(null);
+    }
+  }, [pendingRestoreBackup, showToast]);
+
+  const cancelRestoreFullBackup = useCallback(() => {
+    setPendingRestoreBackup(null);
+  }, []);
+
   // ==================== MAGIC BACKGROUND REMOVER APPLY ====================
   const applyCutoutToLayer = useCallback(
     async (
@@ -3339,8 +3458,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     shareCurrentStory,
     copyCurrentStoryPng,
     exportIsolatedLayerPng,
+    exportCurrentProjectJson,
+    importProjectJson,
     exportFullBackupJson,
     importFullBackupJson,
+    pendingRestoreBackup,
+    confirmRestoreFullBackup,
+    cancelRestoreFullBackup,
+    saveStatus,
     extractPaletteFromCurrentStory,
     extractedPhotoPalette,
     extractPaletteFromAsset,
