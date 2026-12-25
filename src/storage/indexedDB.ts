@@ -238,7 +238,33 @@ function writeTombstones(map: TombstoneStoreMap): StorageWriteResult {
   return writeLocalStorageJson(LS_KEYS.tombstones, map);
 }
 
-function clearTombstoneIfNotNewer(bucket: keyof TombstoneStoreMap, id: string, maxRev: number): void {
+const memTombstones: Record<keyof TombstoneStoreMap, Map<string, number>> = {
+  projects: new Map(),
+  stickers: new Map(),
+  templates: new Map(),
+};
+
+function getLatestTombstoneRev(bucket: keyof TombstoneStoreMap, id: string): number {
+  const memRev = memTombstones[bucket].get(id);
+  const lsRev = readTombstones()[bucket]?.[id];
+  const m = typeof memRev === 'number' && Number.isFinite(memRev) ? memRev : -1;
+  const l = typeof lsRev === 'number' && Number.isFinite(lsRev) ? lsRev : -1;
+  return Math.max(m, l);
+}
+
+function recordTombstone(bucket: keyof TombstoneStoreMap, id: string, rev: number): StorageWriteResult {
+  const prevMem = memTombstones[bucket].get(id);
+  const effectiveMem = typeof prevMem === 'number' && prevMem > rev ? prevMem : rev;
+  memTombstones[bucket].set(id, effectiveMem);
+
+  const tombstones = readTombstones();
+  const prevLs = tombstones[bucket]?.[id];
+  const effectiveRev = typeof prevLs === 'number' && prevLs > effectiveMem ? prevLs : effectiveMem;
+  tombstones[bucket] = { ...(tombstones[bucket] || {}), [id]: effectiveRev };
+  return writeTombstones(tombstones);
+}
+
+function clearDurableTombstoneOnlyIfNotNewer(bucket: keyof TombstoneStoreMap, id: string, maxRev: number): void {
   const map = readTombstones();
   const bucketMap = map[bucket];
   if (bucketMap && Object.prototype.hasOwnProperty.call(bucketMap, id)) {
@@ -249,6 +275,14 @@ function clearTombstoneIfNotNewer(bucket: keyof TombstoneStoreMap, id: string, m
     delete bucketMap[id];
     writeTombstones(map);
   }
+}
+
+function clearTombstoneIfNotNewer(bucket: keyof TombstoneStoreMap, id: string, maxRev: number): void {
+  const memRev = memTombstones[bucket].get(id);
+  if (typeof memRev === 'number' && memRev <= maxRev) {
+    memTombstones[bucket].delete(id);
+  }
+  clearDurableTombstoneOnlyIfNotNewer(bucket, id, maxRev);
 }
 
 function removeFromLocalStorageListIfNotNewer<
@@ -309,6 +343,9 @@ let dbPromise: Promise<IDBDatabase | null> | null = null;
 export function resetStudioDBConnectionForTests(): void {
   dbPromise = null;
   lastMemRevision = 0;
+  memTombstones.projects.clear();
+  memTombstones.stickers.clear();
+  memTombstones.templates.clear();
 }
 
 export function openStudioDB(): Promise<IDBDatabase | null> {
@@ -498,12 +535,21 @@ async function deleteRecord(storeName: string, key: string): Promise<StorageWrit
 
 async function putVersionedRecord<
   T extends { updatedAt?: number; createdAt?: number } & VersionedStorageMeta
->(storeName: string, key: string, value: T): Promise<StorageWriteResult> {
+>(
+  storeName: string,
+  key: string,
+  value: T,
+  tombstoneBucket?: keyof TombstoneStoreMap
+): Promise<StorageWriteResult> {
   const db = await openStudioDB();
   if (!db) {
     return { ok: false, error: 'IndexedDB indisponível neste navegador.' };
   }
   const incomingVer = getRecordVersion(value);
+  if (tombstoneBucket && getLatestTombstoneRev(tombstoneBucket, key) > incomingVer) {
+    // A newer deletion already occurred; do not resurrect the deleted record.
+    return { ok: true, storage: 'indexeddb' };
+  }
   return new Promise((resolve) => {
     let settled = false;
     let tx: IDBTransaction | null = null;
@@ -536,6 +582,10 @@ async function putVersionedRecord<
           | undefined;
         if (existing && getRecordVersion(existing) > incomingVer) {
           // A newer revision is already committed in IndexedDB; do not regress it.
+          return;
+        }
+        if (tombstoneBucket && getLatestTombstoneRev(tombstoneBucket, key) > incomingVer) {
+          // A newer deletion occurred before this write ran; do not resurrect the record.
           return;
         }
         try {
@@ -984,7 +1034,7 @@ async function saveCollectionRecordDB<T extends { id: string; updatedAt?: number
   const rev = nextStorageRevision();
   const stamped: T = { ...record, _storageRev: rev };
 
-  const idbRes = await putVersionedRecord(storeName, stamped.id, stamped);
+  const idbRes = await putVersionedRecord(storeName, stamped.id, stamped, tombstoneBucket);
   if (idbRes.ok) {
     removeFromLocalStorageListIfNotNewer<T>(lsKey, stamped.id, rev);
     clearTombstoneIfNotNewer(tombstoneBucket, stamped.id, rev);
@@ -992,8 +1042,8 @@ async function saveCollectionRecordDB<T extends { id: string; updatedAt?: number
   }
 
   // Fallback to localStorage: never resurrect an item deleted by a newer tombstone
-  const existingTombRev = readTombstones()[tombstoneBucket]?.[stamped.id];
-  if (typeof existingTombRev === 'number' && existingTombRev > rev) {
+  const existingTombRev = getLatestTombstoneRev(tombstoneBucket, stamped.id);
+  if (existingTombRev > rev) {
     return { ok: true, storage: 'localstorage', revision: existingTombRev, fallbackUsed: true };
   }
 
@@ -1042,7 +1092,8 @@ async function deleteCollectionRecordDB<
   const idbRes = await deleteVersionedRecord(storeName, id, rev);
   if (idbRes.ok) {
     removeFromLocalStorageListIfNotNewer<T>(lsKey, id, rev);
-    clearTombstoneIfNotNewer(tombstoneBucket, id, rev);
+    // Preserve a versioned deletion tombstone (in-memory + durable best-effort) so delayed older writes cannot resurrect it
+    recordTombstone(tombstoneBucket, id, rev);
     return { ok: true, storage: 'indexeddb', revision: rev };
   }
 
@@ -1060,11 +1111,7 @@ async function deleteCollectionRecordDB<
       ? (removeLocalStorageKeyBestEffort(lsKey), { ok: true as const, storage: 'localstorage' as const })
       : writeLocalStorageJson(lsKey, nextLs);
 
-  const tombstones = readTombstones();
-  const prevTombRev = tombstones[tombstoneBucket]?.[id];
-  const effectiveRev = typeof prevTombRev === 'number' && prevTombRev > rev ? prevTombRev : rev;
-  tombstones[tombstoneBucket] = { ...(tombstones[tombstoneBucket] || {}), [id]: effectiveRev };
-  const tombRes = writeTombstones(tombstones);
+  const tombRes = recordTombstone(tombstoneBucket, id, rev);
 
   if (lsWriteRes.ok && tombRes.ok) {
     const checkTomb = readTombstones()[tombstoneBucket]?.[id];
@@ -1139,7 +1186,7 @@ async function loadReconciledCollectionDB<
       removeFromLocalStorageListIfNotNewer<T>(lsKey, winner.id, winnerVer);
       continue;
     }
-    const res = await putVersionedRecord(storeName, winner.id, winner);
+    const res = await putVersionedRecord(storeName, winner.id, winner, tombstoneBucket);
     if (res.ok) {
       removeFromLocalStorageListIfNotNewer<T>(lsKey, winner.id, winnerVer);
     }
@@ -1149,7 +1196,8 @@ async function loadReconciledCollectionDB<
   for (const del of pendingDeletes) {
     const res = await deleteVersionedRecord(storeName, del.id, del.rev);
     if (res.ok) {
-      clearTombstoneIfNotNewer(tombstoneBucket, del.id, del.rev);
+      // Clear durable tombstone from localStorage after IDB confirms deletion; keep in-memory guard for current session
+      clearDurableTombstoneOnlyIfNotNewer(tombstoneBucket, del.id, del.rev);
     }
   }
 

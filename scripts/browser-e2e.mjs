@@ -1043,4 +1043,154 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await ctx2.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B8 — Real Chromium: delayed write A does NOT resurrect project/sticker/template deleted in real IndexedDB
+  // -------------------------------------------------------------------------
+  it('B8 — IndexedDB real: gravação A atrasada antes da transação não ressuscita projeto, figurinha nem template excluídos com sucesso no IndexedDB', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-idb-del-'));
+    tmpDirs.push(userDataDir);
+
+    const baseProj = makeSampleProject('proj_del_idb_real', 'Projeto Base Real', 'demo_1', 'Base');
+    const staleProjA = makeSampleProject('proj_del_idb_real', 'Projeto A Ressuscitado', 'demo_1', 'Stale A');
+
+    const ctx1 = await chromium.launchPersistentContext(userDataDir, { headless: true });
+    try {
+      const page1 = await ctx1.newPage();
+      await page1.goto(`${baseUrl}/__test_harness.html`, { waitUntil: 'load' });
+
+      const session1 = await page1.evaluate(
+        async ({ baseProj, staleProjA }) => {
+          const H = window.__STUDIO_HARNESS__;
+          const baseSticker = {
+            id: 'stk_del_idb_real',
+            name: 'Sticker Base Real',
+            assetId: 'demo_1',
+            category: 'PNGs',
+            favorite: false,
+            createdAt: 1700000000000,
+            width: 120,
+            height: 120,
+          };
+          const baseTemplate = {
+            id: 'tpl_del_idb_real',
+            name: 'Template Base Real',
+            createdAt: 1700000000000,
+            thumbnailAssetId: 'demo_1',
+            storySnapshot: baseProj.stories[0],
+          };
+
+          await H.saveProjectDB(baseProj);
+          await H.saveStickerDB(baseSticker);
+          await H.saveTemplateDB(baseTemplate);
+
+          const origOpen = window.indexedDB.open.bind(window.indexedDB);
+          let releaseOpenA;
+          const openAGate = new Promise((r) => {
+            releaseOpenA = r;
+          });
+          let openAStarted;
+          const openAStartedP = new Promise((r) => {
+            openAStarted = r;
+          });
+
+          // 1. Gravações antigas A recebem revA e ficam atrasadas antes de abrir transação no IDB
+          H.resetStudioDBConnectionForTests();
+          let intercepted = false;
+          window.indexedDB.open = (name, version) => {
+            if (!intercepted) {
+              intercepted = true;
+              const proxyReq = {
+                result: null,
+                error: null,
+                onupgradeneeded: null,
+                onsuccess: null,
+                onerror: null,
+                onblocked: null,
+              };
+              openAStarted();
+              openAGate.then(() => {
+                const realReq = origOpen(name, version);
+                realReq.onupgradeneeded = (ev) => {
+                  proxyReq.result = realReq.result;
+                  if (typeof proxyReq.onupgradeneeded === 'function') proxyReq.onupgradeneeded(ev);
+                };
+                realReq.onsuccess = (ev) => {
+                  proxyReq.result = realReq.result;
+                  if (typeof proxyReq.onsuccess === 'function') proxyReq.onsuccess(ev);
+                };
+                realReq.onerror = (ev) => {
+                  proxyReq.error = realReq.error;
+                  if (typeof proxyReq.onerror === 'function') proxyReq.onerror(ev);
+                };
+                realReq.onblocked = (ev) => {
+                  if (typeof proxyReq.onblocked === 'function') proxyReq.onblocked(ev);
+                };
+              });
+              return proxyReq;
+            }
+            return origOpen(name, version);
+          };
+
+          const writeProjA = H.saveProjectDB(staleProjA);
+          const writeStkA = H.saveStickerDB({ ...baseSticker, name: 'Sticker A Stale' });
+          const writeTplA = H.saveTemplateDB({ ...baseTemplate, name: 'Template A Stale' });
+          await openAStartedP;
+
+          // 2. Exclusões B (revB > revA) concluem COM SUCESSO no IndexedDB real
+          H.resetStudioDBConnectionForTests();
+          window.indexedDB.open = origOpen;
+          const delProjB = await H.deleteProjectDB('proj_del_idb_real');
+          const delStkB = await H.deleteStickerDB('stk_del_idb_real');
+          const delTplB = await H.deleteTemplateDB('tpl_del_idb_real');
+
+          // 3. Libera gravações antigas A para rodarem após as exclusões B
+          releaseOpenA();
+          const [resProjA, resStkA, resTplA] = await Promise.all([writeProjA, writeStkA, writeTplA]);
+
+          return { delProjB, delStkB, delTplB, resProjA, resStkA, resTplA };
+        },
+        { baseProj, staleProjA }
+      );
+
+      assert.equal(session1.delProjB.ok, true);
+      assert.equal(session1.delProjB.storage, 'indexeddb');
+      assert.equal(session1.delStkB.ok, true);
+      assert.equal(session1.delStkB.storage, 'indexeddb');
+      assert.equal(session1.delTplB.ok, true);
+      assert.equal(session1.delTplB.storage, 'indexeddb');
+      assert.ok(session1.delProjB.revision > session1.resProjA.revision);
+      assert.ok(session1.delStkB.revision > session1.resStkA.revision);
+      assert.ok(session1.delTplB.revision > session1.resTplA.revision);
+
+      const rawSession1 = await readAllRawIDBStores(page1);
+      assert.deepEqual(rawSession1.projects, [], 'Projeto excluído não pode ter sido ressuscitado no IndexedDB');
+      assert.deepEqual(rawSession1.stickers, [], 'Figurinha excluída não pode ter sido ressuscitada no IndexedDB');
+      assert.deepEqual(rawSession1.templates, [], 'Template excluído não pode ter sido ressuscitado no IndexedDB');
+    } finally {
+      await ctx1.close();
+    }
+
+    // Session 2: reopen persistent profile and confirm none of the deleted records reappear
+    const ctx2 = await chromium.launchPersistentContext(userDataDir, { headless: true });
+    try {
+      const page2 = await ctx2.newPage();
+      await page2.goto(`${baseUrl}/__test_harness.html`, { waitUntil: 'load' });
+
+      const loaded = await page2.evaluate(async () => {
+        const H = window.__STUDIO_HARNESS__;
+        return {
+          projects: await H.loadAllProjectsDB(),
+          stickers: await H.loadAllStickersDB(),
+          templates: await H.loadAllTemplatesDB(),
+        };
+      });
+
+      assert.deepEqual(loaded.projects, []);
+      assert.deepEqual(loaded.stickers, []);
+      assert.deepEqual(loaded.templates, []);
+    } finally {
+      await ctx2.close();
+    }
+  });
 });

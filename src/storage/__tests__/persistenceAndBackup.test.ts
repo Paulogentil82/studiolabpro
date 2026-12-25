@@ -4,6 +4,8 @@ import {
   assetStore,
   commitAtomicBackupRestoreDB,
   deleteProjectDB,
+  deleteStickerDB,
+  deleteTemplateDB,
   loadAllProjectsDB,
   loadAllStickersDB,
   loadAllTemplatesDB,
@@ -1489,5 +1491,123 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
     assert.equal(loaded.length, 1);
     assert.equal(loaded[0].name, 'Versão B Recente');
     assert.equal((loaded[0].stories[0].layers[1] as { text: string }).text, 'Texto B');
+  });
+
+  it('P5.6a — Gravação A atrasada antes da transação IndexedDB não ressuscita projeto excluído com sucesso por exclusão B mais recente no IndexedDB', async () => {
+    const baseProj = makeProject('p_idb_del_race', 'Projeto Base', 'a1', { text: 'Base' });
+    assert.equal((await saveProjectDB(baseProj)).ok, true);
+
+    let releaseAOpen!: () => void;
+    let aOpenStarted!: () => void;
+    const aOpenStartedP = new Promise<void>((r) => { aOpenStarted = r; });
+    const aOpenGate = new Promise<void>((r) => { releaseAOpen = r; });
+
+    // 1. Gravação A recebe revisão antiga (revA) e fica atrasada antes de iniciar sua transação no IndexedDB
+    resetStudioDBConnectionForTests();
+    mockIDB.config.onOpenDelay = async () => {
+      mockIDB.config.onOpenDelay = undefined;
+      aOpenStarted();
+      await aOpenGate;
+    };
+    const staleWriteA = saveProjectDB(
+      makeProject('p_idb_del_race', 'Edição A Antiga', 'a1', { text: 'Ressuscitado A' })
+    );
+    await aOpenStartedP;
+
+    // 2. Exclusão B (revB > revA) é concluída COM SUCESSO no IndexedDB
+    resetStudioDBConnectionForTests();
+    const delResB = await deleteProjectDB('p_idb_del_race');
+    assert.equal(delResB.ok, true);
+    assert.equal(delResB.storage, 'indexeddb');
+
+    // 3. Gravação antiga A inicia sua transação no IndexedDB depois da exclusão B
+    releaseAOpen();
+    const resA = await staleWriteA;
+    assert.equal(resA.ok, true);
+    assert.ok((delResB.revision || 0) > (resA.revision || 0));
+
+    // 4. Projeto excluído NÃO pode ter sido ressuscitado no IndexedDB nem na reabertura
+    assert.equal(
+      mockIDB.stores.get(STORES.projects)?.has('p_idb_del_race'),
+      false,
+      'Gravação antiga A não pode regravar projeto excluído no IndexedDB'
+    );
+    resetStudioDBConnectionForTests();
+    const loaded = await loadAllProjectsDB();
+    assert.deepEqual(loaded.map((p) => p.id), []);
+
+    // 5. Uma gravação C MAIS RECENTE (revC > revB) com o mesmo ID deve continuar sendo permitida
+    const newerWriteC = await saveProjectDB(
+      makeProject('p_idb_del_race', 'Recriado C Mais Novo', 'a1', { text: 'Novo C' })
+    );
+    assert.equal(newerWriteC.ok, true);
+    assert.ok((newerWriteC.revision || 0) > (delResB.revision || 0));
+    const afterRecreate = await loadAllProjectsDB();
+    assert.equal(afterRecreate.length, 1);
+    assert.equal(afterRecreate[0].name, 'Recriado C Mais Novo');
+  });
+
+  it('P5.6b — Gravação A atrasada antes da transação IndexedDB não ressuscita figurinha nem template excluídos com sucesso no IndexedDB', async () => {
+    const baseStory = makeStory('s_tpl_race', 'Slide Base', 'a1', 'Base');
+    const baseSticker: SavedSticker = {
+      id: 'stk_idb_del_race',
+      name: 'Sticker Base',
+      assetId: 'a1',
+      category: 'PNGs',
+      favorite: false,
+      createdAt: 1700000000000,
+      width: 200,
+      height: 200,
+    };
+    const baseTemplate: UserTemplate = {
+      id: 'tpl_idb_del_race',
+      name: 'Template Base',
+      createdAt: 1700000000000,
+      thumbnailAssetId: 'a1',
+      storySnapshot: baseStory,
+    };
+
+    assert.equal((await saveStickerDB(baseSticker)).ok, true);
+    assert.equal((await saveTemplateDB(baseTemplate)).ok, true);
+
+    let releaseOpen!: () => void;
+    let openStarted!: () => void;
+    const openStartedP = new Promise<void>((r) => { openStarted = r; });
+    const openGate = new Promise<void>((r) => { releaseOpen = r; });
+
+    // 1. Gravações A (figurinha e template) recebem revisões antigas e atrasam antes da transação IDB
+    resetStudioDBConnectionForTests();
+    mockIDB.config.onOpenDelay = async () => {
+      mockIDB.config.onOpenDelay = undefined;
+      openStarted();
+      await openGate;
+    };
+    const staleStickerA = saveStickerDB({ ...baseSticker, name: 'Sticker A Antigo' });
+    const staleTemplateA = saveTemplateDB({ ...baseTemplate, name: 'Template A Antigo' });
+    await openStartedP;
+
+    // 2. Exclusões B (mais recentes) concluem COM SUCESSO no IndexedDB
+    resetStudioDBConnectionForTests();
+    const delStkB = await deleteStickerDB('stk_idb_del_race');
+    const delTplB = await deleteTemplateDB('tpl_idb_del_race');
+    assert.equal(delStkB.ok, true);
+    assert.equal(delStkB.storage, 'indexeddb');
+    assert.equal(delTplB.ok, true);
+    assert.equal(delTplB.storage, 'indexeddb');
+
+    // 3. Gravações antigas A iniciam depois
+    releaseOpen();
+    const [resStkA, resTplA] = await Promise.all([staleStickerA, staleTemplateA]);
+    assert.equal(resStkA.ok, true);
+    assert.equal(resTplA.ok, true);
+    assert.ok((delStkB.revision || 0) > (resStkA.revision || 0));
+    assert.ok((delTplB.revision || 0) > (resTplA.revision || 0));
+
+    // 4. Nem figurinha nem template podem ter sido ressuscitados no IndexedDB ou na reabertura
+    assert.equal(mockIDB.stores.get(STORES.stickers)?.has('stk_idb_del_race'), false);
+    assert.equal(mockIDB.stores.get(STORES.templates)?.has('tpl_idb_del_race'), false);
+    resetStudioDBConnectionForTests();
+    assert.deepEqual((await loadAllStickersDB()).map((s) => s.id), []);
+    assert.deepEqual((await loadAllTemplatesDB()).map((t) => t.id), []);
   });
 });
