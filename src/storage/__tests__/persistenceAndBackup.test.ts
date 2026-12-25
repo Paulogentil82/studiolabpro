@@ -1,0 +1,1104 @@
+import { describe, it, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  assetStore,
+  commitAtomicBackupRestoreDB,
+  deleteProjectDB,
+  loadAllProjectsDB,
+  loadAllStickersDB,
+  loadAllTemplatesDB,
+  loadWorkspaceDB,
+  LS_KEYS,
+  resetStudioDBConnectionForTests,
+  saveProjectDB,
+  saveStickerDB,
+  saveTemplateDB,
+  saveWorkspaceDB,
+  StoragePersistenceError,
+  STORES,
+  WorkspacePayload,
+} from '../indexedDB';
+import {
+  buildActiveProjectSnapshot,
+  buildFullBackupExportPayload,
+  buildSingleProjectExportPayload,
+  collectAssetIdsFromProjects,
+  collectAssetIdsFromStories,
+  planMergedRestore,
+  validateBackupJson,
+} from '../backupManager';
+import {
+  BrandKit,
+  ProjectRecord,
+  SavedSticker,
+  StoryDoc,
+  UserTemplate,
+} from '../../types/studio';
+
+// ==================== TRANSACTIONAL IN-MEMORY INDEXEDDB MOCK ====================
+interface MockIDBConfig {
+  failOpen?: boolean;
+  failNextPutError?: Error | null;
+  quotaLimitBytes?: number | null;
+}
+
+class TransactionalMockIDB {
+  public stores = new Map<string, Map<string, unknown>>();
+  public config: MockIDBConfig = {};
+  private keyPaths = new Map<string, string>();
+
+  createFactory(): IDBFactory {
+    const self = this;
+
+    const factory = {
+      open(_name: string, _version?: number) {
+        const req: Record<string, unknown> = {
+          result: null,
+          error: null,
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        };
+
+        queueMicrotask(() => {
+          if (self.config.failOpen) {
+            req.error = new Error('IndexedDB open blocked');
+            if (typeof req.onerror === 'function') {
+              (req.onerror as (ev: unknown) => void)({ target: req });
+            }
+            return;
+          }
+
+          const db = self.createDatabaseHandle();
+          req.result = db;
+          if (typeof req.onupgradeneeded === 'function') {
+            (req.onupgradeneeded as (ev: unknown) => void)({ target: req });
+          }
+          if (typeof req.onsuccess === 'function') {
+            (req.onsuccess as (ev: unknown) => void)({ target: req });
+          }
+        });
+
+        return req as unknown as IDBOpenDBRequest;
+      },
+    };
+
+    return factory as unknown as IDBFactory;
+  }
+
+  private getCurrentBytes(extraMap?: Map<string, Map<string, unknown>>): number {
+    let total = 0;
+    const source = extraMap || this.stores;
+    for (const [, map] of source) {
+      for (const [, val] of map) {
+        total += JSON.stringify(val).length;
+      }
+    }
+    return total;
+  }
+
+  private createDatabaseHandle(): IDBDatabase {
+    const self = this;
+
+    const objectStoreNames = {
+      contains: (name: string) => self.stores.has(name),
+    };
+
+    return {
+      objectStoreNames,
+      onclose: null,
+      createObjectStore(name: string, opts?: { keyPath?: string }) {
+        if (!self.stores.has(name)) {
+          self.stores.set(name, new Map());
+        }
+        if (opts?.keyPath) {
+          self.keyPaths.set(name, opts.keyPath);
+        }
+        return {};
+      },
+      transaction(storeNames: string | string[], mode: IDBTransactionMode = 'readonly') {
+        const names = Array.isArray(storeNames) ? storeNames : [storeNames];
+        // Stage isolated copies of all stores in this transaction for real atomic rollback
+        const staged = new Map<string, Map<string, unknown>>();
+        for (const [storeName, storeMap] of self.stores.entries()) {
+          staged.set(storeName, new Map(storeMap));
+        }
+
+        let aborted = false;
+        let completed = false;
+        let txError: unknown = null;
+
+        const tx: Record<string, unknown> = {
+          mode,
+          error: null,
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          abort() {
+            if (aborted || completed) return;
+            aborted = true;
+            // Discard staged mutations — committed self.stores remains untouched!
+            queueMicrotask(() => {
+              tx.error = txError || Object.assign(new Error('Transaction aborted'), { name: 'AbortError' });
+              if (typeof tx.onabort === 'function') {
+                (tx.onabort as (ev: unknown) => void)({ target: tx });
+              }
+            });
+          },
+          objectStore(storeName: string) {
+            if (!names.includes(storeName)) {
+              throw new Error(`Store ${storeName} not in transaction scope`);
+            }
+            const storeMap = staged.get(storeName)!;
+            const keyPath = self.keyPaths.get(storeName) || 'id';
+
+            return {
+              put(value: Record<string, unknown>) {
+                const req: Record<string, unknown> = {
+                  result: undefined,
+                  error: null,
+                  onsuccess: null,
+                  onerror: null,
+                };
+                if (aborted) return req;
+
+                const injected = self.config.failNextPutError;
+                if (injected) {
+                  self.config.failNextPutError = null;
+                  txError = injected;
+                  req.error = injected;
+                  tx.error = injected;
+                  aborted = true;
+                  queueMicrotask(() => {
+                    if (typeof req.onerror === 'function') {
+                      (req.onerror as (ev: unknown) => void)({ target: req });
+                    }
+                    if (typeof tx.onabort === 'function') {
+                      (tx.onabort as (ev: unknown) => void)({ target: tx });
+                    }
+                  });
+                  return req;
+                }
+
+                const key = String(value[keyPath]);
+                const clonedVal = JSON.parse(JSON.stringify(value));
+                storeMap.set(key, clonedVal);
+
+                if (
+                  self.config.quotaLimitBytes !== null &&
+                  self.config.quotaLimitBytes !== undefined &&
+                  self.getCurrentBytes(staged) > self.config.quotaLimitBytes
+                ) {
+                  const qErr = Object.assign(new Error('QuotaExceededError: storage limit reached'), {
+                    name: 'QuotaExceededError',
+                  });
+                  txError = qErr;
+                  req.error = qErr;
+                  tx.error = qErr;
+                  aborted = true;
+                  queueMicrotask(() => {
+                    if (typeof req.onerror === 'function') {
+                      (req.onerror as (ev: unknown) => void)({ target: req });
+                    }
+                    if (typeof tx.onabort === 'function') {
+                      (tx.onabort as (ev: unknown) => void)({ target: tx });
+                    }
+                  });
+                  return req;
+                }
+
+                queueMicrotask(() => {
+                  if (aborted) return;
+                  req.result = key;
+                  if (typeof req.onsuccess === 'function') {
+                    (req.onsuccess as (ev: unknown) => void)({ target: req });
+                  }
+                });
+                return req;
+              },
+              get(key: string) {
+                const req: Record<string, unknown> = {
+                  result: undefined,
+                  error: null,
+                  onsuccess: null,
+                  onerror: null,
+                };
+                queueMicrotask(() => {
+                  if (aborted) return;
+                  const found = storeMap.get(key);
+                  req.result = found ? JSON.parse(JSON.stringify(found)) : undefined;
+                  if (typeof req.onsuccess === 'function') {
+                    (req.onsuccess as (ev: unknown) => void)({ target: req });
+                  }
+                });
+                return req;
+              },
+              getAll() {
+                const req: Record<string, unknown> = {
+                  result: [],
+                  error: null,
+                  onsuccess: null,
+                  onerror: null,
+                };
+                queueMicrotask(() => {
+                  if (aborted) return;
+                  req.result = Array.from(storeMap.values()).map((v) => JSON.parse(JSON.stringify(v)));
+                  if (typeof req.onsuccess === 'function') {
+                    (req.onsuccess as (ev: unknown) => void)({ target: req });
+                  }
+                });
+                return req;
+              },
+              delete(key: string) {
+                const req: Record<string, unknown> = {
+                  result: undefined,
+                  error: null,
+                  onsuccess: null,
+                  onerror: null,
+                };
+                if (!aborted) storeMap.delete(key);
+                queueMicrotask(() => {
+                  if (aborted) return;
+                  if (typeof req.onsuccess === 'function') {
+                    (req.onsuccess as (ev: unknown) => void)({ target: req });
+                  }
+                });
+                return req;
+              },
+            };
+          },
+        };
+
+        // Commit at end of macrotask turn if not aborted
+        setTimeout(() => {
+          if (aborted || completed) return;
+          completed = true;
+          if (mode === 'readwrite') {
+            for (const name of names) {
+              const updated = staged.get(name);
+              if (updated) self.stores.set(name, updated);
+            }
+          }
+          if (typeof tx.oncomplete === 'function') {
+            (tx.oncomplete as (ev: unknown) => void)({ target: tx });
+          }
+        }, 0);
+
+        return tx;
+      },
+    } as unknown as IDBDatabase;
+  }
+}
+
+class MockLocalStorage implements Storage {
+  private map = new Map<string, string>();
+  public failSetItemError: Error | null = null;
+  public quotaLimitBytes: number | null = null;
+
+  get length(): number {
+    return this.map.size;
+  }
+
+  clear(): void {
+    this.map.clear();
+  }
+
+  getItem(key: string): string | null {
+    return this.map.has(key) ? this.map.get(key)! : null;
+  }
+
+  key(index: number): string | null {
+    return Array.from(this.map.keys())[index] ?? null;
+  }
+
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+
+  setItem(key: string, value: string): void {
+    if (this.failSetItemError) {
+      throw this.failSetItemError;
+    }
+    if (this.quotaLimitBytes !== null) {
+      let total = value.length;
+      for (const [k, v] of this.map.entries()) {
+        if (k !== key) total += v.length;
+      }
+      if (total > this.quotaLimitBytes) {
+        throw Object.assign(new Error('QuotaExceededError'), { name: 'QuotaExceededError' });
+      }
+    }
+    this.map.set(key, String(value));
+  }
+}
+
+// ==================== FIXTURE BUILDERS ====================
+function makeBrand(logoAssetId?: string): BrandKit {
+  return {
+    handle: '@studiolab.test',
+    colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+    primaryFont: 'Playfair Display',
+    secondaryFont: 'Montserrat',
+    logoAssetId,
+  };
+}
+
+function makeStory(id: string, name: string, assetId: string, extraText = 'Headline'): StoryDoc {
+  return {
+    id,
+    name,
+    bg: '#090D18',
+    layers: [
+      {
+        id: `img_${id}`,
+        name: 'Foto Principal',
+        type: 'image',
+        assetId,
+        shape: 'none',
+        radius: 0,
+        x: 540,
+        y: 960,
+        w: 900,
+        h: 1200,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+      },
+      {
+        id: `txt_${id}`,
+        name: 'Texto',
+        type: 'sticker',
+        text: extraText,
+        fontFamily: 'Montserrat',
+        fontSize: 64,
+        fontWeight: 700,
+        align: 'center',
+        letterSpacing: 0,
+        lineHeight: 1.2,
+        color: '#FFFFFF',
+        color2: '#845EF7',
+        effect: 'clean',
+        curveRadius: 0,
+        maxWidth: 800,
+        outlineColor: '#000000',
+        outlineWidth: 0,
+        x: 540,
+        y: 400,
+        w: 700,
+        h: 120,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+      },
+    ],
+    filter: {
+      preset: 'none',
+      intensity: 100,
+      brightness: 100,
+      contrast: 100,
+      saturation: 100,
+      temperature: 0,
+      vignette: 0,
+      scrimTop: 0,
+      scrimBottom: 0,
+    },
+    gobo: { type: 'none', opacity: 0, blur: 0, rotation: 0 },
+    effects: {
+      grain: false,
+      grainAmount: 0,
+      lightLeak: false,
+      lightLeakAmount: 0,
+      softBloom: false,
+      softBloomAmount: 0,
+    },
+  };
+}
+
+function makeProject(
+  id: string,
+  name: string,
+  assetId: string,
+  opts?: { text?: string; logoAssetId?: string; audioAssetId?: string }
+): ProjectRecord {
+  const story = makeStory(`story_${id}`, `Story ${name}`, assetId, opts?.text || `Texto ${name}`);
+  return {
+    id,
+    name,
+    canvasFormat: 'story-9-16',
+    audio: opts?.audioAssetId
+      ? {
+          assetId: opts.audioAssetId,
+          name: 'Trilha Teste',
+          durationSec: 12,
+          startSec: 0,
+          volume: 80,
+          fadeOutSec: 1,
+          enabled: true,
+        }
+      : null,
+    captionData: { caption: `Legenda ${name}`, hashtags: '#teste', bio: '' },
+    stories: [story],
+    currentStoryId: story.id,
+    brand: makeBrand(opts?.logoAssetId),
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000,
+  };
+}
+
+// ==================== TEST SUITE ====================
+describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atômica e Importação', () => {
+  let mockIDB: TransactionalMockIDB;
+  let mockLS: MockLocalStorage;
+  const origIDB = (globalThis as { indexedDB?: unknown }).indexedDB;
+  const origLS = (globalThis as { localStorage?: unknown }).localStorage;
+
+  beforeEach(() => {
+    mockIDB = new TransactionalMockIDB();
+    mockLS = new MockLocalStorage();
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: mockIDB.createFactory(),
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: mockLS,
+      configurable: true,
+      writable: true,
+    });
+    resetStudioDBConnectionForTests();
+    assetStore.clearMemoryCacheForTests();
+  });
+
+  afterEach(() => {
+    Object.defineProperty(globalThis, 'indexedDB', {
+      value: origIDB,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: origLS,
+      configurable: true,
+      writable: true,
+    });
+    resetStudioDBConnectionForTests();
+    assetStore.clearMemoryCacheForTests();
+  });
+
+  // ------------------------------------------------------------------
+  // PRIORIDADE 1 — SALVAMENTO (IndexedDB, localStorage, Quota, Assets, Switch Abort)
+  // ------------------------------------------------------------------
+  it('P1.1 — Propaga falhas reais de IndexedDB, localStorage e cota (nunca retorna sucesso falso)', async () => {
+    const proj = makeProject('p1', 'Campanha 1', 'asset_1');
+    const ws: WorkspacePayload = {
+      key: 'main',
+      activeProjectId: proj.id,
+      stories: proj.stories,
+      currentStoryId: proj.currentStoryId,
+      brand: proj.brand,
+      updatedAt: Date.now(),
+    };
+
+    // Caso A: IndexedDB falha por cota, localStorage também falha por cota
+    mockIDB.config.quotaLimitBytes = 20;
+    mockLS.quotaLimitBytes = 20;
+
+    const projRes = await saveProjectDB(proj);
+    assert.equal(projRes.ok, false);
+    assert.equal(projRes.quotaExceeded, true);
+    assert.match(projRes.error || '', /cota|esgotado/i);
+
+    const wsRes = await saveWorkspaceDB(ws);
+    assert.equal(wsRes.ok, false);
+    assert.equal(wsRes.quotaExceeded, true);
+
+    // Caso B: IndexedDB bloqueado (failOpen), localStorage falha com SecurityError
+    resetStudioDBConnectionForTests();
+    mockIDB.config.failOpen = true;
+    mockIDB.config.quotaLimitBytes = null;
+    mockLS.quotaLimitBytes = null;
+    mockLS.failSetItemError = new Error('SecurityError: storage disabled');
+
+    const projRes2 = await saveProjectDB(proj);
+    assert.equal(projRes2.ok, false);
+    assert.equal(projRes2.quotaExceeded, false);
+
+    // Caso C: IndexedDB bloqueado, mas localStorage funciona como fallback
+    mockLS.failSetItemError = null;
+    const projRes3 = await saveProjectDB(proj);
+    assert.equal(projRes3.ok, true);
+    assert.equal(projRes3.storage, 'localstorage');
+    const loaded = await loadAllProjectsDB();
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].id, 'p1');
+  });
+
+  it('P1.2 — Propaga falha ao salvar mídia (asset) em cota excedida e notifica assinantes de erro', async () => {
+    mockIDB.config.quotaLimitBytes = 10;
+    let notifiedError: StoragePersistenceError | null = null;
+    const unsub = assetStore.subscribePersistenceErrors((err) => {
+      notifiedError = err;
+    });
+
+    await assert.rejects(
+      () => assetStore.registerAsset('data:image/png;base64,AAAAAAAAAAAAAAAAAAAA', 'Foto Grande', 'asset_fail', true),
+      (err: unknown) => {
+        assert.ok(err instanceof StoragePersistenceError);
+        assert.equal(err.quotaExceeded, true);
+        return true;
+      }
+    );
+
+    assert.ok(notifiedError !== null);
+    assert.equal((notifiedError as StoragePersistenceError).quotaExceeded, true);
+    // Asset não deve ser mantido no cache em memória como se tivesse sido salvo
+    assert.equal(assetStore.getDataUrl('asset_fail'), undefined);
+    unsub();
+  });
+
+  it('P1.3 — Ao trocar de projeto com falha de gravação, aborta a troca, preserva alterações em memória e marca erro', async () => {
+    const p1 = makeProject('p1', 'Projeto Atual', 'a1', { text: 'Original' });
+    const p2 = makeProject('p2', 'Outro Projeto', 'a2', { text: 'P2' });
+    assert.equal((await saveProjectDB(p1)).ok, true);
+    assert.equal((await saveProjectDB(p2)).ok, true);
+
+    // Usuário edita Projeto 1 em memória
+    const editedStories = JSON.parse(JSON.stringify(p1.stories)) as StoryDoc[];
+    (editedStories[0].layers[1] as { text: string }).text = 'Edição Não Salva Crucial';
+
+    // Simula falha total de armazenamento no momento da troca
+    mockIDB.config.quotaLimitBytes = 10;
+    mockLS.quotaLimitBytes = 10;
+
+    // Simula o fluxo exato de switchProject:
+    let activeProjectId = p1.id;
+    let currentStories = editedStories;
+    let saveStatus: 'idle' | 'saving' | 'saved' | 'error' = 'idle';
+
+    saveStatus = 'saving';
+    const snap = buildActiveProjectSnapshot({
+      activeProjectId,
+      projects: [p1, p2],
+      stories: currentStories,
+      currentStoryId: currentStories[0].id,
+      brand: p1.brand,
+      canvasFormat: 'story-9-16',
+      projectAudio: null,
+      captionData: p1.captionData!,
+    });
+    const wsRes = await saveWorkspaceDB(snap.workspace);
+    const projRes = snap.updatedProject ? await saveProjectDB(snap.updatedProject) : { ok: true };
+
+    if (!wsRes.ok || !projRes.ok) {
+      saveStatus = 'error';
+      // Aborta troca!
+    } else {
+      activeProjectId = p2.id;
+      currentStories = p2.stories;
+      saveStatus = 'saved';
+    }
+
+    assert.equal(saveStatus, 'error');
+    assert.equal(activeProjectId, 'p1');
+    assert.equal((currentStories[0].layers[1] as { text: string }).text, 'Edição Não Salva Crucial');
+  });
+
+  // ------------------------------------------------------------------
+  // PRIORIDADE 2 — BACKUP CONSISTENTE (edição imediata + assets ausentes)
+  // ------------------------------------------------------------------
+  it('P2.1 — Editar e exportar imediatamente antes do autosave inclui a alteração mais recente e restaura com fidelidade', async () => {
+    const imgUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const assetId = await assetStore.registerAsset(imgUrl, 'Foto P1', 'asset_immediate');
+    const p1 = makeProject('p_immediate', 'Campanha Relâmpago', assetId, { text: 'Texto Antigo' });
+    assert.equal((await saveProjectDB(p1)).ok, true);
+
+    // Simula edição imediata em memória SEM aguardar timer de autosave e SEM atualizar projects[] ainda
+    const editedStories = JSON.parse(JSON.stringify(p1.stories)) as StoryDoc[];
+    (editedStories[0].layers[1] as { text: string }).text = 'Texto Editado Imediatamente';
+
+    // buildActiveProjectSnapshot retorna diretamente o snapshot atualizado sem depender de stateRef após setProjects
+    const snap = buildActiveProjectSnapshot({
+      activeProjectId: p1.id,
+      projects: [p1], // lista ainda com texto antigo!
+      stories: editedStories,
+      currentStoryId: editedStories[0].id,
+      brand: p1.brand,
+      canvasFormat: 'story-9-16',
+      projectAudio: null,
+      captionData: p1.captionData!,
+    });
+
+    assert.ok(snap.updatedProject);
+    assert.equal((await saveProjectDB(snap.updatedProject!)).ok, true);
+    const ids = collectAssetIdsFromStories(snap.updatedProject!.stories, [], [], snap.updatedProject!.brand, snap.updatedProject!.audio);
+    const { assets, missing } = await assetStore.resolveAssetsForExport(ids);
+    assert.equal(missing.length, 0);
+    assert.equal(assets[assetId], imgUrl);
+
+    const exportedJson = JSON.stringify(buildSingleProjectExportPayload(snap.updatedProject!, assets, missing));
+
+    // Valida e confirma que o texto recém-editado está no arquivo exportado
+    const validation = validateBackupJson(exportedJson, { expectedKind: 'single-project' });
+    assert.equal(validation.valid, true);
+    assert.equal(
+      (validation.normalized!.projects[0].stories[0].layers[1] as { text: string }).text,
+      'Texto Editado Imediatamente'
+    );
+  });
+
+  it('P2.2 — Detecta assets ausentes na exportação (e recupera assets presentes apenas no IndexedDB)', async () => {
+    const imgInDB = 'data:image/png;base64,SU1HX0lOX0RC';
+    await assetStore.registerAsset(imgInDB, 'No DB', 'asset_only_in_db', true);
+    // Limpa cache em memória para testar busca lazy no IndexedDB
+    assetStore.clearMemoryCacheForTests();
+
+    const { assets, missing } = await assetStore.resolveAssetsForExport([
+      'asset_only_in_db',
+      'asset_inexistente_123',
+    ]);
+
+    assert.equal(assets['asset_only_in_db'], imgInDB);
+    assert.deepEqual(missing, ['asset_inexistente_123']);
+  });
+
+  // ------------------------------------------------------------------
+  // PRIORIDADE 3 — RESTAURAÇÃO SEGURA (2+ projetos, validação, colisões, rollback atômico)
+  // ------------------------------------------------------------------
+  it('P3.1 — Rejeita arquivos JSON inválidos, esquema corrompido ou assets malformados antes de gravar', () => {
+    // 1. JSON quebrado
+    const r1 = validateBackupJson('{ quebrado');
+    assert.equal(r1.valid, false);
+    assert.ok(r1.errors.length > 0);
+
+    // 2. Sem projetos
+    const r2 = validateBackupJson(JSON.stringify({ type: 'full-backup', version: '3.3', projects: [] }));
+    assert.equal(r2.valid, false);
+
+    // 3. Camada com tipo desconhecido
+    const badProj = makeProject('p_bad', 'Bad', 'a1');
+    (badProj.stories[0].layers[0] as unknown as { type: string }).type = 'invalid-layer-type';
+    const r3 = validateBackupJson(JSON.stringify({ type: 'single-project', version: '3.3', project: badProj, assets: {} }));
+    assert.equal(r3.valid, false);
+    assert.match(r3.errors.join(' '), /tipo de camada desconhecido/i);
+
+    // 4. Asset corrompido (não é data: URL)
+    const okProj = makeProject('p_ok', 'Ok', 'a1');
+    const r4 = validateBackupJson(
+      JSON.stringify({ type: 'single-project', version: '3.3', project: okProj, assets: { a1: 'http://evil.invalid/x.png' } })
+    );
+    assert.equal(r4.valid, false);
+    assert.match(r4.errors.join(' '), /data URL/i);
+
+    // 5. Asset referenciado ausente gera aviso + lista exata de missingAssetIds
+    const r5 = validateBackupJson(
+      JSON.stringify({ type: 'single-project', version: '3.3', project: okProj, assets: {} })
+    );
+    assert.equal(r5.valid, true);
+    assert.deepEqual(r5.missingAssetIds, ['a1']);
+    assert.ok(r5.warnings.length > 0);
+  });
+
+  it('P3.2 — Restaura 2 projetos com imagens distintas preservando biblioteca existente e remapeando colisões de projetos, imagens, áudio, figurinhas e templates', async () => {
+    // Ambiente existente no dispositivo:
+    const existingImg = 'data:image/png;base64,RVhJU1RJTkdfSU1HX0JZVEU=';
+    const existingAudio = 'data:audio/mp3;base64,RVhJU1RJTkdfQVVESU8=';
+    await assetStore.registerAsset(existingImg, 'Foto Existente', 'shared_asset_id');
+    await assetStore.registerAsset(existingAudio, 'Áudio Existente', 'shared_audio_id');
+
+    const existingProj = makeProject('proj_same_id', 'Projeto Existente', 'shared_asset_id', {
+      text: 'Texto Existente Intacto',
+      audioAssetId: 'shared_audio_id',
+    });
+    const existingSticker: SavedSticker = {
+      id: 'stk_same_id',
+      name: 'Sticker Existente',
+      assetId: 'shared_asset_id',
+      category: 'PNGs',
+      favorite: true,
+      createdAt: 1700000000000,
+      width: 200,
+      height: 200,
+    };
+    const existingTemplate: UserTemplate = {
+      id: 'tpl_same_id',
+      name: 'Template Existente',
+      createdAt: 1700000000000,
+      thumbnailAssetId: 'shared_asset_id',
+      storySnapshot: existingProj.stories[0],
+    };
+
+    assert.equal((await saveProjectDB(existingProj)).ok, true);
+    assert.equal((await saveStickerDB(existingSticker)).ok, true);
+    assert.equal((await saveTemplateDB(existingTemplate)).ok, true);
+
+    // Backup com 2 projetos, imagens distintas, e colisões propositais de IDs (com bytes DIFERENTES!)
+    const backupImg1 = 'data:image/png;base64,QkFDS1VQX0lNR18xX0RJRkZFUkVOVA==';
+    const backupImg2 = 'data:image/png;base64,QkFDS1VQX0lNR18yX1VOSVFVRQ==';
+    const backupAudio = 'data:audio/mp3;base64,QkFDS1VQX0FVRElPX0RJRkZFUkVOVA==';
+
+    const backupProj1 = makeProject('proj_same_id', 'Campanha Backup 1', 'shared_asset_id', {
+      text: 'Texto Backup 1',
+      audioAssetId: 'shared_audio_id',
+    });
+    const backupProj2 = makeProject('proj_backup_2', 'Campanha Backup 2', 'asset_b2', {
+      text: 'Texto Backup 2',
+    });
+    const backupSticker: SavedSticker = {
+      id: 'stk_same_id',
+      name: 'Sticker Backup',
+      assetId: 'shared_asset_id',
+      category: 'Frases',
+      favorite: false,
+      createdAt: 1700000001000,
+      width: 300,
+      height: 150,
+    };
+    const backupTemplate: UserTemplate = {
+      id: 'tpl_same_id',
+      name: 'Template Backup',
+      createdAt: 1700000001000,
+      thumbnailAssetId: 'shared_asset_id',
+      storySnapshot: backupProj1.stories[0],
+    };
+
+    const backupPayload = buildFullBackupExportPayload(
+      [backupProj1, backupProj2],
+      [backupSticker],
+      [backupTemplate],
+      backupProj1.brand,
+      {
+        shared_asset_id: backupImg1,
+        shared_audio_id: backupAudio,
+        asset_b2: backupImg2,
+      }
+    );
+
+    const knownAssets = await assetStore.getAllKnownAssetsMap();
+    const validation = validateBackupJson(JSON.stringify(backupPayload), {
+      expectedKind: 'full-backup',
+      knownLocalAssetIds: new Set(knownAssets.keys()),
+    });
+    assert.equal(validation.valid, true);
+    assert.equal(validation.missingAssetIds.length, 0);
+
+    const plan = planMergedRestore(validation.normalized!, {
+      projects: [existingProj],
+      stickers: [existingSticker],
+      templates: [existingTemplate],
+      knownAssets,
+    });
+
+    // Colisões devem ter sido detectadas e remapeadas
+    assert.equal(plan.collisions.projects, 1);
+    assert.equal(plan.collisions.assets, 2); // shared_asset_id + shared_audio_id
+    assert.equal(plan.collisions.stickers, 1);
+    assert.equal(plan.collisions.templates, 1);
+
+    // Commita atomicamente
+    const commitRes = await commitAtomicBackupRestoreDB(plan.batch);
+    assert.equal(commitRes.ok, true);
+
+    // Verifica que TODOS os 3 projetos existem no IndexedDB (1 existente + 2 restaurados)
+    const dbProjects = await loadAllProjectsDB();
+    assert.equal(dbProjects.length, 3);
+
+    const persistedExisting = dbProjects.find((p) => p.id === 'proj_same_id');
+    const persistedRestored1 = dbProjects.find((p) => p.name === 'Campanha Backup 1 (Restaurado)');
+    const persistedRestored2 = dbProjects.find((p) => p.id === 'proj_backup_2');
+    assert.ok(persistedExisting, 'Projeto existente deve permanecer intacto');
+    assert.ok(persistedRestored1, 'Projeto 1 do backup deve ser restaurado com novo ID');
+    assert.ok(persistedRestored2, 'Projeto 2 do backup deve ser restaurado');
+
+    // Verifica integridade das imagens (sem sobrescrever imagem existente!)
+    const existingImgLayer = persistedExisting!.stories[0].layers[0] as { assetId: string };
+    const restored1ImgLayer = persistedRestored1!.stories[0].layers[0] as { assetId: string };
+    const restored2ImgLayer = persistedRestored2!.stories[0].layers[0] as { assetId: string };
+
+    assert.equal(existingImgLayer.assetId, 'shared_asset_id');
+    assert.notEqual(restored1ImgLayer.assetId, 'shared_asset_id');
+    assert.equal(restored2ImgLayer.assetId, 'asset_b2');
+
+    assert.equal(await assetStore.getDataUrlOrLoad(existingImgLayer.assetId), existingImg);
+    assert.equal(await assetStore.getDataUrlOrLoad(restored1ImgLayer.assetId), backupImg1);
+    assert.equal(await assetStore.getDataUrlOrLoad(restored2ImgLayer.assetId), backupImg2);
+
+    // Verifica áudio remapeado sem sobrescrever áudio existente
+    assert.equal(persistedExisting!.audio!.assetId, 'shared_audio_id');
+    assert.notEqual(persistedRestored1!.audio!.assetId, 'shared_audio_id');
+    assert.equal(await assetStore.getDataUrlOrLoad(persistedExisting!.audio!.assetId), existingAudio);
+    assert.equal(await assetStore.getDataUrlOrLoad(persistedRestored1!.audio!.assetId), backupAudio);
+
+    // Verifica stickers e templates preservados + referências reescritas
+    const dbStickers = await loadAllStickersDB();
+    assert.equal(dbStickers.length, 2);
+    const restoredSticker = dbStickers.find((s) => s.name === 'Sticker Backup');
+    assert.ok(restoredSticker);
+    assert.equal(restoredSticker!.assetId, restored1ImgLayer.assetId);
+
+    const dbTemplates = await loadAllTemplatesDB();
+    assert.equal(dbTemplates.length, 2);
+    const restoredTpl = dbTemplates.find((t) => t.name === 'Template Backup');
+    assert.ok(restoredTpl);
+    assert.equal(restoredTpl!.thumbnailAssetId, restored1ImgLayer.assetId);
+    assert.equal(
+      (restoredTpl!.storySnapshot.layers[0] as { assetId: string }).assetId,
+      restored1ImgLayer.assetId
+    );
+  });
+
+  it('P3.3 — Rollback atômico no IndexedDB: falha após gravar 1º de 2 projetos reverte TUDO e preserva dados existentes', async () => {
+    // Seed inicial no IndexedDB
+    const origImg = 'data:image/png;base64,T1JJR0lOQUxfSU1H';
+    await assetStore.registerAsset(origImg, 'Orig', 'asset_orig');
+    const origProj = makeProject('proj_orig', 'Projeto Original Seguro', 'asset_orig');
+    assert.equal((await saveProjectDB(origProj)).ok, true);
+
+    // Backup com 2 projetos + 2 imagens
+    const bImg1 = 'data:image/png;base64,QklNRzE=';
+    const bImg2 = 'data:image/png;base64,QklNRzI=';
+    const bProj1 = makeProject('proj_b1', 'Backup Proj 1', 'asset_b1');
+    const bProj2 = makeProject('proj_b2', 'Backup Proj 2', 'asset_b2');
+
+    const payload = buildFullBackupExportPayload([bProj1, bProj2], [], [], bProj1.brand, {
+      asset_b1: bImg1,
+      asset_b2: bImg2,
+    });
+    const knownAssets = await assetStore.getAllKnownAssetsMap();
+    const validation = validateBackupJson(JSON.stringify(payload), {
+      expectedKind: 'full-backup',
+      knownLocalAssetIds: new Set(knownAssets.keys()),
+    });
+    const plan = planMergedRestore(validation.normalized!, {
+      projects: [origProj],
+      stickers: [],
+      templates: [],
+      knownAssets,
+    });
+
+    // Injeta QuotaExceededError no 2º projeto (index === 1), DEPOIS de todos os assets e do 1º projeto já terem sido colocados na transação!
+    const commitRes = await commitAtomicBackupRestoreDB(plan.batch, {
+      onBeforeRecordWrite: (storeName, index) => {
+        if (storeName === STORES.projects && index === 1) {
+          throw Object.assign(new Error('QuotaExceededError simulated mid-restore'), {
+            name: 'QuotaExceededError',
+          });
+        }
+      },
+    });
+
+    assert.equal(commitRes.ok, false);
+    assert.equal(commitRes.quotaExceeded, true);
+
+    // Prova real de rollback: lê novamente do IndexedDB!
+    const dbProjects = await loadAllProjectsDB();
+    assert.equal(dbProjects.length, 1, 'Projeto 1 do backup NÃO pode ter ficado parcialmente gravado');
+    assert.equal(dbProjects[0].id, 'proj_orig');
+
+    // Assets do backup também NÃO podem ter sido confirmados no DB nem no cache em memória
+    assert.equal(assetStore.getDataUrl('asset_b1'), undefined);
+    assert.equal(assetStore.getDataUrl('asset_b2'), undefined);
+    assert.equal(await assetStore.getDataUrlOrLoad('asset_b1'), undefined);
+    assert.equal(await assetStore.getDataUrlOrLoad('asset_orig'), origImg);
+  });
+
+  it('P3.4 — Rollback no fallback de localStorage quando IndexedDB está indisponível e ocorre falha no meio da restauração', async () => {
+    resetStudioDBConnectionForTests();
+    mockIDB.config.failOpen = true;
+
+    const origProj = makeProject('proj_ls_orig', 'Projeto LS Original', 'demo_1');
+    assert.equal((await saveProjectDB(origProj)).ok, true);
+
+    const bProj1 = makeProject('proj_ls_1', 'LS Backup 1', 'demo_1');
+    const bProj2 = makeProject('proj_ls_2', 'LS Backup 2', 'demo_1');
+
+    const res = await commitAtomicBackupRestoreDB(
+      {
+        assets: [],
+        projects: [bProj1, bProj2],
+        stickers: [],
+        templates: [],
+      },
+      {
+        onBeforeRecordWrite: (storeName, index) => {
+          if (storeName === STORES.projects && index === 1) {
+            throw Object.assign(new Error('QuotaExceededError'), { name: 'QuotaExceededError' });
+          }
+        },
+      }
+    );
+
+    assert.equal(res.ok, false);
+    assert.equal(res.quotaExceeded, true);
+
+    const loaded = await loadAllProjectsDB();
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].id, 'proj_ls_orig');
+    assert.ok(mockLS.getItem(LS_KEYS.projects)?.includes('proj_ls_orig'));
+  });
+
+  // ------------------------------------------------------------------
+  // PRIORIDADE 4 — IMPORTAÇÃO INDIVIDUAL SEM RACE CONDITION
+  // ------------------------------------------------------------------
+  it('P4.1 — Importar projeto individual valida, preserva projetos existentes, grava atomicamente e retorna projeto pronto para abertura imediata', async () => {
+    const imgExisting = 'data:image/png;base64,RVhJU1Q=';
+    const imgImported = 'data:image/png;base64,SU1QT1JURUQ=';
+    await assetStore.registerAsset(imgExisting, 'Exist', 'a_exist');
+
+    const existingProj = makeProject('p_open', 'Projeto Aberto', 'a_exist');
+    assert.equal((await saveProjectDB(existingProj)).ok, true);
+
+    const importedSource = makeProject('p_imported', 'Campanha Recebida', 'a_imp', {
+      text: 'Slide Importado!',
+    });
+    const fileJson = JSON.stringify(
+      buildSingleProjectExportPayload(importedSource, { a_imp: imgImported })
+    );
+
+    const knownAssets = await assetStore.getAllKnownAssetsMap();
+    const validation = validateBackupJson(fileJson, {
+      expectedKind: 'single-project',
+      knownLocalAssetIds: new Set(knownAssets.keys()),
+    });
+    assert.equal(validation.valid, true);
+
+    const plan = planMergedRestore(
+      validation.normalized!,
+      {
+        projects: [existingProj],
+        stickers: [],
+        templates: [],
+        knownAssets,
+      },
+      { collisionSuffix: 'Importado' }
+    );
+
+    const commitRes = await commitAtomicBackupRestoreDB(plan.batch);
+    assert.equal(commitRes.ok, true);
+
+    // O projeto importado é entregue diretamente em plan.firstRestoredProject (sem buscar em stateRef defasado)
+    assert.equal(plan.firstRestoredProject.id, 'p_imported');
+    assert.equal(plan.firstRestoredProject.name, 'Campanha Recebida');
+    assert.equal(plan.mergedProjects.length, 2);
+
+    // Workspace salvo já aponta para o projeto importado como ativo
+    const ws = await loadWorkspaceDB();
+    assert.ok(ws);
+    assert.equal(ws!.activeProjectId, 'p_imported');
+    assert.equal(await assetStore.getDataUrlOrLoad('a_imp'), imgImported);
+
+    // deleteProjectDB também retorna ok: true
+    const delRes = await deleteProjectDB('p_imported');
+    assert.equal(delRes.ok, true);
+    const remaining = await loadAllProjectsDB();
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].id, 'p_open');
+  });
+
+  it('P4.2 — Coleta todos os tipos de asset referenciados (image, before-after, grid, widget, brand logo, audio, stickers, templates)', () => {
+    const p = makeProject('p_full', 'Completo', 'img_main', {
+      logoAssetId: 'logo_brand',
+      audioAssetId: 'audio_track',
+    });
+    p.stories[0].layers.push(
+      {
+        id: 'ba1',
+        name: 'BA',
+        type: 'before-after',
+        beforeAssetId: 'img_before',
+        afterAssetId: 'img_after',
+        splitPercent: 50,
+        orientation: 'vertical',
+        beforeLabel: 'Antes',
+        afterLabel: 'Depois',
+        radius: 0,
+        dividerColor: '#fff',
+        x: 0,
+        y: 0,
+        w: 500,
+        h: 500,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+      },
+      {
+        id: 'g1',
+        name: 'Grid',
+        type: 'grid',
+        gridPreset: '2-split-v',
+        gap: 8,
+        radius: 0,
+        cells: [
+          { id: 'c1', assetId: 'img_grid_1', zoom: 1, offsetX: 0, offsetY: 0 },
+          { id: 'c2', assetId: 'img_grid_2', zoom: 1, offsetX: 0, offsetY: 0 },
+        ],
+        x: 0,
+        y: 0,
+        w: 500,
+        h: 500,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+      },
+      {
+        id: 'w1',
+        name: 'Widget',
+        type: 'widget',
+        widgetType: 'testimonial',
+        theme: 'dark',
+        color: '#845EF7',
+        title: 'Ótimo',
+        options: [],
+        coverAssetId: 'img_cover',
+        avatarAssetId: 'img_avatar',
+        x: 0,
+        y: 0,
+        w: 500,
+        h: 300,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+      }
+    );
+
+    const ids = collectAssetIdsFromProjects([p]);
+    assert.deepEqual(
+      ids.sort(),
+      [
+        'audio_track',
+        'img_after',
+        'img_avatar',
+        'img_before',
+        'img_cover',
+        'img_grid_1',
+        'img_grid_2',
+        'img_main',
+        'logo_brand',
+      ].sort()
+    );
+  });
+});

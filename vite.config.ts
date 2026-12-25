@@ -17,7 +17,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'StoryLab Studio Pro',
           short_name: 'StoryLab',
-          description: 'Estúdio criativo 100% offline para Stories, Reels, Feed 4:5, Carrosséis e figurinhas PNG.',
+          description: 'Estúdio criativo local-first para Stories, Reels, Feed 4:5, Carrosséis e figurinhas PNG.',
           theme_color: '#070A13',
           background_color: '#070A13',
           display: 'standalone',

@@ -165,23 +165,31 @@ export const StickerStudio: React.FC = () => {
     def: CatalogStickerDef,
     rendered: { dataUrl: string; width: number; height: number }
   ) => {
-    const assetId = await assetStore.registerAsset(rendered.dataUrl, def.name);
-    const maxDim = 480;
-    const sc = Math.min(maxDim / rendered.width, maxDim / rendered.height);
-    addImageLayer(assetId, def.name, {
-      w: Math.max(120, Math.round(rendered.width * sc)),
-      h: Math.max(80, Math.round(rendered.height * sc)),
-    });
-    showToast(`"${def.name}" inserida no Story!`);
+    try {
+      const assetId = await assetStore.registerAsset(rendered.dataUrl, def.name);
+      const maxDim = 480;
+      const sc = Math.min(maxDim / rendered.width, maxDim / rendered.height);
+      addImageLayer(assetId, def.name, {
+        w: Math.max(120, Math.round(rendered.width * sc)),
+        h: Math.max(80, Math.round(rendered.height * sc)),
+      });
+      showToast(`"${def.name}" inserida no Story!`);
+    } catch {
+      // Storage persistence error already reported
+    }
   };
 
   const handleSaveCatalogToLibrary = async (
     def: CatalogStickerDef,
     rendered: { dataUrl: string; width: number; height: number }
   ) => {
-    const targetCat = mapEditoriaToLibraryCategory(def.editoria);
-    await savePngToLibrary(rendered.dataUrl, def.name, targetCat, rendered.width, rendered.height);
-    showToast(`"${def.name}" salva em ${targetCat} na Biblioteca!`);
+    try {
+      const targetCat = mapEditoriaToLibraryCategory(def.editoria);
+      await savePngToLibrary(rendered.dataUrl, def.name, targetCat, rendered.width, rendered.height);
+      showToast(`"${def.name}" salva em ${targetCat} na Biblioteca!`);
+    } catch {
+      // Storage persistence error already reported
+    }
   };
 
   // --- Advanced Text Creator state (syncs with selected StickerTextLayer if selected) ---
@@ -404,18 +412,22 @@ export const StickerStudio: React.FC = () => {
     if (!pngSourceImg) return;
     const processed = renderCustomizedPng(pngSourceImg, pngOpts, 640);
     const dataUrl = processed.toDataURL('image/png');
-    if (alsoSaveToLib) {
-      await savePngToLibrary(dataUrl, pngName, 'PNGs', processed.width, processed.height);
-      showToast('PNG salvo na Biblioteca!');
-    } else {
-      const assetId = await assetStore.registerAsset(dataUrl, pngName);
-      const maxDim = 480;
-      const sc = Math.min(maxDim / processed.width, maxDim / processed.height);
-      addImageLayer(assetId, pngName, {
-        w: Math.round(processed.width * sc),
-        h: Math.round(processed.height * sc),
-      });
-      showToast('PNG personalizado inserido no Story!');
+    try {
+      if (alsoSaveToLib) {
+        await savePngToLibrary(dataUrl, pngName, 'PNGs', processed.width, processed.height);
+        showToast('PNG salvo na Biblioteca!');
+      } else {
+        const assetId = await assetStore.registerAsset(dataUrl, pngName);
+        const maxDim = 480;
+        const sc = Math.min(maxDim / processed.width, maxDim / processed.height);
+        addImageLayer(assetId, pngName, {
+          w: Math.round(processed.width * sc),
+          h: Math.round(processed.height * sc),
+        });
+        showToast('PNG personalizado inserido no Story!');
+      }
+    } catch {
+      // Storage persistence error already reported
     }
   };
 

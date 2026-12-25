@@ -57,6 +57,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
     activeProjectName,
     setProjectsModalOpen,
     saveStatus,
+    saveErrorMessage,
   } = useStudio();
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -147,19 +148,28 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
           <span className="truncate">{activeProjectName}</span>
         </button>
         {saveStatus === 'saving' && (
-          <span className="text-[10px] text-purple-300 hidden md:flex items-center gap-1 animate-pulse" title="Salvando alterações...">
+          <span
+            className="text-[10px] text-purple-300 flex items-center gap-1 animate-pulse shrink-0"
+            title="Salvando alterações no dispositivo..."
+          >
             <span className="w-1.5 h-1.5 rounded-full bg-purple-400"></span>
-            <span>Salvando</span>
+            <span className="hidden sm:inline">Salvando</span>
           </span>
         )}
         {saveStatus === 'saved' && (
-          <span className="text-[10px] text-emerald-300 hidden md:flex items-center gap-1" title="Salvo no dispositivo">
+          <span
+            className="text-[10px] text-emerald-300 flex items-center gap-1 shrink-0"
+            title="Alterações confirmadas no armazenamento local"
+          >
             <Check className="w-3 h-3 text-emerald-400" />
-            <span>Salvo</span>
+            <span className="hidden sm:inline">Salvo</span>
           </span>
         )}
         {saveStatus === 'error' && (
-          <span className="text-[10px] text-rose-300 hidden md:flex items-center gap-1" title="Erro ao salvar no IndexedDB">
+          <span
+            className="text-[10px] text-rose-300 flex items-center gap-1 shrink-0 font-semibold"
+            title={saveErrorMessage || 'Erro ao salvar no armazenamento local'}
+          >
             <AlertTriangle className="w-3 h-3 text-rose-400" />
             <span>Erro ao salvar</span>
           </span>

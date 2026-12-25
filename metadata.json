@@ -1,6 +1,6 @@
 {
   "name": "StoryLab Studio Pro",
-  "description": "Estúdio criativo completo 100% offline para criação de Stories 9:16 em 1080×1920, figurinhas PNG transparentes, widgets editáveis, filtros Pro e grades interativas para Instagram.",
+  "description": "Estúdio criativo local-first para criação de Stories 9:16 em 1080×1920, figurinhas PNG transparentes, widgets editáveis, filtros Pro e grades interativas para Instagram.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

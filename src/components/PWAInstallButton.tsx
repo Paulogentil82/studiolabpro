@@ -13,7 +13,7 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={() => install()}
-        title="Instalar StoryLab Studio como aplicativo offline no dispositivo"
+        title="Instalar StoryLab Studio como aplicativo PWA no dispositivo"
         className="px-2.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-xs font-bold text-emerald-200 flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
       >
         <DownloadCloud className="w-3.5 h-3.5" />
@@ -58,7 +58,7 @@ export const PWAInstallButton: React.FC = () => {
                 </button>
               </div>
               <p className="text-slate-300 leading-relaxed">
-                Use o <strong className="text-white">StoryLab Studio</strong> em tela cheia e 100% offline direto da sua tela inicial:
+                Use o <strong className="text-white">StoryLab Studio</strong> em tela cheia com salvamento local e suporte offline após o primeiro carregamento (fontes do Google usam cache ou fontes do sistema quando sem rede):
               </p>
               <ol className="space-y-2 text-slate-200 bg-[#090D18] border border-white/10 rounded-xl p-3">
                 <li className="flex items-start gap-2">
@@ -100,9 +100,12 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-full bg-amber-500/90 backdrop-blur-md px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-xl border border-amber-300/60">
+    <div
+      className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-full bg-amber-500/90 backdrop-blur-md px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-xl border border-amber-300/60"
+      title="Edição e salvamento locais ativos. Fontes externas do Google usam cache prévio ou fontes do sistema."
+    >
       <WifiOff className="w-3.5 h-3.5" />
-      <span>Modo Offline Ativo — salvando localmente</span>
+      <span>Modo Offline — salvamento local ativo (fontes em cache/sistema)</span>
     </div>
   );
 };

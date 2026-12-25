@@ -77,9 +77,9 @@ export const ProjectsModal: React.FC = () => {
   const handleImportProjectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    await importProjectJson(file);
+    const ok = await importProjectJson(file);
     e.target.value = '';
-    setProjectsModalOpen(false);
+    if (ok) setProjectsModalOpen(false);
   };
 
   return (
@@ -105,7 +105,7 @@ export const ProjectsModal: React.FC = () => {
                 Meus Projetos & Campanhas
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
-                Gerencie projetos, exporte campanhas e faça backup geral offline
+                Gerencie projetos, exporte campanhas e faça backup local em JSON
               </p>
             </div>
           </div>
@@ -196,10 +196,10 @@ export const ProjectsModal: React.FC = () => {
             return (
               <div
                 key={proj.id}
-                onClick={() => {
+                onClick={async () => {
                   if (!isEditing && !isActive) {
-                    switchProject(proj.id);
-                    setProjectsModalOpen(false);
+                    const ok = await switchProject(proj.id);
+                    if (ok) setProjectsModalOpen(false);
                   }
                 }}
                 className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition ${
@@ -267,9 +267,9 @@ export const ProjectsModal: React.FC = () => {
                   {!isActive && (
                     <button
                       type="button"
-                      onClick={() => {
-                        switchProject(proj.id);
-                        setProjectsModalOpen(false);
+                      onClick={async () => {
+                        const ok = await switchProject(proj.id);
+                        if (ok) setProjectsModalOpen(false);
                       }}
                       className="px-2.5 py-1.5 rounded-lg bg-[#845EF7]/25 hover:bg-[#845EF7] text-[11px] font-bold text-white transition"
                     >

@@ -481,30 +481,40 @@ export const FotosGradesTab: React.FC = () => {
   const handleUploadPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const assetId = await assetStore.registerFile(file);
-    addImageLayer(assetId, file.name.replace(/\.[^.]+$/, '').slice(0, 20));
-    extractPaletteFromAsset(assetId, false);
-    showToast('Foto adicionada ao Story e paleta extraída!');
-    e.target.value = '';
+    try {
+      const assetId = await assetStore.registerFile(file);
+      addImageLayer(assetId, file.name.replace(/\.[^.]+$/, '').slice(0, 20));
+      extractPaletteFromAsset(assetId, false);
+      showToast('Foto adicionada ao Story e paleta extraída!');
+    } catch {
+      // Storage persistence error already reported by assetStore listener
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const handleReplaceGridCellPhoto = async (e: React.ChangeEvent<HTMLInputElement>, cellIdx: number) => {
     const file = e.target.files?.[0];
     if (!file || !selectedLayer || selectedLayer.type !== 'grid') return;
-    const assetId = await assetStore.registerFile(file);
-    updateLayer(
-      selectedLayer.id,
-      (l) => {
-        if (l.type !== 'grid') return l;
-        const cells = l.cells.map((c, idx) =>
-          idx === cellIdx ? { ...c, assetId, zoom: 1, offsetX: 0, offsetY: 0 } : c
-        );
-        return { ...l, cells };
-      },
-      true
-    );
-    showToast(`Foto da célula ${cellIdx + 1} atualizada!`);
-    e.target.value = '';
+    try {
+      const assetId = await assetStore.registerFile(file);
+      updateLayer(
+        selectedLayer.id,
+        (l) => {
+          if (l.type !== 'grid') return l;
+          const cells = l.cells.map((c, idx) =>
+            idx === cellIdx ? { ...c, assetId, zoom: 1, offsetX: 0, offsetY: 0 } : c
+          );
+          return { ...l, cells };
+        },
+        true
+      );
+      showToast(`Foto da célula ${cellIdx + 1} atualizada!`);
+    } catch {
+      // Error already surfaced to saveStatus & toast
+    } finally {
+      e.target.value = '';
+    }
   };
 
   const activeGrid = selectedLayer?.type === 'grid' ? selectedLayer : null;
@@ -559,14 +569,19 @@ export const FotosGradesTab: React.FC = () => {
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const assetId = await assetStore.registerFile(file);
-                    updateLayer(
-                      selectedLayer.id,
-                      (l) => (l.type === 'before-after' ? { ...l, beforeAssetId: assetId } : l),
-                      true
-                    );
-                    showToast('Foto "Antes" atualizada!');
-                    e.target.value = '';
+                    try {
+                      const assetId = await assetStore.registerFile(file);
+                      updateLayer(
+                        selectedLayer.id,
+                        (l) => (l.type === 'before-after' ? { ...l, beforeAssetId: assetId } : l),
+                        true
+                      );
+                      showToast('Foto "Antes" atualizada!');
+                    } catch {
+                      // Error already surfaced to saveStatus & toast
+                    } finally {
+                      e.target.value = '';
+                    }
                   }}
                 />
               </label>
@@ -580,14 +595,19 @@ export const FotosGradesTab: React.FC = () => {
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const assetId = await assetStore.registerFile(file);
-                    updateLayer(
-                      selectedLayer.id,
-                      (l) => (l.type === 'before-after' ? { ...l, afterAssetId: assetId } : l),
-                      true
-                    );
-                    showToast('Foto "Depois" atualizada!');
-                    e.target.value = '';
+                    try {
+                      const assetId = await assetStore.registerFile(file);
+                      updateLayer(
+                        selectedLayer.id,
+                        (l) => (l.type === 'before-after' ? { ...l, afterAssetId: assetId } : l),
+                        true
+                      );
+                      showToast('Foto "Depois" atualizada!');
+                    } catch {
+                      // Error already surfaced to saveStatus & toast
+                    } finally {
+                      e.target.value = '';
+                    }
                   }}
                 />
               </label>
@@ -2587,10 +2607,15 @@ export const WidgetsTab: React.FC = () => {
   const handleMusicCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !activeWidget) return;
-    const assetId = await assetStore.registerFile(file);
-    updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, coverAssetId: assetId } : l), true);
-    showToast('Capa do Music Player atualizada!');
-    e.target.value = '';
+    try {
+      const assetId = await assetStore.registerFile(file);
+      updateLayer(activeWidget.id, (l) => (l.type === 'widget' ? { ...l, coverAssetId: assetId } : l), true);
+      showToast('Capa do Music Player atualizada!');
+    } catch {
+      // Error already surfaced
+    } finally {
+      e.target.value = '';
+    }
   };
 
   return (
@@ -2827,14 +2852,19 @@ export const WidgetsTab: React.FC = () => {
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    const assetId = await assetStore.registerFile(file);
-                    updateLayer(
-                      activeWidget.id,
-                      (l) => (l.type === 'widget' ? { ...l, avatarAssetId: assetId } : l),
-                      true
-                    );
-                    showToast('Foto do depoimento atualizada!');
-                    e.target.value = '';
+                    try {
+                      const assetId = await assetStore.registerFile(file);
+                      updateLayer(
+                        activeWidget.id,
+                        (l) => (l.type === 'widget' ? { ...l, avatarAssetId: assetId } : l),
+                        true
+                      );
+                      showToast('Foto do depoimento atualizada!');
+                    } catch {
+                      // Error already surfaced
+                    } finally {
+                      e.target.value = '';
+                    }
                   }}
                 />
               </label>
@@ -3520,7 +3550,7 @@ export const MarcaTab: React.FC = () => {
       <div className="p-3.5 rounded-xl bg-[#0B1020] border border-white/10 space-y-2.5">
         <span className="font-bold text-white block">Backup Completo do Estúdio (.json)</span>
         <p className="text-[11px] text-slate-400 leading-relaxed">
-          Exporta todos os Stories, fotos importadas, Biblioteca de Figurinhas, Meus Templates e Kit de Marca em um único arquivo offline.
+          Exporta todos os projetos da biblioteca, fotos importadas, áudios, Figurinhas, Meus Templates e Kit de Marca em um único arquivo JSON local.
         </p>
         <div className="grid grid-cols-2 gap-2">
           <button

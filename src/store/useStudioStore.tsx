@@ -26,6 +26,7 @@ import {
 } from '../canvasEngine/stickerCatalog';
 import {
   assetStore,
+  commitAtomicBackupRestoreDB,
   deleteProjectDB,
   deleteStickerDB,
   deleteTemplateDB,
@@ -38,7 +39,19 @@ import {
   saveStickerDB,
   saveTemplateDB,
   saveWorkspaceDB,
+  StoragePersistenceError,
 } from '../storage/indexedDB';
+import {
+  BackupSummary,
+  buildActiveProjectSnapshot,
+  buildFullBackupExportPayload,
+  buildSingleProjectExportPayload,
+  collectAssetIdsFromProjects,
+  collectAssetIdsFromStories,
+  NormalizedBackupData,
+  planMergedRestore,
+  validateBackupJson,
+} from '../storage/backupManager';
 
 import {
   BeforeAfterLayer,
@@ -198,7 +211,7 @@ interface StudioContextValue {
   projectsModalOpen: boolean;
   setProjectsModalOpen: (v: boolean) => void;
   createNewProject: (name?: string) => Promise<void>;
-  switchProject: (projectId: string) => void;
+  switchProject: (projectId: string, projectOverride?: ProjectRecord) => Promise<boolean>;
   duplicateProject: (projectId: string) => Promise<void>;
   renameProject: (projectId: string, name: string) => Promise<void>;
   deleteProject: (projectId: string) => Promise<void>;
@@ -271,24 +284,30 @@ interface StudioContextValue {
   shareCurrentStory: () => Promise<void>;
   copyCurrentStoryPng: () => Promise<void>;
   exportIsolatedLayerPng: (layerId: string, mode: 'copy' | 'download') => Promise<void>;
-  exportCurrentProjectJson: () => void;
-  importProjectJson: (file: File) => Promise<void>;
-  exportFullBackupJson: () => void;
+  exportCurrentProjectJson: () => Promise<void>;
+  importProjectJson: (file: File) => Promise<boolean>;
+  exportFullBackupJson: () => Promise<void>;
   importFullBackupJson: (file: File) => Promise<void>;
   pendingRestoreBackup: {
-    payload: any;
+    normalized: NormalizedBackupData;
     fileName: string;
-    summary: {
-      projectsCount: number;
-      storiesCount: number;
-      stickersCount: number;
-      templatesCount: number;
-      assetsCount: number;
-    };
+    summary: BackupSummary;
+    existingProjectsCount: number;
   } | null;
   confirmRestoreFullBackup: () => Promise<void>;
   cancelRestoreFullBackup: () => void;
+  pendingIncompleteExport: {
+    kind: 'single-project' | 'full-backup';
+    fileName: string;
+    label: string;
+    payload: Record<string, unknown>;
+    missingAssetIds: string[];
+  } | null;
+  confirmIncompleteExport: () => void;
+  cancelIncompleteExport: () => void;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  saveErrorMessage: string | null;
+  reportStorageError: (err: unknown) => void;
   extractPaletteFromCurrentStory: () => void;
   extractedPhotoPalette: [string, string, string, string, string] | null;
   extractPaletteFromAsset: (assetId: string, applyDirectly?: boolean) => Promise<void>;
@@ -304,41 +323,6 @@ const StudioContext = createContext<StudioContextValue | null>(null);
 
 function clone<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj)) as T;
-}
-
-function collectAssetIdsFromStories(
-  stories: StoryDoc[],
-  stickers: SavedSticker[],
-  templates: UserTemplate[],
-  brand?: BrandKit,
-  audio?: ProjectAudioConfig | null
-): string[] {
-  const ids = new Set<string>();
-  const scanStory = (s: StoryDoc) => {
-    for (const l of s.layers) {
-      if (l.type === 'image' && l.assetId) ids.add(l.assetId);
-      if (l.type === 'before-after') {
-        if (l.beforeAssetId) ids.add(l.beforeAssetId);
-        if (l.afterAssetId) ids.add(l.afterAssetId);
-      }
-      if (l.type === 'grid') {
-        for (const c of l.cells) if (c.assetId) ids.add(c.assetId);
-      }
-      if (l.type === 'widget') {
-        if (l.coverAssetId) ids.add(l.coverAssetId);
-        if (l.avatarAssetId) ids.add(l.avatarAssetId);
-      }
-    }
-  };
-  stories.forEach(scanStory);
-  stickers.forEach((st) => ids.add(st.assetId));
-  templates.forEach((t) => {
-    ids.add(t.thumbnailAssetId);
-    scanStory(t.storySnapshot);
-  });
-  if (brand?.logoAssetId) ids.add(brand.logoAssetId);
-  if (audio?.assetId) ids.add(audio.assetId);
-  return Array.from(ids);
 }
 
 export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -385,17 +369,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [string, string, string, string, string] | null
   >(null);
   const [pendingRestoreBackup, setPendingRestoreBackup] = useState<{
-    payload: any;
+    normalized: NormalizedBackupData;
     fileName: string;
-    summary: {
-      projectsCount: number;
-      storiesCount: number;
-      stickersCount: number;
-      templatesCount: number;
-      assetsCount: number;
-    };
+    summary: BackupSummary;
+    existingProjectsCount: number;
+  } | null>(null);
+  const [pendingIncompleteExport, setPendingIncompleteExport] = useState<{
+    kind: 'single-project' | 'full-backup';
+    fileName: string;
+    label: string;
+    payload: Record<string, unknown>;
+    missingAssetIds: string[];
   } | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
 
   const canvasFormatSpec = useMemo(() => getCanvasFormatSpec(canvasFormat), [canvasFormat]);
 
@@ -410,6 +397,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [historyMeta, setHistoryMeta] = useState({ idx: -1, len: 0 });
   const toastTimerRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
+  const saveSeqRef = useRef<number>(0);
 
   const stateRef = useRef({
     stories,
@@ -426,6 +414,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     magicCutoutLayerId,
     activeProjectId,
     projects,
+    stickers,
+    userTemplates,
   });
   stateRef.current = {
     stories,
@@ -442,13 +432,32 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     magicCutoutLayerId,
     activeProjectId,
     projects,
+    stickers,
+    userTemplates,
   };
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(null), 3200);
   }, []);
+
+  const reportStorageError = useCallback(
+    (err: unknown) => {
+      const msg =
+        err instanceof StoragePersistenceError
+          ? err.message
+          : err instanceof Error
+          ? err.message
+          : typeof err === 'string'
+          ? err
+          : 'Falha ao salvar dados no dispositivo.';
+      setSaveStatus('error');
+      setSaveErrorMessage(msg);
+      showToast(`Erro ao salvar: ${msg}`);
+    },
+    [showToast]
+  );
 
   const pushSnapshot = useCallback((st: StoryDoc[], curId: string, selId: string | null) => {
     const snap = JSON.stringify({ stories: st, currentStoryId: curId, selectedLayerId: selId } satisfies HistorySnapshot);
@@ -469,10 +478,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pushSnapshot(s.stories, s.currentStoryId, s.selectedLayerId);
   }, [pushSnapshot]);
 
-  // Listen for async image hydration from AssetStore
+  // Listen for async image hydration & persistence errors from AssetStore
   useEffect(() => {
-    return assetStore.subscribe(() => setAssetRevision((v) => v + 1));
-  }, []);
+    const unsubImg = assetStore.subscribe(() => setAssetRevision((v) => v + 1));
+    const unsubErr = assetStore.subscribePersistenceErrors((err) => {
+      reportStorageError(err);
+    });
+    return () => {
+      unsubImg();
+      unsubErr();
+    };
+  }, [reportStorageError]);
 
   // Boot: Hydrate IndexedDB + Local Demo Photos + Seed Starter Stickers
   useEffect(() => {
@@ -531,7 +547,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           createdAt: now,
           updatedAt: now,
         };
-        await saveProjectDB(firstProj);
+        const saveFirstRes = await saveProjectDB(firstProj);
+        if (!saveFirstRes.ok) {
+          reportStorageError(saveFirstRes.error);
+        }
         initProjects = [firstProj];
         initProjectId = firstProj.id;
       } else {
@@ -562,21 +581,26 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           { text: 'NOVIDADE NO AR', effect: 'pill', cat: 'Negócios', ci: 0 },
           { text: '100% FEITO', effect: 'neon', cat: 'Frases', ci: 2 },
         ];
-        for (const seed of seeds) {
-          const rendered = renderTextStickerToPng(seed.text, seed.effect, initBrand, seed.ci);
-          const assetId = await assetStore.registerAsset(rendered.dataUrl, seed.text);
-          const rec: SavedSticker = {
-            id: `stk_lib_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            name: seed.text,
-            assetId,
-            category: seed.cat,
-            favorite: seed.ci === 0,
-            createdAt: Date.now(),
-            width: rendered.width,
-            height: rendered.height,
-          };
-          await saveStickerDB(rec);
-          finalStickers.push(rec);
+        try {
+          for (const seed of seeds) {
+            const rendered = renderTextStickerToPng(seed.text, seed.effect, initBrand, seed.ci);
+            const assetId = await assetStore.registerAsset(rendered.dataUrl, seed.text);
+            const rec: SavedSticker = {
+              id: `stk_lib_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              name: seed.text,
+              assetId,
+              category: seed.cat,
+              favorite: seed.ci === 0,
+              createdAt: Date.now(),
+              width: rendered.width,
+              height: rendered.height,
+            };
+            const stRes = await saveStickerDB(rec);
+            if (!stRes.ok) throw new Error(stRes.error);
+            finalStickers.push(rec);
+          }
+        } catch (err) {
+          reportStorageError(err);
         }
       }
 
@@ -604,28 +628,33 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           { id: 'ig_audio_original', cat: 'Badges IG' },
         ];
         const accentColor = initBrand.colors[0] || '#845EF7';
-        for (const item of packIds) {
-          const def = STORYLABS_STICKER_CATALOG.find((d) => d.id === item.id);
-          if (!def) continue;
-          const rendered = renderCatalogSticker(def, '#FFFFFF', accentColor);
-          const assetId = await assetStore.registerAsset(rendered.dataUrl, def.name);
-          const rec: SavedSticker = {
-            id: `stk_pack_${def.id}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-            name: def.name,
-            assetId,
-            category: item.cat,
-            favorite: Boolean(item.fav),
-            createdAt: Date.now(),
-            width: rendered.width,
-            height: rendered.height,
-          };
-          await saveStickerDB(rec);
-          finalStickers.push(rec);
-        }
         try {
-          window.localStorage.setItem(seededGeoIgKey, '1');
-        } catch {
-          // ignore storage quota errors
+          for (const item of packIds) {
+            const def = STORYLABS_STICKER_CATALOG.find((d) => d.id === item.id);
+            if (!def) continue;
+            const rendered = renderCatalogSticker(def, '#FFFFFF', accentColor);
+            const assetId = await assetStore.registerAsset(rendered.dataUrl, def.name);
+            const rec: SavedSticker = {
+              id: `stk_pack_${def.id}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+              name: def.name,
+              assetId,
+              category: item.cat,
+              favorite: Boolean(item.fav),
+              createdAt: Date.now(),
+              width: rendered.width,
+              height: rendered.height,
+            };
+            const stRes = await saveStickerDB(rec);
+            if (!stRes.ok) throw new Error(stRes.error);
+            finalStickers.push(rec);
+          }
+          try {
+            window.localStorage.setItem(seededGeoIgKey, '1');
+          } catch {
+            // ignore flag write failure
+          }
+        } catch (err) {
+          reportStorageError(err);
         }
       }
 
@@ -657,46 +686,61 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [pushSnapshot]);
 
-  // Debounced auto-save to IndexedDB (Workspace + Active Project)
+  // Debounced auto-save to IndexedDB (Workspace + Active Project) with real error propagation
   useEffect(() => {
     if (!ready) return;
     if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = window.setTimeout(() => {
-      const now = Date.now();
-      saveWorkspaceDB({
-        key: 'main',
-        activeProjectId,
-        canvasFormat,
-        audio: projectAudio,
-        captionData,
-        stories,
-        currentStoryId,
-        brand,
-        updatedAt: now,
-      });
-      if (activeProjectId) {
-        setProjects((prev) => {
-          const existing = prev.find((p) => p.id === activeProjectId);
-          if (!existing) return prev;
-          const updated: ProjectRecord = {
-            ...existing,
-            canvasFormat,
-            audio: projectAudio ? clone(projectAudio) : null,
-            captionData: clone(captionData),
-            stories: clone(stories),
-            currentStoryId,
-            brand: clone(brand),
-            updatedAt: now,
-          };
-          saveProjectDB(updated);
-          return prev.map((p) => (p.id === activeProjectId ? updated : p));
-        });
-      }
+      const seq = ++saveSeqRef.current;
+      setSaveStatus('saving');
+      setSaveErrorMessage(null);
+
+      (async () => {
+        try {
+          const snap = buildActiveProjectSnapshot({
+            activeProjectId: stateRef.current.activeProjectId,
+            projects: stateRef.current.projects,
+            stories: stateRef.current.stories,
+            currentStoryId: stateRef.current.currentStoryId,
+            brand: stateRef.current.brand,
+            canvasFormat: stateRef.current.canvasFormat,
+            projectAudio: stateRef.current.projectAudio,
+            captionData: stateRef.current.captionData,
+          });
+
+          const wsRes = await saveWorkspaceDB(snap.workspace);
+          const projRes = snap.updatedProject
+            ? await saveProjectDB(snap.updatedProject)
+            : { ok: true as const };
+
+          if (seq !== saveSeqRef.current) return;
+
+          if (wsRes.ok && projRes.ok) {
+            if (snap.updatedProject) {
+              stateRef.current.projects = snap.updatedProjects;
+              setProjects(snap.updatedProjects);
+            }
+            setSaveErrorMessage(null);
+            setSaveStatus('saved');
+          } else {
+            const errMsg =
+              (!projRes.ok && 'error' in projRes && projRes.error) ||
+              (!wsRes.ok && wsRes.error) ||
+              'Falha ao salvar alterações no armazenamento local.';
+            setSaveStatus('error');
+            setSaveErrorMessage(errMsg);
+            showToast(`Erro no salvamento automático: ${errMsg}`);
+          }
+        } catch (err) {
+          if (seq !== saveSeqRef.current) return;
+          reportStorageError(err);
+        }
+      })();
     }, 650);
     return () => {
       if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     };
-  }, [ready, stories, currentStoryId, brand, activeProjectId, canvasFormat, projectAudio, captionData]);
+  }, [ready, stories, currentStoryId, brand, activeProjectId, canvasFormat, projectAudio, captionData, reportStorageError, showToast]);
 
   const currentStory = useMemo(
     () => stories.find((s) => s.id === currentStoryId) || stories[0],
@@ -2005,20 +2049,31 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const tCtx = thumb.getContext('2d');
       if (tCtx) tCtx.drawImage(off, 0, 0, thumbW, thumbH);
       const thumbUrl = thumb.toDataURL('image/jpeg', 0.84);
-      const thumbnailAssetId = await assetStore.registerAsset(thumbUrl, `Thumb ${name}`);
+      setSaveStatus('saving');
+      try {
+        const thumbnailAssetId = await assetStore.registerAsset(thumbUrl, `Thumb ${name}`);
 
-      const tpl: UserTemplate = {
-        id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        name: name.trim() || `Meu Template ${userTemplates.length + 1}`,
-        createdAt: Date.now(),
-        thumbnailAssetId,
-        storySnapshot: clone(cur),
-      };
-      await saveTemplateDB(tpl);
-      setUserTemplates((prev) => [tpl, ...prev]);
-      showToast(`"${tpl.name}" salvo em Meus Templates`);
+        const tpl: UserTemplate = {
+          id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          name: name.trim() || `Meu Template ${userTemplates.length + 1}`,
+          createdAt: Date.now(),
+          thumbnailAssetId,
+          storySnapshot: clone(cur),
+        };
+        const res = await saveTemplateDB(tpl);
+        if (!res.ok) {
+          reportStorageError(res.error);
+          return;
+        }
+        setUserTemplates((prev) => [tpl, ...prev]);
+        setSaveStatus('saved');
+        setSaveErrorMessage(null);
+        showToast(`"${tpl.name}" salvo em Meus Templates`);
+      } catch (err) {
+        reportStorageError(err);
+      }
     },
-    [userTemplates.length, showToast]
+    [userTemplates.length, showToast, reportStorageError]
   );
 
   const applyUserTemplate = useCallback(
@@ -2043,15 +2098,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteUserTemplate = useCallback(
     async (id: string) => {
-      await deleteTemplateDB(id);
+      const res = await deleteTemplateDB(id);
+      if (!res.ok) {
+        reportStorageError(res.error);
+        return;
+      }
       setUserTemplates((prev) => prev.filter((t) => t.id !== id));
       showToast('Template excluído');
     },
-    [showToast]
+    [showToast, reportStorageError]
   );
 
   const savePngToLibrary = useCallback(
     async (dataUrl: string, name: string, category: StickerCategory, width: number, height: number) => {
+      setSaveStatus('saving');
       const assetId = await assetStore.registerAsset(dataUrl, name);
       const item: SavedSticker = {
         id: `stk_lib_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -2063,29 +2123,46 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         width,
         height,
       };
-      await saveStickerDB(item);
+      const res = await saveStickerDB(item);
+      if (!res.ok) {
+        const err = new StoragePersistenceError(res.error || 'Falha ao salvar figurinha.');
+        reportStorageError(err);
+        throw err;
+      }
       setStickers((prev) => [item, ...prev]);
+      setSaveStatus('saved');
+      setSaveErrorMessage(null);
       return item;
     },
-    []
+    [reportStorageError]
   );
 
-  const toggleStickerFavorite = useCallback(async (id: string) => {
-    setStickers((prev) => {
-      const next = prev.map((s) => (s.id === id ? { ...s, favorite: !s.favorite } : s));
-      const updated = next.find((s) => s.id === id);
-      if (updated) saveStickerDB(updated);
-      return next;
-    });
-  }, []);
+  const toggleStickerFavorite = useCallback(
+    async (id: string) => {
+      const target = stateRef.current.stickers.find((s) => s.id === id);
+      if (!target) return;
+      const updated = { ...target, favorite: !target.favorite };
+      const res = await saveStickerDB(updated);
+      if (!res.ok) {
+        reportStorageError(res.error);
+        return;
+      }
+      setStickers((prev) => prev.map((s) => (s.id === id ? updated : s)));
+    },
+    [reportStorageError]
+  );
 
   const deleteSavedSticker = useCallback(
     async (id: string) => {
-      await deleteStickerDB(id);
+      const res = await deleteStickerDB(id);
+      if (!res.ok) {
+        reportStorageError(res.error);
+        return;
+      }
       setStickers((prev) => prev.filter((s) => s.id !== id));
       showToast('Figurinha removida da biblioteca');
     },
-    [showToast]
+    [showToast, reportStorageError]
   );
 
   const generateBatchStickers = useCallback(
@@ -2392,8 +2469,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           patch.scheduledDate !== undefined ? patch.scheduledDate : target.scheduledDate,
         updatedAt: Date.now(),
       };
-      await saveProjectDB(updated);
+      setSaveStatus('saving');
+      const res = await saveProjectDB(updated);
+      if (!res.ok) {
+        reportStorageError(res.error);
+        return;
+      }
       setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+      setSaveStatus('saved');
+      setSaveErrorMessage(null);
       if (patch.scheduledDate === '') {
         showToast(`Agendamento removido de "${updated.name}".`);
       } else if (patch.scheduledDate) {
@@ -2402,7 +2486,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast(`Status de "${updated.name}" atualizado!`);
       }
     },
-    [showToast]
+    [showToast, reportStorageError]
   );
 
   const autoFixStoryAudit = useCallback(
@@ -2538,6 +2622,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // ==================== PROJECT AUDIO SOUNDTRACK ====================
   const uploadProjectAudio = useCallback(
     async (file: File) => {
+      setSaveStatus('saving');
       try {
         const durationSec = await probeAudioFileDuration(file);
         const assetId = await assetStore.registerFile(file);
@@ -2552,11 +2637,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         };
         setProjectAudio(cfg);
         showToast(`Áudio "${cfg.name}" carregado (${Math.round(cfg.durationSec)}s)!`);
-      } catch {
-        showToast('Não foi possível ler o arquivo de áudio (use MP3, WAV ou M4A).');
+      } catch (err) {
+        if (err instanceof StoragePersistenceError) {
+          reportStorageError(err);
+        } else {
+          setSaveStatus('error');
+          showToast('Não foi possível ler o arquivo de áudio (use MP3, WAV ou M4A).');
+        }
       }
     },
-    [showToast]
+    [showToast, reportStorageError]
   );
 
   const updateProjectAudio = useCallback((patch: Partial<ProjectAudioConfig>) => {
@@ -2572,17 +2662,23 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // ==================== BRAND KIT PRO (LOGO + 1-CLICK HARMONIZE) ====================
   const uploadBrandLogo = useCallback(
     async (file: File) => {
+      setSaveStatus('saving');
       try {
         const assetId = await assetStore.registerFile(file);
         const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 26) || 'Logo Marca';
         setBrand((prev) => ({ ...prev, logoAssetId: assetId, logoName: cleanName }));
         setAssetRevision((v) => v + 1);
         showToast(`Logo "${cleanName}" salva no Kit de Marca!`);
-      } catch {
-        showToast('Não foi possível carregar o arquivo da logo.');
+      } catch (err) {
+        if (err instanceof StoragePersistenceError) {
+          reportStorageError(err);
+        } else {
+          setSaveStatus('error');
+          showToast('Não foi possível carregar o arquivo da logo.');
+        }
       }
     },
-    [showToast]
+    [showToast, reportStorageError]
   );
 
   const removeBrandLogo = useCallback(() => {
@@ -2895,68 +2991,138 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [projects, activeProjectId]);
 
   const flushActiveProjectSnapshot = useCallback(async () => {
-    const {
-      activeProjectId: curPid,
-      projects: list,
-      stories: st,
-      currentStoryId: curSid,
-      brand: br,
-      canvasFormat: fmt,
-      projectAudio: aud,
-      captionData: cap,
-    } = stateRef.current;
-    if (!curPid) return;
-    const existing = list.find((p) => p.id === curPid);
-    if (!existing) return;
-    const updated: ProjectRecord = {
-      ...existing,
-      canvasFormat: fmt,
-      audio: aud ? clone(aud) : null,
-      captionData: clone(cap),
-      stories: clone(st),
-      currentStoryId: curSid,
-      brand: clone(br),
-      updatedAt: Date.now(),
+    if (autoSaveTimerRef.current) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const seq = ++saveSeqRef.current;
+    const snap = buildActiveProjectSnapshot({
+      activeProjectId: stateRef.current.activeProjectId,
+      projects: stateRef.current.projects,
+      stories: stateRef.current.stories,
+      currentStoryId: stateRef.current.currentStoryId,
+      brand: stateRef.current.brand,
+      canvasFormat: stateRef.current.canvasFormat,
+      projectAudio: stateRef.current.projectAudio,
+      captionData: stateRef.current.captionData,
+    });
+
+    const wsRes = await saveWorkspaceDB(snap.workspace);
+    const projRes = snap.updatedProject
+      ? await saveProjectDB(snap.updatedProject)
+      : { ok: true as const, storage: 'indexeddb' as const };
+
+    const ok = wsRes.ok && projRes.ok;
+    const error =
+      (!projRes.ok && 'error' in projRes && projRes.error) ||
+      (!wsRes.ok && wsRes.error) ||
+      undefined;
+    const quotaExceeded = Boolean(
+      (!projRes.ok && 'quotaExceeded' in projRes && projRes.quotaExceeded) ||
+        (!wsRes.ok && wsRes.quotaExceeded)
+    );
+
+    if (ok && snap.updatedProject) {
+      stateRef.current.projects = snap.updatedProjects;
+      setProjects(snap.updatedProjects);
+    }
+
+    return {
+      ok,
+      seq,
+      error,
+      quotaExceeded,
+      updatedProject: snap.updatedProject,
+      updatedProjects: snap.updatedProjects,
+      workspace: snap.workspace,
     };
-    await saveProjectDB(updated);
-    setProjects((prev) => prev.map((p) => (p.id === curPid ? updated : p)));
+  }, []);
+
+  const activateProjectRecord = useCallback(
+    (target: ProjectRecord) => {
+      stopAudioPreview();
+      const restoredStories = target.stories?.length
+        ? clone(target.stories)
+        : [createDefaultStory('Story 1')];
+      const restoredCurrentId = restoredStories.some((s) => s.id === target.currentStoryId)
+        ? target.currentStoryId
+        : restoredStories[0].id;
+      const restoredBrand = { ...DEFAULT_BRAND, ...(target.brand || {}) };
+      const restoredFormat = target.canvasFormat || 'story-9-16';
+      const restoredAudio = target.audio ? clone(target.audio) : null;
+      const restoredCaption = { ...DEFAULT_CAPTION, ...(target.captionData || {}) };
+
+      stateRef.current.activeProjectId = target.id;
+      stateRef.current.canvasFormat = restoredFormat;
+      stateRef.current.projectAudio = restoredAudio;
+      stateRef.current.captionData = restoredCaption;
+      stateRef.current.stories = restoredStories;
+      stateRef.current.currentStoryId = restoredCurrentId;
+      stateRef.current.brand = restoredBrand;
+
+      setActiveProjectId(target.id);
+      setCanvasFormat(restoredFormat);
+      setProjectAudio(restoredAudio);
+      setCaptionData(restoredCaption);
+      setStories(restoredStories);
+      setCurrentStoryId(restoredCurrentId);
+      setBrand(restoredBrand);
+      setSelectionIds([]);
+      setActiveGridCellIdx(null);
+      setIsPlayingAnim(false);
+      setScrubTimeSec(null);
+      historyRef.current = [];
+      historyIdxRef.current = -1;
+      pushSnapshot(restoredStories, restoredCurrentId, null);
+      setAssetRevision((v) => v + 1);
+    },
+    [pushSnapshot, setSelectionIds]
+  );
+
+  const triggerJsonDownload = useCallback((payload: unknown, fileName: string) => {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
   }, []);
 
   const saveNow = useCallback(async () => {
     setSaveStatus('saving');
+    setSaveErrorMessage(null);
     try {
-      await flushActiveProjectSnapshot();
-      const ok = await saveWorkspaceDB({
-        key: 'main',
-        activeProjectId: stateRef.current.activeProjectId,
-        canvasFormat: stateRef.current.canvasFormat,
-        audio: stateRef.current.projectAudio,
-        captionData: stateRef.current.captionData,
-        stories: stateRef.current.stories,
-        currentStoryId: stateRef.current.currentStoryId,
-        brand: stateRef.current.brand,
-        updatedAt: Date.now(),
-      });
-      if (ok) {
+      const res = await flushActiveProjectSnapshot();
+      if (res.ok) {
+        setSaveErrorMessage(null);
         setSaveStatus('saved');
         showToast('Projeto salvo com sucesso no dispositivo');
-        window.setTimeout(() => setSaveStatus('idle'), 3000);
       } else {
+        const msg = res.error || 'Falha ao gravar dados no armazenamento local.';
         setSaveStatus('error');
-        showToast('Erro: Falha ao gravar dados no IndexedDB.');
+        setSaveErrorMessage(msg);
+        showToast(`Erro ao salvar: ${msg}`);
       }
-    } catch {
-      setSaveStatus('error');
-      showToast('Erro crítico ao salvar dados.');
+    } catch (err) {
+      reportStorageError(err);
     }
-  }, [flushActiveProjectSnapshot, showToast]);
+  }, [flushActiveProjectSnapshot, showToast, reportStorageError]);
 
   const createNewProject = useCallback(
     async (customName?: string) => {
-      await flushActiveProjectSnapshot();
-      stopAudioPreview();
+      setSaveStatus('saving');
+      const flushRes = await flushActiveProjectSnapshot();
+      if (!flushRes.ok) {
+        const msg = flushRes.error || 'Falha ao salvar projeto atual.';
+        setSaveStatus('error');
+        setSaveErrorMessage(msg);
+        showToast(`Não foi possível criar novo projeto: ${msg}`);
+        return;
+      }
+
       const now = Date.now();
-      const name = (customName || '').trim() || `Projeto ${stateRef.current.projects.length + 1}`;
+      const name = (customName || '').trim() || `Projeto ${flushRes.updatedProjects.length + 1}`;
       const freshStory = createDefaultStory('Story 1');
       const built =
         demoPhotos.length > 0
@@ -2974,67 +3140,93 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createdAt: now,
         updatedAt: now,
       };
-      await saveProjectDB(newProj);
-      setProjects((prev) => [newProj, ...prev]);
-      setActiveProjectId(newProj.id);
-      setCanvasFormat('story-9-16');
-      setProjectAudio(null);
-      setCaptionData({ ...DEFAULT_CAPTION });
-      setStories(clone(newProj.stories));
-      setCurrentStoryId(newProj.currentStoryId);
-      setSelectionIds([]);
-      setActiveGridCellIdx(null);
-      historyRef.current = [];
-      historyIdxRef.current = -1;
-      pushSnapshot(newProj.stories, newProj.currentStoryId, null);
+      const saveRes = await saveProjectDB(newProj);
+      if (!saveRes.ok) {
+        reportStorageError(saveRes.error);
+        return;
+      }
+      const nextProjects = [newProj, ...flushRes.updatedProjects];
+      stateRef.current.projects = nextProjects;
+      setProjects(nextProjects);
+      activateProjectRecord(newProj);
+      const wsRes = await saveWorkspaceDB({
+        key: 'main',
+        activeProjectId: newProj.id,
+        canvasFormat: newProj.canvasFormat,
+        audio: null,
+        captionData: { ...DEFAULT_CAPTION },
+        stories: clone(newProj.stories),
+        currentStoryId: newProj.currentStoryId,
+        brand: clone(newProj.brand),
+        updatedAt: now,
+      });
+      if (wsRes.ok) {
+        setSaveStatus('saved');
+        setSaveErrorMessage(null);
+      } else {
+        reportStorageError(wsRes.error);
+      }
       showToast(`Projeto "${name}" criado!`);
     },
-    [demoPhotos, flushActiveProjectSnapshot, pushSnapshot, setSelectionIds, showToast]
+    [demoPhotos, flushActiveProjectSnapshot, activateProjectRecord, showToast, reportStorageError]
   );
 
   const switchProject = useCallback(
-    async (projectId: string) => {
-      const target = stateRef.current.projects.find((p) => p.id === projectId);
-      if (!target || projectId === stateRef.current.activeProjectId) return;
-      setSaveStatus('saving');
-      try {
-        await flushActiveProjectSnapshot();
-      } catch {
-        showToast('Aviso: Falha ao persistir alterações do projeto anterior.');
-      }
-      stopAudioPreview();
-      const restoredStories = target.stories?.length ? clone(target.stories) : [createDefaultStory('Story 1')];
-      const restoredCurrentId = restoredStories.some((s) => s.id === target.currentStoryId)
-        ? target.currentStoryId
-        : restoredStories[0].id;
-      const restoredBrand = { ...DEFAULT_BRAND, ...(target.brand || {}) };
+    async (projectId: string, projectOverride?: ProjectRecord): Promise<boolean> => {
+      const target = projectOverride || stateRef.current.projects.find((p) => p.id === projectId);
+      if (!target) return false;
+      if (!projectOverride && projectId === stateRef.current.activeProjectId) return true;
 
-      setActiveProjectId(target.id);
-      setCanvasFormat(target.canvasFormat || 'story-9-16');
-      setProjectAudio(target.audio ? clone(target.audio) : null);
-      setCaptionData({ ...DEFAULT_CAPTION, ...(target.captionData || {}) });
-      setStories(restoredStories);
-      setCurrentStoryId(restoredCurrentId);
-      setBrand(restoredBrand);
-      setSelectionIds([]);
-      setActiveGridCellIdx(null);
-      setIsPlayingAnim(false);
-      setScrubTimeSec(null);
-      historyRef.current = [];
-      historyIdxRef.current = -1;
-      pushSnapshot(restoredStories, restoredCurrentId, null);
-      setAssetRevision((v) => v + 1);
+      setSaveStatus('saving');
+      setSaveErrorMessage(null);
+      const flushRes = await flushActiveProjectSnapshot();
+      if (!flushRes.ok) {
+        // ABORT project switch on persistence failure — keep current edits safe in memory!
+        const msg = flushRes.error || 'Falha ao gravar alterações do projeto atual.';
+        setSaveStatus('error');
+        setSaveErrorMessage(msg);
+        showToast(`Troca cancelada: ${msg} Suas alterações permanecem abertas.`);
+        return false;
+      }
+
+      const freshTarget =
+        projectOverride || flushRes.updatedProjects.find((p) => p.id === projectId) || target;
+      activateProjectRecord(freshTarget);
+
+      const wsRes = await saveWorkspaceDB({
+        key: 'main',
+        activeProjectId: freshTarget.id,
+        canvasFormat: freshTarget.canvasFormat || 'story-9-16',
+        audio: freshTarget.audio ? clone(freshTarget.audio) : null,
+        captionData: { ...DEFAULT_CAPTION, ...(freshTarget.captionData || {}) },
+        stories: clone(freshTarget.stories),
+        currentStoryId: freshTarget.currentStoryId || freshTarget.stories[0]?.id,
+        brand: { ...DEFAULT_BRAND, ...(freshTarget.brand || {}) },
+        updatedAt: Date.now(),
+      });
+
+      if (!wsRes.ok) {
+        reportStorageError(wsRes.error);
+        return true;
+      }
+
+      setSaveErrorMessage(null);
       setSaveStatus('saved');
-      window.setTimeout(() => setSaveStatus('idle'), 2500);
-      showToast(`Projeto "${target.name}" aberto com sucesso!`);
+      showToast(`Projeto "${freshTarget.name}" aberto com sucesso!`);
+      return true;
     },
-    [flushActiveProjectSnapshot, pushSnapshot, setSelectionIds, showToast]
+    [flushActiveProjectSnapshot, activateProjectRecord, showToast, reportStorageError]
   );
 
   const duplicateProject = useCallback(
     async (projectId: string) => {
-      await flushActiveProjectSnapshot();
-      const source = stateRef.current.projects.find((p) => p.id === projectId);
+      setSaveStatus('saving');
+      const flushRes = await flushActiveProjectSnapshot();
+      if (!flushRes.ok) {
+        reportStorageError(flushRes.error);
+        return;
+      }
+      const source = flushRes.updatedProjects.find((p) => p.id === projectId);
       if (!source) return;
       const now = Date.now();
       const copy: ProjectRecord = {
@@ -3044,11 +3236,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         createdAt: now,
         updatedAt: now,
       };
-      await saveProjectDB(copy);
-      setProjects((prev) => [copy, ...prev]);
+      const saveRes = await saveProjectDB(copy);
+      if (!saveRes.ok) {
+        reportStorageError(saveRes.error);
+        return;
+      }
+      const next = [copy, ...flushRes.updatedProjects];
+      stateRef.current.projects = next;
+      setProjects(next);
+      setSaveStatus('saved');
+      setSaveErrorMessage(null);
       showToast(`Projeto "${copy.name}" duplicado!`);
     },
-    [flushActiveProjectSnapshot, showToast]
+    [flushActiveProjectSnapshot, showToast, reportStorageError]
   );
 
   const renameProject = useCallback(
@@ -3057,12 +3257,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!clean) return;
       const target = stateRef.current.projects.find((p) => p.id === projectId);
       if (!target) return;
+      setSaveStatus('saving');
       const updated: ProjectRecord = { ...target, name: clean, updatedAt: Date.now() };
-      await saveProjectDB(updated);
-      setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+      const saveRes = await saveProjectDB(updated);
+      if (!saveRes.ok) {
+        reportStorageError(saveRes.error);
+        return;
+      }
+      const next = stateRef.current.projects.map((p) => (p.id === projectId ? updated : p));
+      stateRef.current.projects = next;
+      setProjects(next);
+      setSaveStatus('saved');
+      setSaveErrorMessage(null);
       showToast(`Projeto renomeado para "${clean}"`);
     },
-    [showToast]
+    [showToast, reportStorageError]
   );
 
   const deleteProject = useCallback(
@@ -3072,241 +3281,345 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast('Mantenha pelo menos 1 projeto ativo.');
         return;
       }
-      await deleteProjectDB(projectId);
+      setSaveStatus('saving');
+      const delRes = await deleteProjectDB(projectId);
+      if (!delRes.ok) {
+        reportStorageError(delRes.error);
+        return;
+      }
       const remaining = list.filter((p) => p.id !== projectId);
+      stateRef.current.projects = remaining;
       setProjects(remaining);
       if (projectId === stateRef.current.activeProjectId && remaining[0]) {
-        stopAudioPreview();
         const next = remaining[0];
-        setActiveProjectId(next.id);
-        setCanvasFormat(next.canvasFormat || 'story-9-16');
-        setProjectAudio(next.audio ? clone(next.audio) : null);
-        setCaptionData({ ...DEFAULT_CAPTION, ...(next.captionData || {}) });
-        setStories(clone(next.stories));
-        setCurrentStoryId(next.currentStoryId);
-        setBrand({ ...DEFAULT_BRAND, ...(next.brand || {}) });
-        setSelectionIds([]);
-        historyRef.current = [];
-        historyIdxRef.current = -1;
-        pushSnapshot(next.stories, next.currentStoryId, null);
+        activateProjectRecord(next);
+        const wsRes = await saveWorkspaceDB({
+          key: 'main',
+          activeProjectId: next.id,
+          canvasFormat: next.canvasFormat || 'story-9-16',
+          audio: next.audio ? clone(next.audio) : null,
+          captionData: { ...DEFAULT_CAPTION, ...(next.captionData || {}) },
+          stories: clone(next.stories),
+          currentStoryId: next.currentStoryId || next.stories[0]?.id,
+          brand: { ...DEFAULT_BRAND, ...(next.brand || {}) },
+          updatedAt: Date.now(),
+        });
+        if (!wsRes.ok) {
+          reportStorageError(wsRes.error);
+          return;
+        }
       }
+      setSaveStatus('saved');
+      setSaveErrorMessage(null);
       showToast('Projeto excluído.');
     },
-    [pushSnapshot, setSelectionIds, showToast]
+    [activateProjectRecord, showToast, reportStorageError]
   );
 
   const exportCurrentProjectJson = useCallback(async () => {
     setSaveStatus('saving');
-    await flushActiveProjectSnapshot();
-    const curProj = stateRef.current.projects.find((p) => p.id === stateRef.current.activeProjectId) || {
+    const flushRes = await flushActiveProjectSnapshot();
+    const curProj: ProjectRecord = flushRes.updatedProject || {
       id: stateRef.current.activeProjectId || 'proj_current',
       name: activeProjectName || 'Projeto Atual',
-      canvasFormat,
-      audio: projectAudio,
-      captionData,
-      stories,
-      currentStoryId,
-      brand,
+      canvasFormat: stateRef.current.canvasFormat,
+      audio: stateRef.current.projectAudio ? clone(stateRef.current.projectAudio) : null,
+      captionData: clone(stateRef.current.captionData),
+      stories: clone(stateRef.current.stories),
+      currentStoryId: stateRef.current.currentStoryId,
+      brand: clone(stateRef.current.brand),
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
+
+    if (flushRes.ok) {
+      setSaveStatus('saved');
+      setSaveErrorMessage(null);
+    } else {
+      setSaveStatus('error');
+      setSaveErrorMessage(flushRes.error || 'Falha ao salvar localmente antes de exportar.');
+    }
+
     const ids = collectAssetIdsFromStories(curProj.stories, [], [], curProj.brand, curProj.audio);
-    if (curProj.brand?.logoAssetId) ids.push(curProj.brand.logoAssetId);
+    const { assets, missing } = await assetStore.resolveAssetsForExport(ids);
+    const payload = buildSingleProjectExportPayload(curProj, assets, missing);
+    const fileName = `projeto-${curProj.name.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}-${Date.now()}.json`;
 
-    let missingCount = 0;
-    for (const id of ids) {
-      if (!assetStore.getDataUrl(id)) missingCount++;
-    }
-    if (missingCount > 0) {
-      showToast(`Aviso: ${missingCount} arquivo(s) de mídia referenciado(s) estão ausentes do cache local.`);
+    if (missing.length > 0) {
+      setPendingIncompleteExport({
+        kind: 'single-project',
+        fileName,
+        label: curProj.name,
+        payload,
+        missingAssetIds: missing,
+      });
+      return;
     }
 
-    const assetsMap = assetStore.exportAssetsMap(ids);
-    const payload = {
-      type: 'single-project',
-      version: '3.2',
-      exportedAt: new Date().toISOString(),
-      project: curProj,
-      assets: assetsMap,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `projeto-${curProj.name.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}-${Date.now()}.json`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-    setSaveStatus('saved');
-    window.setTimeout(() => setSaveStatus('idle'), 3000);
-    showToast(`Projeto "${curProj.name}" exportado com sucesso!`);
-  }, [activeProjectName, canvasFormat, projectAudio, captionData, stories, currentStoryId, brand, showToast, flushActiveProjectSnapshot]);
-
-  const importProjectJson = useCallback(async (file: File) => {
-    try {
-      const text = await file.text();
-      const data = JSON.parse(text);
-      const proj = data.project || data;
-      if (!proj || !Array.isArray(proj.stories) || proj.stories.length === 0) {
-        showToast('Arquivo de projeto inválido ou corrompido.');
-        return;
-      }
-      if (data.assets && typeof data.assets === 'object') {
-        await assetStore.importAssetsMap(data.assets as Record<string, string>);
-      }
-      const now = Date.now();
-      const existingIds = new Set(stateRef.current.projects.map((p) => p.id));
-      const newProjId = existingIds.has(proj.id) ? `proj_${now}_${Math.random().toString(36).slice(2, 5)}` : proj.id;
-      const restoredProj: ProjectRecord = {
-        ...proj,
-        id: newProjId,
-        name: existingIds.has(proj.id) ? `${proj.name || 'Projeto'} (Importado)` : proj.name,
-        updatedAt: now,
-      };
-      const ok = await saveProjectDB(restoredProj);
-      if (!ok) {
-        showToast('Erro: Falha ao gravar projeto importado no banco de dados.');
-        return;
-      }
-      setProjects((prev) => [restoredProj, ...prev.filter((p) => p.id !== restoredProj.id)]);
-      switchProject(restoredProj.id);
-      showToast(`Projeto "${restoredProj.name}" importado com sucesso!`);
-    } catch {
-      showToast('Falha ao ler o arquivo JSON do projeto.');
+    triggerJsonDownload(payload, fileName);
+    if (flushRes.ok) {
+      showToast(`Projeto "${curProj.name}" exportado com todos os arquivos!`);
+    } else {
+      showToast(`Projeto "${curProj.name}" exportado (atenção: falha ao salvar localmente).`);
     }
-  }, [switchProject, showToast]);
+  }, [activeProjectName, flushActiveProjectSnapshot, triggerJsonDownload, showToast]);
+
+  const importProjectJson = useCallback(
+    async (file: File): Promise<boolean> => {
+      try {
+        const text = await file.text();
+        const knownAssets = await assetStore.getAllKnownAssetsMap();
+        const validation = validateBackupJson(text, {
+          expectedKind: 'single-project',
+          knownLocalAssetIds: new Set(knownAssets.keys()),
+        });
+        if (!validation.valid || !validation.normalized) {
+          showToast(`Projeto inválido: ${validation.errors[0] || 'estrutura corrompida.'}`);
+          return false;
+        }
+
+        setSaveStatus('saving');
+        setSaveErrorMessage(null);
+
+        // Save current active project first so existing edits are preserved
+        const flushRes = await flushActiveProjectSnapshot();
+        if (!flushRes.ok) {
+          const msg = flushRes.error || 'Falha ao salvar o projeto atual antes da importação.';
+          setSaveStatus('error');
+          setSaveErrorMessage(msg);
+          showToast(`Importação cancelada: ${msg}`);
+          return false;
+        }
+
+        const plan = planMergedRestore(
+          validation.normalized,
+          {
+            projects: flushRes.updatedProjects,
+            stickers: stateRef.current.stickers,
+            templates: stateRef.current.userTemplates,
+            knownAssets,
+          },
+          { collisionSuffix: 'Importado' }
+        );
+
+        const commitRes = await commitAtomicBackupRestoreDB(plan.batch);
+        if (!commitRes.ok) {
+          reportStorageError(commitRes.error);
+          return false;
+        }
+
+        stateRef.current.projects = plan.mergedProjects;
+        setProjects(plan.mergedProjects);
+        if (plan.batch.stickers.length > 0) {
+          stateRef.current.stickers = plan.mergedStickers;
+          setStickers(plan.mergedStickers);
+        }
+        if (plan.batch.templates.length > 0) {
+          stateRef.current.userTemplates = plan.mergedTemplates;
+          setUserTemplates(plan.mergedTemplates);
+        }
+
+        // Open the newly imported project directly without relying on stale stateRef
+        activateProjectRecord(plan.firstRestoredProject);
+        setSaveStatus('saved');
+        setSaveErrorMessage(null);
+
+        if (validation.missingAssetIds.length > 0) {
+          showToast(
+            `Projeto "${plan.firstRestoredProject.name}" importado e aberto, mas ${validation.missingAssetIds.length} mídia(s) não estavam no arquivo.`
+          );
+        } else {
+          showToast(`Projeto "${plan.firstRestoredProject.name}" importado e aberto!`);
+        }
+        return true;
+      } catch (err) {
+        reportStorageError(err instanceof Error ? err.message : 'Falha ao ler o arquivo JSON do projeto.');
+        return false;
+      }
+    },
+    [flushActiveProjectSnapshot, activateProjectRecord, showToast, reportStorageError]
+  );
 
   const exportFullBackupJson = useCallback(async () => {
     setSaveStatus('saving');
-    await flushActiveProjectSnapshot();
-    const allAssetIds = new Set<string>();
-    stateRef.current.projects.forEach((p) => {
-      const pIds = collectAssetIdsFromStories(p.stories, [], [], p.brand, p.audio);
-      pIds.forEach((id) => allAssetIds.add(id));
-      if (p.brand?.logoAssetId) allAssetIds.add(p.brand.logoAssetId);
-    });
-    stickers.forEach((s) => allAssetIds.add(s.assetId));
-    userTemplates.forEach((t) => {
-      allAssetIds.add(t.thumbnailAssetId);
-      const tIds = collectAssetIdsFromStories([t.storySnapshot], [], [], undefined, undefined);
-      tIds.forEach((id) => allAssetIds.add(id));
-    });
+    const flushRes = await flushActiveProjectSnapshot();
+    const consistentProjects = flushRes.updatedProjects;
+    const currentStickers = stateRef.current.stickers;
+    const currentTemplates = stateRef.current.userTemplates;
+    const currentBrand = stateRef.current.brand;
 
-    let missingCount = 0;
-    for (const id of allAssetIds) {
-      if (!assetStore.getDataUrl(id)) missingCount++;
-    }
-    if (missingCount > 0) {
-      showToast(`Aviso: ${missingCount} asset(s) no backup geral estão ausentes do cache.`);
+    if (flushRes.ok) {
+      setSaveStatus('saved');
+      setSaveErrorMessage(null);
+    } else {
+      setSaveStatus('error');
+      setSaveErrorMessage(flushRes.error || 'Falha ao salvar localmente antes do backup.');
     }
 
-    const assetsMap = assetStore.exportAssetsMap(Array.from(allAssetIds));
-    const payload = {
-      type: 'full-backup',
-      version: '3.2',
-      exportedAt: new Date().toISOString(),
-      projects: stateRef.current.projects,
-      stickers,
-      userTemplates,
-      brand,
-      assets: assetsMap,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `storylab-full-backup-${Date.now()}.json`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-    setSaveStatus('saved');
-    window.setTimeout(() => setSaveStatus('idle'), 3000);
-    showToast('Backup geral exportado com sucesso!');
-  }, [stickers, userTemplates, brand, showToast, flushActiveProjectSnapshot]);
+    const allAssetIds = collectAssetIdsFromProjects(
+      consistentProjects,
+      currentStickers,
+      currentTemplates,
+      currentBrand
+    );
+    const { assets, missing } = await assetStore.resolveAssetsForExport(allAssetIds);
+    const payload = buildFullBackupExportPayload(
+      consistentProjects,
+      currentStickers,
+      currentTemplates,
+      currentBrand,
+      assets,
+      missing
+    );
+    const fileName = `storylab-full-backup-${Date.now()}.json`;
 
-  const importFullBackupJson = useCallback(async (file: File) => {
-    try {
-      const text = await file.text();
-      const data = JSON.parse(text);
-      const isFull = Array.isArray(data.projects) || data.type === 'full-backup';
-      const parsedProjects = isFull ? data.projects : [data.project || data];
-      if (!Array.isArray(parsedProjects) || parsedProjects.length === 0) {
-        showToast('Arquivo de backup inválido.');
-        return;
-      }
-      let totalStories = 0;
-      parsedProjects.forEach((p: any) => {
-        if (Array.isArray(p.stories)) totalStories += p.stories.length;
+    if (missing.length > 0) {
+      setPendingIncompleteExport({
+        kind: 'full-backup',
+        fileName,
+        label: `Backup Geral (${consistentProjects.length} projeto(s))`,
+        payload,
+        missingAssetIds: missing,
       });
-      const stickersCount = Array.isArray(data.stickers) ? data.stickers.length : 0;
-      const templatesCount = Array.isArray(data.userTemplates) ? data.userTemplates.length : 0;
-      const assetsCount = data.assets && typeof data.assets === 'object' ? Object.keys(data.assets).length : 0;
-
-      setPendingRestoreBackup({
-        payload: data,
-        fileName: file.name,
-        summary: {
-          projectsCount: parsedProjects.length,
-          storiesCount: totalStories,
-          stickersCount,
-          templatesCount,
-          assetsCount,
-        },
-      });
-    } catch {
-      showToast('Não foi possível ler o arquivo JSON de backup.');
+      return;
     }
+
+    triggerJsonDownload(payload, fileName);
+    if (flushRes.ok) {
+      showToast(`Backup geral exportado (${consistentProjects.length} projeto(s) e ${Object.keys(assets).length} mídia(s))!`);
+    } else {
+      showToast('Backup geral exportado (atenção: falha ao salvar localmente).');
+    }
+  }, [flushActiveProjectSnapshot, triggerJsonDownload, showToast]);
+
+  const confirmIncompleteExport = useCallback(() => {
+    if (!pendingIncompleteExport) return;
+    triggerJsonDownload(pendingIncompleteExport.payload, pendingIncompleteExport.fileName);
+    showToast(
+      `${pendingIncompleteExport.label} exportado INCOMPLETO (${pendingIncompleteExport.missingAssetIds.length} mídia(s) ausente(s)).`
+    );
+    setPendingIncompleteExport(null);
+  }, [pendingIncompleteExport, triggerJsonDownload, showToast]);
+
+  const cancelIncompleteExport = useCallback(() => {
+    setPendingIncompleteExport(null);
+    showToast('Exportação cancelada.');
   }, [showToast]);
+
+  const importFullBackupJson = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const knownAssets = await assetStore.getAllKnownAssetsMap();
+        const validation = validateBackupJson(text, {
+          expectedKind: 'any',
+          knownLocalAssetIds: new Set(knownAssets.keys()),
+        });
+        if (!validation.valid || !validation.normalized) {
+          showToast(`Backup inválido: ${validation.errors[0] || 'estrutura corrompida.'}`);
+          return;
+        }
+
+        const normalized = validation.normalized;
+        const previewPlan = planMergedRestore(normalized, {
+          projects: stateRef.current.projects,
+          stickers: stateRef.current.stickers,
+          templates: stateRef.current.userTemplates,
+          knownAssets,
+        });
+
+        let totalStories = 0;
+        normalized.projects.forEach((p) => {
+          totalStories += p.stories.length;
+        });
+
+        setPendingRestoreBackup({
+          normalized,
+          fileName: file.name,
+          existingProjectsCount: stateRef.current.projects.length,
+          summary: {
+            kind: normalized.kind,
+            projectsCount: normalized.projects.length,
+            storiesCount: totalStories,
+            stickersCount: normalized.stickers.length,
+            templatesCount: normalized.userTemplates.length,
+            assetsCount: Object.keys(normalized.assets).length,
+            missingAssetIds: validation.missingAssetIds,
+            collisions: previewPlan.collisions,
+            projectNames: normalized.projects.map((p) => p.name),
+          },
+        });
+      } catch {
+        showToast('Não foi possível ler o arquivo JSON de backup.');
+      }
+    },
+    [showToast]
+  );
 
   const confirmRestoreFullBackup = useCallback(async () => {
     if (!pendingRestoreBackup) return;
     setSaveStatus('saving');
+    setSaveErrorMessage(null);
     try {
-      const data = pendingRestoreBackup.payload;
-      if (data.assets && typeof data.assets === 'object') {
-        await assetStore.importAssetsMap(data.assets as Record<string, string>);
+      // Flush active edits first so existing project is preserved accurately before merge
+      const flushRes = await flushActiveProjectSnapshot();
+      if (!flushRes.ok) {
+        const msg = flushRes.error || 'Falha ao salvar o projeto ativo antes de restaurar.';
+        setSaveStatus('error');
+        setSaveErrorMessage(msg);
+        showToast(`Restauração cancelada: ${msg}`);
+        setPendingRestoreBackup(null);
+        return;
       }
-      const parsedProjects = Array.isArray(data.projects) ? data.projects : [data.project || data];
-      if (parsedProjects.length > 0) {
-        const existingIds = new Set(stateRef.current.projects.map((p) => p.id));
-        const mergedProjects = parsedProjects.map((p: ProjectRecord) => {
-          if (existingIds.has(p.id)) {
-            return { ...p, id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, name: `${p.name} (Restaurado)` };
-          }
-          return p;
-        });
 
-        for (const p of mergedProjects) {
-          const ok = await saveProjectDB(p);
-          if (!ok) throw new Error('db-write-fail');
-        }
-        setProjects(mergedProjects);
-        const firstProj = mergedProjects[0];
-        setActiveProjectId(firstProj.id);
-        setCanvasFormat(firstProj.canvasFormat || 'story-9-16');
-        setProjectAudio(firstProj.audio ? clone(firstProj.audio) : null);
-        setCaptionData({ ...DEFAULT_CAPTION, ...(firstProj.captionData || {}) });
-        setStories(clone(firstProj.stories));
-        setCurrentStoryId(firstProj.currentStoryId || firstProj.stories[0]?.id);
-        setBrand({ ...DEFAULT_BRAND, ...(firstProj.brand || {}) });
+      const knownAssets = await assetStore.getAllKnownAssetsMap();
+      const plan = planMergedRestore(pendingRestoreBackup.normalized, {
+        projects: flushRes.updatedProjects,
+        stickers: stateRef.current.stickers,
+        templates: stateRef.current.userTemplates,
+        knownAssets,
+      });
+
+      const commitRes = await commitAtomicBackupRestoreDB(plan.batch);
+      if (!commitRes.ok) {
+        // IndexedDB transaction rolled back atomically; do NOT alter React state
+        const msg = commitRes.error || 'Falha ao gravar backup.';
+        setSaveStatus('error');
+        setSaveErrorMessage(msg);
+        showToast(`Erro ao restaurar backup: ${msg} Dados existentes preservados.`);
+        setPendingRestoreBackup(null);
+        return;
       }
-      if (Array.isArray(data.stickers)) {
-        for (const st of data.stickers as SavedSticker[]) await saveStickerDB(st);
-        setStickers(data.stickers);
-      }
-      if (Array.isArray(data.userTemplates)) {
-        for (const tp of data.userTemplates as UserTemplate[]) await saveTemplateDB(tp);
-        setUserTemplates(data.userTemplates);
-      }
+
+      // Commit succeeded atomically — update UI state preserving all existing records + restored ones
+      stateRef.current.projects = plan.mergedProjects;
+      stateRef.current.stickers = plan.mergedStickers;
+      stateRef.current.userTemplates = plan.mergedTemplates;
+
+      setProjects(plan.mergedProjects);
+      setStickers(plan.mergedStickers);
+      setUserTemplates(plan.mergedTemplates);
+      activateProjectRecord(plan.firstRestoredProject);
+
       setPendingRestoreBackup(null);
       setSaveStatus('saved');
-      window.setTimeout(() => setSaveStatus('idle'), 3000);
-      setAssetRevision((v) => v + 1);
-      showToast('Backup geral restaurado com sucesso e dados preservados!');
-    } catch {
-      setSaveStatus('error');
-      showToast('Erro crítico ao restaurar backup. Dados existentes preservados.');
+      setSaveErrorMessage(null);
+
+      const missingCount = pendingRestoreBackup.summary.missingAssetIds.length;
+      if (missingCount > 0) {
+        showToast(
+          `Backup mesclado (${plan.restoredProjects.length} projeto(s) adicionado(s)), mas ${missingCount} mídia(s) não estavam no arquivo.`
+        );
+      } else {
+        showToast(
+          `Backup restaurado em modo mesclar: ${plan.restoredProjects.length} projeto(s) adicionado(s) e biblioteca existente preservada!`
+        );
+      }
+    } catch (err) {
+      reportStorageError(err);
       setPendingRestoreBackup(null);
     }
-  }, [pendingRestoreBackup, showToast]);
+  }, [pendingRestoreBackup, flushActiveProjectSnapshot, activateProjectRecord, showToast, reportStorageError]);
 
   const cancelRestoreFullBackup = useCallback(() => {
     setPendingRestoreBackup(null);
@@ -3321,69 +3634,78 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       height: number,
       saveToStickers: boolean
     ) => {
-      const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
-      const layer = cur?.layers.find((l) => l.id === layerId);
-      const label = layer ? `${layer.name} (Recorte)` : 'Recorte PNG';
-      const newAssetId = await assetStore.registerAsset(pngDataUrl, label);
+      setSaveStatus('saving');
+      try {
+        const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+        const layer = cur?.layers.find((l) => l.id === layerId);
+        const label = layer ? `${layer.name} (Recorte)` : 'Recorte PNG';
+        const newAssetId = await assetStore.registerAsset(pngDataUrl, label);
 
-      if (layer && layer.type === 'image') {
-        const aspect = width > 0 && height > 0 ? width / height : 1;
-        const targetW = Math.min(780, Math.max(240, layer.w));
-        const targetH = Math.round(targetW / Math.max(0.25, aspect));
-        setStories((prev) => {
-          const next: StoryDoc[] = prev.map((st) =>
-            st.id === stateRef.current.currentStoryId
-              ? {
-                  ...st,
-                  layers: st.layers.map((l) =>
-                    l.id === layerId && l.type === 'image'
-                      ? {
-                          ...l,
-                          assetId: newAssetId,
-                          shape: 'none',
-                          radius: 0,
-                          borderWidth: 0,
-                          cropZoom: 1,
-                          cropX: 0,
-                          cropY: 0,
-                          w: targetW,
-                          h: Math.min(1100, targetH),
-                          name: label,
-                        }
-                      : l
-                  ),
-                }
-              : st
-          );
-          pushSnapshot(next, stateRef.current.currentStoryId, layerId);
-          return next;
-        });
+        if (layer && layer.type === 'image') {
+          const aspect = width > 0 && height > 0 ? width / height : 1;
+          const targetW = Math.min(780, Math.max(240, layer.w));
+          const targetH = Math.round(targetW / Math.max(0.25, aspect));
+          setStories((prev) => {
+            const next: StoryDoc[] = prev.map((st) =>
+              st.id === stateRef.current.currentStoryId
+                ? {
+                    ...st,
+                    layers: st.layers.map((l) =>
+                      l.id === layerId && l.type === 'image'
+                        ? {
+                            ...l,
+                            assetId: newAssetId,
+                            shape: 'none',
+                            radius: 0,
+                            borderWidth: 0,
+                            cropZoom: 1,
+                            cropX: 0,
+                            cropY: 0,
+                            w: targetW,
+                            h: Math.min(1100, targetH),
+                            name: label,
+                          }
+                        : l
+                    ),
+                  }
+                : st
+            );
+            pushSnapshot(next, stateRef.current.currentStoryId, layerId);
+            return next;
+          });
+        }
+
+        if (saveToStickers) {
+          const rec: SavedSticker = {
+            id: `stk_cut_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            name: label,
+            assetId: newAssetId,
+            category: 'PNGs',
+            favorite: false,
+            createdAt: Date.now(),
+            width,
+            height,
+          };
+          const stRes = await saveStickerDB(rec);
+          if (!stRes.ok) {
+            reportStorageError(stRes.error);
+          } else {
+            setStickers((prev) => [rec, ...prev]);
+          }
+        }
+
+        setAssetRevision((v) => v + 1);
+        setMagicCutoutLayerId(null);
+        showToast(
+          saveToStickers
+            ? 'Fundo removido e salvo na sua Biblioteca de Figurinhas PNG!'
+            : 'Fundo removido com sucesso!'
+        );
+      } catch (err) {
+        reportStorageError(err);
       }
-
-      if (saveToStickers) {
-        const rec: SavedSticker = {
-          id: `stk_cut_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-          name: label,
-          assetId: newAssetId,
-          category: 'PNGs',
-          favorite: false,
-          createdAt: Date.now(),
-          width,
-          height,
-        };
-        await saveStickerDB(rec);
-        setStickers((prev) => [rec, ...prev]);
-      }
-
-      setAssetRevision((v) => v + 1);
-      setMagicCutoutLayerId(null);
-      showToast(
-        saveToStickers
-          ? 'Fundo removido e salvo na sua Biblioteca de Figurinhas PNG!'
-          : 'Fundo removido com sucesso!'
-      );
     },
-    [pushSnapshot, showToast]
+    [pushSnapshot, showToast, reportStorageError]
   );
 
 
@@ -3530,7 +3852,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     pendingRestoreBackup,
     confirmRestoreFullBackup,
     cancelRestoreFullBackup,
+    pendingIncompleteExport,
+    confirmIncompleteExport,
+    cancelIncompleteExport,
     saveStatus,
+    saveErrorMessage,
+    reportStorageError,
     extractPaletteFromCurrentStory,
     extractedPhotoPalette,
     extractPaletteFromAsset,
