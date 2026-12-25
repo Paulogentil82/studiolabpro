@@ -52,7 +52,12 @@ import {
 import { DUOTONE_PALETTES } from '../../canvasEngine/qrAndGrading';
 import { FILTER_PRESETS, FilterCategory } from '../../canvasEngine/renderer';
 import { CURATED_PALETTES } from '../../canvasEngine/stickerCatalog';
-import { BUILTIN_TEMPLATES, SEQUENCE_PACKS, TemplateCategory } from '../../canvasEngine/templates';
+import {
+  BUILTIN_TEMPLATES,
+  SEQUENCE_PACKS,
+  TEMPLATE_CATEGORY_ORDER,
+  TemplateCategory,
+} from '../../canvasEngine/templates';
 import { assetStore } from '../../storage/indexedDB';
 import { useStudio } from '../../store/useStudioStore';
 import {
@@ -78,17 +83,16 @@ import { PhotoGradingCard } from './PhotoGradingCard';
 // ==================== TAB 1: MODELOS & MEUS TEMPLATES ====================
 const TEMPLATE_CATEGORIES: Array<'Todos' | TemplateCategory> = [
   'Todos',
-  'Rotina',
-  'Vendas',
-  'Editorial',
-  'Engajamento',
-  'Viagem',
+  ...TEMPLATE_CATEGORY_ORDER,
 ];
 
 export const ModelosTab: React.FC = () => {
   const {
     stories,
+    currentStory,
     applyBuiltInTemplate,
+    setTemplateLibraryOpen,
+    setQuickCreateOpen,
     applySequencePack,
     applyCarouselAutoBadges,
     panoramaMode,
@@ -121,6 +125,25 @@ export const ModelosTab: React.FC = () => {
 
   return (
     <div className="space-y-4 text-xs">
+      {/* Atalhos para Biblioteca Visual de Modelos e Modo de Criação Rápida */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setTemplateLibraryOpen(true)}
+          className="py-2.5 px-3 rounded-xl bg-[#845EF7]/20 hover:bg-[#845EF7]/30 border border-[#845EF7]/45 text-xs font-bold text-white flex items-center justify-center gap-1.5 transition"
+        >
+          <LayoutGrid className="w-3.5 h-3.5 text-[#A78BFA]" />
+          <span>Biblioteca Visual</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setQuickCreateOpen(true)}
+          className="py-2.5 px-3 rounded-xl accent-grad hover:opacity-95 text-xs font-bold text-white flex items-center justify-center gap-1.5 shadow transition"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>Criação Rápida</span>
+        </button>
+      </div>
       {/* Salvar Story atual como Template Reutilizável (Topo para acesso imediato) */}
       <div className="p-3 rounded-xl bg-[#090D18] border border-emerald-500/30 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
@@ -309,7 +332,11 @@ export const ModelosTab: React.FC = () => {
             <button
               key={tpl.id}
               type="button"
-              onClick={() => applyBuiltInTemplate(tpl.id)}
+              onClick={() =>
+                applyBuiltInTemplate(tpl.id, {
+                  mode: (currentStory?.layers?.length || 0) > 0 ? 'new-story' : 'replace',
+                })
+              }
               className="p-2.5 rounded-xl bg-[#0B1020] hover:bg-slate-800/80 border border-white/10 text-left transition flex flex-col"
             >
               <div

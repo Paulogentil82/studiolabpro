@@ -96,6 +96,7 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
     copiedLayerStyle,
     copyLayerStyle,
     pasteLayerStyle,
+    replaceImageLayerPhoto,
   } = useStudio();
 
   const [dragLayerId, setDragLayerId] = useState<string | null>(null);
@@ -334,6 +335,30 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
                 <Pencil className="w-3.5 h-3.5" />
                 Editar Conteúdo da Camada
               </button>
+            )}
+
+            {/* Replace Photo inside Image Frame preserving position & framing */}
+            {selectedLayer.type === 'image' && (
+              <label
+                className="w-full py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-xs font-semibold text-emerald-100 flex items-center justify-center gap-1.5 cursor-pointer transition"
+                title="Substituir a foto desta moldura preservando posição, tamanho e enquadramento"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>Trocar Foto da Moldura</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  aria-label="Trocar foto da moldura"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) {
+                      void replaceImageLayerPhoto(selectedLayer.id, file);
+                    }
+                  }}
+                />
+              </label>
             )}
 
             {/* Vector Shape Properties Card */}

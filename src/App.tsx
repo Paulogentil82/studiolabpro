@@ -5,9 +5,11 @@ import { RightInspector } from './components/Inspector/RightInspector';
 import { MagicCutoutModal } from './components/MagicCutoutModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { ProjectsModal } from './components/ProjectsModal';
+import { QuickCreateModal } from './components/QuickCreateModal';
 import { QuickEditModal } from './components/QuickEditModal';
 import { RestoreConfirmModal } from './components/RestoreConfirmModal';
 import { StoryPreviewModal } from './components/StoryPreviewModal';
+import { TemplateLibraryModal } from './components/TemplateLibraryModal';
 import { LayersSidebar } from './components/Sidebar/LayersSidebar';
 import { TopBar } from './components/TopBar';
 import { StudioProvider, useStudio } from './store/useStudioStore';
@@ -40,6 +42,8 @@ const StudioWorkspace: React.FC = () => {
       </main>
 
       <QuickEditModal />
+      <TemplateLibraryModal />
+      <QuickCreateModal />
       <StoryPreviewModal />
       <ProjectsModal />
       <RestoreConfirmModal />

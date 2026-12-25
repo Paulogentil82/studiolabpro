@@ -12,6 +12,7 @@ import {
   Grid3x3,
   Layers,
   LayoutGrid,
+  LayoutTemplate,
   Pencil,
   Plus,
   Redo2,
@@ -20,6 +21,7 @@ import {
   Sparkles,
   Undo2,
   X,
+  Zap,
 } from 'lucide-react';
 import { runStoryAudit } from '../canvasEngine/paletteAndAudit';
 import { useStudio } from '../store/useStudioStore';
@@ -56,6 +58,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
     setFeedPlannerOpen,
     activeProjectName,
     setProjectsModalOpen,
+    setTemplateLibraryOpen,
+    setQuickCreateOpen,
     saveStatus,
     saveErrorMessage,
   } = useStudio();
@@ -120,32 +124,50 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
   };
 
   return (
-    <header className="studio-panel z-40 shrink-0 px-3 sm:px-4 h-14 flex items-center justify-between gap-3 border-b border-white/10">
-      {/* Zone 1: Brand + Mobile Layers trigger */}
-      <div className="flex items-center gap-2.5 shrink-0">
+    <header className="studio-panel z-40 shrink-0 px-2.5 sm:px-4 h-14 flex items-center justify-between gap-2 sm:gap-3 border-b border-white/10">
+      {/* Zone 1: Brand + Mobile Layers + Templates/Quick Create */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <button
           type="button"
           onClick={onOpenMobileLayers}
-          className="xl:hidden w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 flex items-center justify-center text-slate-200 transition"
+          className="xl:hidden w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/10 flex items-center justify-center text-slate-200 transition shrink-0"
           title="Abrir Camadas"
           aria-label="Abrir Camadas"
         >
           <Layers className="w-4 h-4" />
         </button>
-        <div className="w-8 h-8 rounded-xl accent-grad flex items-center justify-center text-white shadow-lg shadow-[#845EF7]/25 shrink-0">
+        <div className="w-8 h-8 rounded-xl accent-grad flex items-center justify-center text-white shadow-lg shadow-[#845EF7]/25 shrink-0 hidden sm:flex">
           <Sparkles className="w-4 h-4" />
         </div>
-        <span className="text-sm sm:text-base font-extrabold tracking-tight text-white whitespace-nowrap hidden sm:inline">
+        <span className="text-sm sm:text-base font-extrabold tracking-tight text-white whitespace-nowrap hidden md:inline">
           StoryLab Studio
         </span>
         <button
           type="button"
           onClick={() => setProjectsModalOpen(true)}
           title="Abrir Biblioteca de Projetos e Backups"
-          className="px-2.5 py-1.5 rounded-xl bg-[#090D18] hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition max-w-[140px] sm:max-w-[170px]"
+          className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-[#090D18] hover:bg-slate-800 border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition max-w-[115px] sm:max-w-[160px]"
         >
           <FolderKanban className="w-3.5 h-3.5 text-[#845EF7] shrink-0" />
           <span className="truncate">{activeProjectName}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTemplateLibraryOpen(true)}
+          title="Abrir Biblioteca Visual de Modelos"
+          className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-100 flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+        >
+          <LayoutTemplate className="w-3.5 h-3.5 text-[#845EF7]" />
+          <span className="hidden sm:inline">Modelos</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setQuickCreateOpen(true)}
+          title="Criar Story no Modo Rápido"
+          className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-[#845EF7]/20 hover:bg-[#845EF7]/35 border border-[#845EF7]/45 text-xs font-bold text-purple-100 flex items-center gap-1 transition whitespace-nowrap shrink-0"
+        >
+          <Zap className="w-3.5 h-3.5 text-[#A78BFA]" />
+          <span className="hidden sm:inline">Criar Rápido</span>
         </button>
         {saveStatus === 'saving' && (
           <span

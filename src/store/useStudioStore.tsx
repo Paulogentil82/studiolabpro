@@ -261,8 +261,18 @@ interface StudioContextValue {
   reorderLayer: (fromId: string, toId: string) => void;
   clearBrushLayers: () => void;
 
-  // Templates & Carousel Sequence Tools
-  applyBuiltInTemplate: (id: BuiltInTemplateId) => void;
+  // Templates, Visual Library & Quick Create
+  templateLibraryOpen: boolean;
+  setTemplateLibraryOpen: (open: boolean) => void;
+  quickCreateOpen: boolean;
+  setQuickCreateOpen: (open: boolean) => void;
+  applyBuiltInTemplate: (
+    id: BuiltInTemplateId,
+    opts?: { mode?: 'replace' | 'new-story'; includeBrandLogo?: boolean }
+  ) => void;
+  createBlankStory: (mode?: 'replace' | 'new-story') => void;
+  applyQuickCreateStory: (story: StoryDoc, mode?: 'replace' | 'new-story') => void;
+  replaceImageLayerPhoto: (layerId: string, file: File) => Promise<boolean>;
   applySequencePack: (packId: SequencePackId) => void;
   applyCarouselAutoBadges: (mode: 'both' | 'numbers' | 'arrows' | 'clear') => void;
   saveCurrentAsTemplate: (name: string) => Promise<void>;
@@ -383,6 +393,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   } | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
+  const [templateLibraryOpen, setTemplateLibraryOpen] = useState(false);
+  const [quickCreateOpen, setQuickCreateOpen] = useState(false);
 
   const canvasFormatSpec = useMemo(() => getCanvasFormatSpec(canvasFormat), [canvasFormat]);
 
@@ -1903,21 +1915,124 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [updateCurrentStory, showToast]);
 
   const applyBuiltInTemplate = useCallback(
-    (tplId: BuiltInTemplateId) => {
+    (tplId: BuiltInTemplateId, opts?: { mode?: 'replace' | 'new-story'; includeBrandLogo?: boolean }) => {
+      const mode = opts?.mode || 'replace';
       const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
       if (!cur) return;
-      const rawBuilt = buildTemplateStory(tplId, cur, demoPhotos, stateRef.current.brand);
+
+      const base =
+        mode === 'new-story'
+          ? createDefaultStory(`Modelo ${stateRef.current.stories.length + 1}`)
+          : cur;
+      const rawBuilt = buildTemplateStory(tplId, base, demoPhotos, stateRef.current.brand, {
+        includeBrandLogo: opts?.includeBrandLogo,
+      });
       const fmt = stateRef.current.canvasFormat;
       const built = fmt !== 'story-9-16' ? adaptStoryToFormat(rawBuilt, 'story-9-16', fmt) : rawBuilt;
+
+      if (mode === 'new-story') {
+        setStories((prev) => {
+          const next = [...prev, built];
+          pushSnapshot(next, built.id, null);
+          return next;
+        });
+        setCurrentStoryId(built.id);
+        setSelectionIds([]);
+        setActiveGridCellIdx(null);
+        showToast('Nova página criada com o modelo — todos os elementos são editáveis');
+        return;
+      }
+
       setStories((prev) => {
         const next = prev.map((s) => (s.id === cur.id ? built : s));
         pushSnapshot(next, cur.id, null);
         return next;
       });
       setSelectionIds([]);
+      setActiveGridCellIdx(null);
       showToast('Modelo aplicado — todos os elementos são editáveis');
     },
     [demoPhotos, pushSnapshot, setSelectionIds, showToast]
+  );
+
+  const createBlankStory = useCallback(
+    (mode: 'replace' | 'new-story' = 'new-story') => {
+      const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+      const blank = createDefaultStory(
+        mode === 'new-story' ? `Story ${stateRef.current.stories.length + 1}` : cur?.name || 'Story 1'
+      );
+      if (mode === 'replace' && cur) {
+        blank.id = cur.id;
+        setStories((prev) => {
+          const next = prev.map((s) => (s.id === cur.id ? blank : s));
+          pushSnapshot(next, cur.id, null);
+          return next;
+        });
+      } else {
+        setStories((prev) => {
+          const next = [...prev, blank];
+          pushSnapshot(next, blank.id, null);
+          return next;
+        });
+        setCurrentStoryId(blank.id);
+      }
+      setSelectionIds([]);
+      setActiveGridCellIdx(null);
+      showToast(mode === 'new-story' ? 'Nova tela em branco criada!' : 'Página limpa para começar do zero!');
+    },
+    [pushSnapshot, setSelectionIds, showToast]
+  );
+
+  const applyQuickCreateStory = useCallback(
+    (rawStory: StoryDoc, mode: 'replace' | 'new-story' = 'new-story') => {
+      const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+      const fmt = stateRef.current.canvasFormat;
+      const adapted = fmt !== 'story-9-16' ? adaptStoryToFormat(rawStory, 'story-9-16', fmt) : rawStory;
+
+      if (mode === 'replace' && cur) {
+        const replaced: StoryDoc = { ...adapted, id: cur.id };
+        setStories((prev) => {
+          const next = prev.map((s) => (s.id === cur.id ? replaced : s));
+          pushSnapshot(next, cur.id, null);
+          return next;
+        });
+        setSelectionIds([]);
+        setActiveGridCellIdx(null);
+        showToast('Story criado no modo rápido aberto no editor completo!');
+        return;
+      }
+
+      setStories((prev) => {
+        const next = [...prev, adapted];
+        pushSnapshot(next, adapted.id, null);
+        return next;
+      });
+      setCurrentStoryId(adapted.id);
+      setSelectionIds([]);
+      setActiveGridCellIdx(null);
+      showToast('Story criado no modo rápido aberto no editor completo!');
+    },
+    [pushSnapshot, setSelectionIds, showToast]
+  );
+
+  const replaceImageLayerPhoto = useCallback(
+    async (layerId: string, file: File): Promise<boolean> => {
+      try {
+        const assetId = await assetStore.registerFile(file);
+        updateLayer(
+          layerId,
+          (l) => (l.type === 'image' ? { ...l, assetId } : l),
+          true
+        );
+        setAssetRevision((v) => v + 1);
+        showToast('Foto da moldura substituída preservando posição e enquadramento!');
+        return true;
+      } catch (err) {
+        reportStorageError(err);
+        return false;
+      }
+    },
+    [updateLayer, showToast, reportStorageError]
   );
 
   const applySequencePack = useCallback(
@@ -3836,7 +3951,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     moveLayerIndex,
     reorderLayer,
     clearBrushLayers,
+    templateLibraryOpen,
+    setTemplateLibraryOpen,
+    quickCreateOpen,
+    setQuickCreateOpen,
     applyBuiltInTemplate,
+    createBlankStory,
+    applyQuickCreateStory,
+    replaceImageLayerPhoto,
     applySequencePack,
     applyCarouselAutoBadges,
     saveCurrentAsTemplate,

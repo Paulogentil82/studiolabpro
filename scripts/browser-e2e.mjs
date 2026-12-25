@@ -1193,4 +1193,283 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await ctx2.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B9 — Real App UI: Open PH Personal template, replace photo (preserving frame), edit text, save/close/reopen, export & restore
+  // -------------------------------------------------------------------------
+  it('B9 — App real: abrir modelo PH Personal, trocar foto preservando moldura, editar texto, salvar/reabrir, exportar e restaurar', async () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-tpl-e2e-'));
+    const tmpUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-tpl-up-'));
+    tmpDirs.push(userDataDir, tmpUploadDir);
+
+    const pngPath = path.join(tmpUploadDir, 'foto-treino-ph.png');
+    fs.writeFileSync(pngPath, Buffer.from(PNG_BLUE.split(',')[1], 'base64'));
+    let exportedJsonPath = '';
+
+    // Session 1: open template library -> PH Personal -> PH · Treino do Dia -> replace photo -> edit text -> save -> export
+    const ctx1 = await chromium.launchPersistentContext(userDataDir, {
+      headless: true,
+      viewport: { width: 1440, height: 900 },
+      acceptDownloads: true,
+    });
+    try {
+      const page = await ctx1.newPage();
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      // 1. Open Visual Template Library from TopBar
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const libraryDialog = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await libraryDialog.waitFor({ state: 'visible', timeout: 10000 });
+
+      // Filter by PH Personal
+      await libraryDialog.getByRole('button', { name: /PH Personal \(6\)/ }).click();
+      await libraryDialog.locator('button[data-template-id="ph-treino-dia"]').click();
+
+      // Safe confirmation banner if current story had content
+      const confirmBanner = libraryDialog.locator('div[role="alertdialog"][aria-label="Confirmar aplicação de modelo"]');
+      if (await confirmBanner.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await confirmBanner.getByRole('button', { name: 'Criar nova página' }).click();
+      }
+      await libraryDialog.waitFor({ state: 'hidden', timeout: 10000 });
+
+      // 2. Select photo layer "Foto Principal do Treino" in LayersSidebar and replace photo
+      await page.locator('aside').getByText('Foto Principal do Treino').first().evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+      });
+      const beforeStores = await readAllRawIDBStores(page);
+      const beforeLayers = beforeStores.projects[0]?.stories?.at(-1)?.layers || [];
+      const beforePhoto = beforeLayers.find((l) => l.name === 'Foto Principal do Treino');
+
+      const replaceInput = page.locator('input[aria-label="Trocar foto da moldura"]');
+      await replaceInput.setInputFiles(pngPath);
+      await page.waitForTimeout(400);
+
+      // 3. Select text layer "Lista de Exercícios" and edit text via QuickEditModal
+      await page.locator('aside').getByText('Lista de Exercícios').first().evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+      });
+      const editContentBtn = page.getByRole('button', { name: 'Editar Conteúdo da Camada' });
+      await editContentBtn.scrollIntoViewIfNeeded();
+      await editContentBtn.click();
+      const textArea = page.locator('textarea').first();
+      await textArea.waitFor({ state: 'visible', timeout: 5000 });
+      await textArea.fill('1. Agachamento PH — 4x10\n2. Supino reto — 4x12');
+      await page.getByRole('button', { name: 'Concluir' }).click();
+
+      // 4. Save explicitly and wait for "Salvo"
+      await page.getByRole('button', { name: 'Salvar', exact: true }).last().click();
+      await page.waitForTimeout(800);
+      await page.waitForFunction(
+        () => (document.querySelector('header')?.innerText || '').includes('Salvo'),
+        null,
+        { timeout: 10000 }
+      );
+
+      // Verify frame position/dimensions preserved after photo swap
+      const afterStores = await readAllRawIDBStores(page);
+      const activeStory = afterStores.workspace[0]?.stories?.find(
+        (s) => s.id === afterStores.workspace[0]?.currentStoryId
+      );
+      assert.ok(activeStory, 'Story ativo deve existir no workspace salvo');
+      const afterPhoto = activeStory.layers.find((l) => l.name === 'Foto Principal do Treino');
+      assert.ok(afterPhoto, 'Camada de foto deve existir');
+      assert.notEqual(afterPhoto.assetId, 'demo_dark_studio', 'Foto da moldura deve ter sido substituída');
+      if (beforePhoto) {
+        assert.equal(afterPhoto.x, beforePhoto.x, 'Posição X da moldura deve ser preservada');
+        assert.equal(afterPhoto.y, beforePhoto.y, 'Posição Y da moldura deve ser preservada');
+        assert.equal(afterPhoto.w, beforePhoto.w, 'Largura da moldura deve ser preservada');
+        assert.equal(afterPhoto.h, beforePhoto.h, 'Altura da moldura deve ser preservada');
+      }
+
+      // 5. Export project JSON
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      const [download] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar Projeto Atual' }).click(),
+      ]);
+      exportedJsonPath = path.join(tmpUploadDir, download.suggestedFilename() || 'ph-project.json');
+      await download.saveAs(exportedJsonPath);
+    } finally {
+      await ctx1.close();
+    }
+
+    // Session 2: reopen persistent profile and confirm edited text & replaced photo survived
+    const ctx2 = await chromium.launchPersistentContext(userDataDir, {
+      headless: true,
+      viewport: { width: 1440, height: 900 },
+    });
+    try {
+      const page2 = await ctx2.newPage();
+      await page2.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page2);
+
+      const storesReopen = await readAllRawIDBStores(page2);
+      const reopenedStory = storesReopen.workspace[0]?.stories?.find(
+        (s) => s.id === storesReopen.workspace[0]?.currentStoryId
+      );
+      assert.ok(reopenedStory);
+      assert.ok(
+        reopenedStory.layers.some((l) => l.type === 'sticker' && l.text.includes('Agachamento PH')),
+        'Texto editado do modelo deve persistir após fechar e reabrir'
+      );
+      const photoLayer = reopenedStory.layers.find((l) => l.name === 'Foto Principal do Treino');
+      assert.ok(photoLayer && storesReopen.assets.some((a) => a.id === photoLayer.assetId && a.dataUrl === PNG_BLUE));
+    } finally {
+      await ctx2.close();
+    }
+
+    // Session 3: restore exported JSON in a completely clean browser context
+    const cleanCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const cleanPage = await cleanCtx.newPage();
+      await cleanPage.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(cleanPage);
+
+      await cleanPage.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      await cleanPage.locator('label[title*="projeto individual"] input[type="file"]').setInputFiles(exportedJsonPath);
+      await cleanPage.waitForTimeout(800);
+
+      const cleanStores = await readAllRawIDBStores(cleanPage);
+      const restoredProject = cleanStores.projects.find((p) =>
+        p.stories.some((s) => s.layers.some((l) => l.type === 'sticker' && l.text.includes('Agachamento PH')))
+      );
+      assert.ok(restoredProject, 'Projeto criado com modelo deve restaurar em ambiente limpo com texto editado');
+      const restoredPhoto = restoredProject.stories
+        .flatMap((s) => s.layers)
+        .find((l) => l.name === 'Foto Principal do Treino');
+      assert.ok(restoredPhoto && cleanStores.assets.some((a) => a.id === restoredPhoto.assetId && a.dataUrl === PNG_BLUE));
+    } finally {
+      await cleanCtx.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B10 — Real App UI: Quick Create cancel (preserves previous project) + Quick Create full flow
+  // -------------------------------------------------------------------------
+  it('B10 — App real: cancelar Criação Rápida preserva projeto anterior; concluir Criação Rápida abre Story no editor completo', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-qc-'));
+    tmpDirs.push(tmpDir);
+    const pngPath = path.join(tmpDir, 'foto-rapida.png');
+    fs.writeFileSync(pngPath, Buffer.from(PNG_GREEN.split(',')[1], 'base64'));
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      // Rename initial story so we can prove cancel preserves it untouched
+      await page.locator('button[title="Renomear Story"]').click();
+      const renameInput = page.locator('header form input');
+      await renameInput.fill('Story Original Intacto');
+      await renameInput.press('Enter');
+      await page.waitForTimeout(800);
+
+      const beforeCancelStores = await readAllRawIDBStores(page);
+      const beforeStoryCount = beforeCancelStores.workspace[0]?.stories?.length || 1;
+
+      // 1. Open Quick Create, type something, then CANCEL
+      await page.locator('button[title="Criar Story no Modo Rápido"]').click();
+      const qcDialog = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qcDialog.waitFor({ state: 'visible', timeout: 10000 });
+      await qcDialog.locator('input[aria-label="Frase principal do Story"]').fill('RASCUNHO CANCELADO');
+      await qcDialog.getByRole('button', { name: 'Cancelar' }).click();
+      await qcDialog.waitFor({ state: 'hidden', timeout: 10000 });
+
+      const headerAfterCancel = await page.locator('header').innerText();
+      assert.match(headerAfterCancel, /Story Original Intacto/, 'Projeto anterior deve permanecer intacto após cancelar');
+      await page.waitForTimeout(300);
+      const afterCancelStores = await readAllRawIDBStores(page);
+      assert.equal(afterCancelStores.workspace[0]?.stories?.length || 1, beforeStoryCount);
+
+      // 2. Open Quick Create again, upload photo, pick Agenda aberta, type headline & subtext, open in full editor
+      await page.locator('button[title="Criar Story no Modo Rápido"]').click();
+      await qcDialog.waitFor({ state: 'visible', timeout: 10000 });
+      await qcDialog.locator('input[aria-label="Escolher foto do dispositivo"]').setInputFiles(pngPath);
+      await qcDialog.getByRole('button', { name: /Agenda aberta/ }).click();
+      await qcDialog.locator('input[aria-label="Frase principal do Story"]').fill('HORÁRIOS PH SEMANA');
+      await qcDialog.locator('textarea[aria-label="Complemento do Story"]').fill('Seg a Sex · 07h às 20h');
+      await qcDialog.getByRole('button', { name: 'Sombra' }).click();
+      await qcDialog.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qcDialog.waitFor({ state: 'hidden', timeout: 10000 });
+
+      // Wait for autosave and inspect IndexedDB
+      await page.waitForTimeout(900);
+      const afterCreateStores = await readAllRawIDBStores(page);
+      const activeStory = afterCreateStores.workspace[0]?.stories?.find(
+        (s) => s.id === afterCreateStores.workspace[0]?.currentStoryId
+      );
+      assert.ok(activeStory, 'Novo Story criado no modo rápido deve estar ativo no editor completo');
+      assert.ok(
+        activeStory.layers.some((l) => l.type === 'sticker' && l.text === 'HORÁRIOS PH SEMANA'),
+        'Título digitado no modo rápido deve estar editável no editor completo'
+      );
+      assert.ok(
+        activeStory.layers.some((l) => l.type === 'image' && afterCreateStores.assets.some((a) => a.id === l.assetId && a.dataUrl === PNG_GREEN)),
+        'Foto enviada no modo rápido deve estar presente no editor completo e salva no IndexedDB'
+      );
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B11 — Real App UI: Mobile viewport (390x844) layout, touch controls, Library & Quick Create navigation
+  // -------------------------------------------------------------------------
+  it('B11 — Interface em tamanho de celular (390×844): área da arte visível, sem corte horizontal, navegação clara para Modelos e Criação Rápida', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForSelector('canvas', { timeout: 15000 });
+      await page.waitForSelector('nav[aria-label="Navegação do editor no celular"]', { timeout: 15000 });
+
+      const mobileMetrics = await page.evaluate(() => {
+        const canvas = document.querySelector('canvas');
+        const canvasRect = canvas ? canvas.getBoundingClientRect() : null;
+        const nav = document.querySelector('nav[aria-label="Navegação do editor no celular"]');
+        const navRect = nav ? nav.getBoundingClientRect() : null;
+        const quickBtn = nav?.querySelector('button');
+        const quickRect = quickBtn ? quickBtn.getBoundingClientRect() : null;
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+          canvasVisible: Boolean(canvasRect && canvasRect.width > 120 && canvasRect.height > 200),
+          navVisible: Boolean(navRect && navRect.height >= 48),
+          quickBtnHeight: quickRect ? quickRect.height : 0,
+        };
+      });
+
+      assert.ok(
+        mobileMetrics.scrollWidth <= mobileMetrics.innerWidth + 2,
+        `Sem overflow horizontal no celular (${mobileMetrics.scrollWidth} <= ${mobileMetrics.innerWidth})`
+      );
+      assert.equal(mobileMetrics.canvasVisible, true, 'Área da arte (canvas) deve estar visível no celular');
+      assert.equal(mobileMetrics.navVisible, true, 'Barra inferior mobile deve estar visível');
+      assert.ok(mobileMetrics.quickBtnHeight >= 44, 'Botões mobile devem ter altura confortável para toque (>= 44px)');
+
+      // Open Template Library from mobile bottom bar and return cleanly
+      await page.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Modelos' }).click();
+      const libDialog = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await libDialog.waitFor({ state: 'visible', timeout: 10000 });
+      await libDialog.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
+      assert.equal(await libDialog.locator('button[data-template-id="ph-ranking-semanal"]').isVisible(), true);
+      await libDialog.getByRole('button', { name: 'Editor', exact: true }).click();
+      await libDialog.waitFor({ state: 'hidden', timeout: 10000 });
+
+      // Open Quick Create from mobile bottom bar and cancel cleanly
+      await page.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Rápido' }).click();
+      const qcDialog = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qcDialog.waitFor({ state: 'visible', timeout: 10000 });
+      assert.equal(await qcDialog.getByRole('button', { name: 'Abrir no Editor Completo' }).isVisible(), true);
+      await qcDialog.getByRole('button', { name: 'Cancelar' }).click();
+      await qcDialog.waitFor({ state: 'hidden', timeout: 10000 });
+    } finally {
+      await context.close();
+    }
+  });
 });

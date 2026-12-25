@@ -36,6 +36,18 @@ import {
   StoryDoc,
   UserTemplate,
 } from '../../types/studio';
+import {
+  BUILTIN_TEMPLATES,
+  buildTemplateStory,
+  createDefaultStory,
+  TEMPLATE_CATEGORY_ORDER,
+} from '../../canvasEngine/templates';
+import {
+  buildQuickCreateStory,
+  QUICK_CREATE_LAYOUTS,
+} from '../../canvasEngine/quickCreate';
+import fs from 'node:fs';
+import path from 'node:path';
 
 // ==================== TRANSACTIONAL IN-MEMORY INDEXEDDB MOCK ====================
 interface MockIDBConfig {
@@ -1609,5 +1621,156 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
     resetStudioDBConnectionForTests();
     assert.deepEqual((await loadAllStickersDB()).map((s) => s.id), []);
     assert.deepEqual((await loadAllTemplatesDB()).map((t) => t.id), []);
+  });
+
+  // ------------------------------------------------------------------
+  // PRIORIDADE 6 — MODELOS, PH PERSONAL, CRIAÇÃO RÁPIDA E AUSÊNCIA DE IA
+  // ------------------------------------------------------------------
+  it('P6.1 — Biblioteca possui as 7 categorias, 6 modelos PH Personal editáveis (com e sem logo, ranking com empates) e 100% compatíveis com validação de backup', () => {
+    assert.deepEqual(TEMPLATE_CATEGORY_ORDER, [
+      'Minimalista',
+      'Treino e academia',
+      'Conteúdo educativo',
+      'Agenda e divulgação',
+      'Antes e depois',
+      'Colagens',
+      'PH Personal',
+    ]);
+
+    const phTemplates = BUILTIN_TEMPLATES.filter((t) => t.category === 'PH Personal');
+    assert.equal(phTemplates.length, 6);
+
+    const demos = [
+      { assetId: 'demo_1', name: 'Demo 1', dataUrl: 'data:image/png;base64,QQ==' },
+      { assetId: 'demo_2', name: 'Demo 2', dataUrl: 'data:image/png;base64,Qg==' },
+    ];
+    const brandNoLogo = makeBrand(undefined);
+    const brandWithLogo = makeBrand('asset_brand_logo');
+
+    for (const tpl of BUILTIN_TEMPLATES) {
+      const storyNoLogo = buildTemplateStory(tpl.id, createDefaultStory(tpl.title), demos, brandNoLogo, {
+        includeBrandLogo: false,
+      });
+      assert.ok(storyNoLogo.layers.length > 0, `Modelo ${tpl.id} deve gerar camadas editáveis`);
+
+      // Valida compatibilidade direta com o esquema de backup/restauração
+      const proj: ProjectRecord = {
+        id: `proj_${tpl.id}`,
+        name: tpl.title,
+        canvasFormat: tpl.format,
+        audio: null,
+        captionData: { caption: '', hashtags: '', bio: '' },
+        stories: [storyNoLogo],
+        currentStoryId: storyNoLogo.id,
+        brand: brandNoLogo,
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+      };
+      const val = validateBackupJson(JSON.stringify(buildSingleProjectExportPayload(proj, {})), {
+        expectedKind: 'single-project',
+      });
+      assert.equal(val.valid, true, `Modelo ${tpl.id} deve gerar projeto válido para backup`);
+    }
+
+    // PH Personal sem logo -> espaço claramente indicado ("SEU LOGO AQUI")
+    const phAgendaNoLogo = buildTemplateStory('ph-agenda-aberta', createDefaultStory('Agenda'), demos, brandNoLogo, {
+      includeBrandLogo: false,
+    });
+    assert.ok(
+      phAgendaNoLogo.layers.some((l) => l.type === 'sticker' && l.text === 'SEU LOGO AQUI'),
+      'Modelo PH sem logo deve indicar espaço editável para o logo do usuário'
+    );
+
+    // PH Personal com logo configurado -> aplica o logo real do kit de marca
+    const phAgendaWithLogo = buildTemplateStory('ph-agenda-aberta', createDefaultStory('Agenda'), demos, brandWithLogo, {
+      includeBrandLogo: true,
+    });
+    assert.ok(
+      phAgendaWithLogo.layers.some((l) => l.type === 'image' && l.assetId === 'asset_brand_logo'),
+      'Modelo PH com logo configurado deve aplicar o assetId do logo da marca'
+    );
+
+    // PH Ranking Semanal: textos editáveis e suporte a múltiplos nomes na mesma posição
+    const phRanking = buildTemplateStory('ph-ranking-semanal', createDefaultStory('Ranking'), demos, brandNoLogo);
+    const rankingTexts = phRanking.layers
+      .filter((l) => l.type === 'sticker')
+      .map((l) => (l as { text: string }).text);
+    assert.ok(rankingTexts.some((t) => t.includes('/')), 'Ranking semanal deve demonstrar empate com mais de um nome na mesma posição');
+
+    // PH Antes e Depois usa camada before-after real
+    const phBeforeAfter = buildTemplateStory('ph-antes-depois', createDefaultStory('AD'), demos, brandNoLogo);
+    assert.ok(phBeforeAfter.layers.some((l) => l.type === 'before-after'));
+  });
+
+  it('P6.2 — Modo de Criação Rápida gera os 4 layouts determinísticos, aplica foto/texto/estilo/logo e valida no backup', () => {
+    assert.equal(QUICK_CREATE_LAYOUTS.length, 4);
+    const brandWithLogo = makeBrand('logo_ph_123');
+
+    for (const layout of QUICK_CREATE_LAYOUTS) {
+      const story = buildQuickCreateStory(
+        {
+          layoutId: layout.id,
+          photoAssetId: 'photo_user_01',
+          headline: `Título ${layout.title}`,
+          subtext: `Detalhe ${layout.id}`,
+          accentColor: '#10B981',
+          textColor: '#FFFFFF',
+          fontFamily: 'Oswald',
+          textStyle: 'shadow',
+          includeBrandLogo: true,
+        },
+        brandWithLogo
+      );
+
+      assert.ok(story.layers.some((l) => l.type === 'image' && l.assetId === 'photo_user_01'));
+      assert.ok(story.layers.some((l) => l.type === 'image' && l.assetId === 'logo_ph_123'));
+      assert.ok(
+        story.layers.some((l) => l.type === 'sticker' && l.text === `Título ${layout.title}`)
+      );
+
+      const proj: ProjectRecord = {
+        id: `proj_quick_${layout.id}`,
+        name: layout.title,
+        canvasFormat: 'story-9-16',
+        audio: null,
+        captionData: { caption: '', hashtags: '', bio: '' },
+        stories: [story],
+        currentStoryId: story.id,
+        brand: brandWithLogo,
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+      };
+      const ids = collectAssetIdsFromProjects([proj]);
+      assert.ok(ids.includes('photo_user_01'));
+      assert.ok(ids.includes('logo_ph_123'));
+
+      const val = validateBackupJson(
+        JSON.stringify(
+          buildSingleProjectExportPayload(proj, {
+            photo_user_01: 'data:image/png;base64,QQ==',
+            logo_ph_123: 'data:image/png;base64,Qg==',
+          })
+        ),
+        { expectedKind: 'single-project' }
+      );
+      assert.equal(val.valid, true);
+      assert.equal(val.missingAssetIds.length, 0);
+    }
+  });
+
+  it('P6.3 — Aplicativo não introduziu dependências de geração por IA no package.json', () => {
+    const pkgPath = path.resolve(process.cwd(), 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const allDeps = [
+      ...Object.keys(pkg.dependencies || {}),
+      ...Object.keys(pkg.devDependencies || {}),
+    ];
+    const forbidden = allDeps.filter((dep) =>
+      /genai|gemini|openai|anthropic|huggingface|replicate|stability|langchain/i.test(dep)
+    );
+    assert.deepEqual(forbidden, [], 'Nenhuma dependência de geração por IA pode estar presente');
   });
 });

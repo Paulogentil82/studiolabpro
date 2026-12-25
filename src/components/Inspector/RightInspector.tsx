@@ -13,6 +13,7 @@ import {
   Sliders,
   Smile,
   Sparkles,
+  Zap,
 } from 'lucide-react';
 import { useStudio } from '../../store/useStudioStore';
 import { InspectorTab } from '../../types/studio';
@@ -44,6 +45,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenMobileLaye
   const {
     activeTab,
     setActiveTab,
+    setQuickCreateOpen,
+    setTemplateLibraryOpen,
     saveNow,
     copyCurrentStoryPng,
     shareCurrentStory,
@@ -145,7 +148,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenMobileLaye
               <button
                 type="button"
                 onClick={() => setMobileSheetOpen(false)}
-                className="px-3 py-1 rounded-full bg-slate-800 text-xs font-semibold text-slate-200 flex items-center gap-1"
+                className="min-h-[36px] px-3 py-1 rounded-full bg-slate-800 text-xs font-semibold text-slate-200 flex items-center gap-1"
               >
                 <ChevronDown className="w-3.5 h-3.5" /> Fechar
               </button>
@@ -155,21 +158,21 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenMobileLaye
               <button
                 type="button"
                 onClick={exportAllStoriesZip}
-                className="py-2.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 flex items-center justify-center gap-1"
+                className="min-h-[42px] py-2.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 flex items-center justify-center gap-1"
               >
                 <FolderArchive className="w-3.5 h-3.5 text-[#FF6B8B]" /> .ZIP
               </button>
               <button
                 type="button"
                 onClick={copyCurrentStoryPng}
-                className="py-2.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 flex items-center justify-center gap-1"
+                className="min-h-[42px] py-2.5 rounded-xl bg-slate-800 text-xs font-bold text-slate-200 flex items-center justify-center gap-1"
               >
                 <ClipboardCopy className="w-3.5 h-3.5 text-[#845EF7]" /> Copiar
               </button>
               <button
                 type="button"
                 onClick={shareCurrentStory}
-                className="py-2.5 rounded-xl accent-grad text-xs font-bold text-white flex items-center justify-center gap-1"
+                className="min-h-[42px] py-2.5 rounded-xl accent-grad text-xs font-bold text-white flex items-center justify-center gap-1"
               >
                 <Share2 className="w-3.5 h-3.5" /> Enviar
               </button>
@@ -179,7 +182,21 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenMobileLaye
       )}
 
       {/* Mobile Fixed Bottom Thumb Navigation Bar */}
-      <nav className="lg:hidden shrink-0 studio-panel border-t border-white/10 px-1.5 py-1.5 flex items-center gap-1 overflow-x-auto z-30">
+      <nav
+        aria-label="Navegação do editor no celular"
+        className="lg:hidden shrink-0 studio-panel border-t border-white/10 px-1.5 py-1.5 flex items-center gap-1 overflow-x-auto z-30"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setMobileSheetOpen(false);
+            setQuickCreateOpen(true);
+          }}
+          className="min-w-[60px] min-h-[44px] px-2 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-purple-200 bg-[#845EF7]/20 border border-[#845EF7]/40 shrink-0"
+        >
+          <Zap className="w-4 h-4 text-[#A78BFA]" />
+          <span className="text-[10px] font-bold whitespace-nowrap">Rápido</span>
+        </button>
         <button
           type="button"
           onClick={onOpenMobileLayers}
@@ -195,6 +212,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenMobileLaye
               key={t.id}
               type="button"
               onClick={() => {
+                if (t.id === 'modelos') {
+                  setMobileSheetOpen(false);
+                  setTemplateLibraryOpen(true);
+                  return;
+                }
                 setActiveTab(t.id);
                 setMobileSheetOpen(true);
               }}
