@@ -2018,14 +2018,29 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const replaceImageLayerPhoto = useCallback(
     async (layerId: string, file: File): Promise<boolean> => {
       try {
+        const curStory = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+        const existing = curStory?.layers.find((l) => l.id === layerId);
+        const hadCustomFraming =
+          existing?.type === 'image' &&
+          (Math.abs((existing.cropZoom ?? 1) - 1) > 0.005 ||
+            Math.abs(existing.cropX ?? 0) > 0.005 ||
+            Math.abs(existing.cropY ?? 0) > 0.005);
+
         const assetId = await assetStore.registerFile(file);
         updateLayer(
           layerId,
-          (l) => (l.type === 'image' ? { ...l, assetId } : l),
+          (l) =>
+            l.type === 'image'
+              ? { ...l, assetId, cropZoom: 1, cropX: 0, cropY: 0 }
+              : l,
           true
         );
         setAssetRevision((v) => v + 1);
-        showToast('Foto da moldura substituída preservando posição e enquadramento!');
+        showToast(
+          hadCustomFraming
+            ? 'Foto trocada preservando moldura · enquadramento centralizado para a nova imagem.'
+            : 'Foto da moldura substituída preservando posição e tamanho!'
+        );
         return true;
       } catch (err) {
         reportStorageError(err);

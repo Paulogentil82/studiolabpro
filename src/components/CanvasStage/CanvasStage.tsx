@@ -13,6 +13,7 @@ import {
   Clock,
   Columns2,
   Copy,
+  Crop,
   Crosshair,
   Download,
   Film,
@@ -440,7 +441,7 @@ export const CanvasStage: React.FC = () => {
           hit.type === 'widget' ||
           hit.type === 'shape' ||
           hit.type === 'before-after' ||
-          (hit.type === 'image' && hit.shape === 'polaroid')
+          hit.type === 'image'
         ) {
           setQuickEditLayerId(hit.id);
           return;
@@ -1706,11 +1707,20 @@ export const CanvasStage: React.FC = () => {
 
             {selectedLayer.type === 'image' && (
               <>
+                <button
+                  type="button"
+                  onClick={() => setQuickEditLayerId(selectedLayer.id)}
+                  className="px-2.5 py-1 rounded-full bg-[#845EF7]/25 hover:bg-[#845EF7] text-white font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                  title="Ajustar posição e zoom da imagem dentro da moldura"
+                >
+                  <Crop className="w-3 h-3" />
+                  <span>Ajustar enquadramento</span>
+                </button>
                 <label
-                  className="px-2.5 py-1 rounded-full bg-[#845EF7]/25 hover:bg-[#845EF7] text-white font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0 cursor-pointer border border-white/10"
                   title="Trocar foto desta camada preservando posição e moldura"
                 >
-                  <Upload className="w-3 h-3" />
+                  <Upload className="w-3 h-3 text-[#845EF7]" />
                   <span>Trocar Foto</span>
                   <input
                     type="file"

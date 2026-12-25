@@ -30,6 +30,11 @@ import {
   validateBackupJson,
 } from '../backupManager';
 import {
+  applyFramingDragDelta,
+  computeCoverDrawRect,
+  sanitizeCropValues,
+} from '../../canvasEngine/imageFraming';
+import {
   BrandKit,
   ProjectRecord,
   SavedSticker,
@@ -1935,5 +1940,172 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     const validation = validateBackupJson(JSON.stringify(payload), { expectedKind: 'single-project' });
     assert.equal(validation.valid, true, `Backup de novos layouts deve ser válido: ${validation.errors.join('; ')}`);
   });
+
+  it('P7.1 — Enquadramento seguro: padrões para projetos antigos, limites fora da faixa, proporções extremas e arraste', () => {
+    // 1. Valores ausentes ou inválidos (NaN/Infinity/fora dos limites)
+    assert.deepEqual(sanitizeCropValues(undefined, undefined, undefined), { cropZoom: 1, cropX: 0, cropY: 0 });
+    assert.deepEqual(sanitizeCropValues(Number.NaN, Number.POSITIVE_INFINITY, -99), {
+      cropZoom: 1,
+      cropX: 0,
+      cropY: -1,
+    });
+    assert.deepEqual(sanitizeCropValues(10, 5, -5), { cropZoom: 3, cropX: 1, cropY: -1 });
+    assert.deepEqual(sanitizeCropValues(0.2, 0.4, -0.4), { cropZoom: 1, cropX: 0.4, cropY: -0.4 });
+
+    // 2. Proporções extremas (panorama 4000x200 e faixa vertical 200x4000) nunca deixam espaço vazio
+    for (const [imgW, imgH] of [
+      [4000, 200],
+      [200, 4000],
+      [1000, 1000],
+    ]) {
+      for (const [z, x, y] of [
+        [1, -1, -1],
+        [1, 1, 1],
+        [2.5, -1, 1],
+        [3, 1, -1],
+      ]) {
+        const rect = computeCoverDrawRect(900, 900, imgW, imgH, z, x, y);
+        assert.ok(rect.drawX <= -450 + 0.01, 'Borda esquerda deve cobrir a moldura');
+        assert.ok(rect.drawX + rect.drawW >= 450 - 0.01, 'Borda direita deve cobrir a moldura');
+        assert.ok(rect.drawY <= -450 + 0.01, 'Borda superior deve cobrir a moldura');
+        assert.ok(rect.drawY + rect.drawH >= 450 - 0.01, 'Borda inferior deve cobrir a moldura');
+      }
+    }
+
+    // 3. Arraste em imagem com mesma proporção e zoom=1 não gera NaN
+    const noPan = applyFramingDragDelta(500, 500, 500, 500, { cropZoom: 1, cropX: 0, cropY: 0 }, 80, -40);
+    assert.deepEqual(noPan, { cropZoom: 1, cropX: 0, cropY: 0 });
+
+    // 4. Arraste com zoom=2 desloca cropX/cropY proporcionalmente e respeita limites
+    const panned = applyFramingDragDelta(400, 400, 400, 400, { cropZoom: 2, cropX: 0, cropY: 0 }, 100, -50);
+    assert.equal(panned.cropZoom, 2);
+    assert.equal(panned.cropX, 0.5);
+    assert.equal(panned.cropY, -0.25);
+  });
+
+  it('P7.2 — Projetos antigos sem campos de enquadramento e backup/restauração preservam enquadramento de Foto e Antes & Depois', () => {
+    const brand = {
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'] as [string, string, string, string, string],
+      primaryFont: 'Playfair Display',
+      secondaryFont: 'Montserrat',
+      handle: '@phpersonalmg',
+    };
+
+    // Projeto legado sem cropZoom/cropX/cropY e sem beforeCrop*/afterCrop*
+    const legacyStory = createDefaultStory('Legado');
+    legacyStory.layers = [
+      {
+        id: 'img_legacy',
+        type: 'image',
+        name: 'Foto Antiga',
+        assetId: 'a_legacy',
+        x: 540,
+        y: 960,
+        w: 800,
+        h: 800,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        shape: 'none',
+        radius: 0,
+      },
+      {
+        id: 'ba_legacy',
+        type: 'before-after',
+        name: 'BA Antigo',
+        beforeAssetId: 'a_legacy',
+        afterAssetId: 'a_legacy_2',
+        splitPercent: 50,
+        orientation: 'vertical',
+        beforeLabel: 'ANTES',
+        afterLabel: 'DEPOIS',
+        radius: 24,
+        dividerColor: '#FFFFFF',
+        x: 540,
+        y: 960,
+        w: 800,
+        h: 900,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+      },
+    ];
+    const legacyProj: ProjectRecord = {
+      id: 'proj_legacy_framing',
+      name: 'Legado',
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      canvasFormat: 'story-9-16',
+      stories: [legacyStory],
+      currentStoryId: legacyStory.id,
+      brand,
+    };
+    const legacyPayload = buildSingleProjectExportPayload(legacyProj, {
+      a_legacy: 'data:image/png;base64,QQ==',
+      a_legacy_2: 'data:image/png;base64,Qg==',
+    });
+    const legacyVal = validateBackupJson(JSON.stringify(legacyPayload), { expectedKind: 'single-project' });
+    assert.equal(legacyVal.valid, true);
+    const restoredLegacyImg = legacyVal.normalized!.projects[0].stories[0].layers[0];
+    assert.equal('cropZoom' in restoredLegacyImg, false, 'Projeto legado não deve ser mutado silenciosamente');
+
+    // Projeto novo com enquadramento fino em Foto e independente em Antes & Depois
+    const framedStory = createDefaultStory('Enquadrado');
+    framedStory.layers = [
+      {
+        ...legacyStory.layers[0],
+        id: 'img_framed',
+        type: 'image',
+        cropZoom: 1.8,
+        cropX: -0.45,
+        cropY: 0.35,
+      } as any,
+      {
+        ...legacyStory.layers[1],
+        id: 'ba_framed',
+        type: 'before-after',
+        beforeCropZoom: 1.6,
+        beforeCropX: -0.5,
+        beforeCropY: 0.2,
+        afterCropZoom: 2.1,
+        afterCropX: 0.4,
+        afterCropY: -0.3,
+      } as any,
+    ];
+    const framedProj: ProjectRecord = {
+      ...legacyProj,
+      id: 'proj_framed',
+      name: 'Enquadrado',
+      stories: [framedStory],
+      currentStoryId: framedStory.id,
+    };
+    const framedPayload = buildSingleProjectExportPayload(framedProj, {
+      a_legacy: 'data:image/png;base64,QQ==',
+      a_legacy_2: 'data:image/png;base64,Qg==',
+    });
+    const framedVal = validateBackupJson(JSON.stringify(framedPayload), { expectedKind: 'single-project' });
+    assert.equal(framedVal.valid, true);
+    const rImg = framedVal.normalized!.projects[0].stories[0].layers[0] as any;
+    const rBa = framedVal.normalized!.projects[0].stories[0].layers[1] as any;
+    assert.equal(rImg.cropZoom, 1.8);
+    assert.equal(rImg.cropX, -0.45);
+    assert.equal(rImg.cropY, 0.35);
+    assert.equal(rBa.beforeCropZoom, 1.6);
+    assert.equal(rBa.beforeCropX, -0.5);
+    assert.equal(rBa.afterCropZoom, 2.1);
+    assert.equal(rBa.afterCropX, 0.4);
+    assert.equal(rBa.afterCropY, -0.3);
+  });
 });
+
 

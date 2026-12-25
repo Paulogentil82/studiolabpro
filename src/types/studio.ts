@@ -280,6 +280,12 @@ export interface BeforeAfterLayer extends BaseLayer {
   radius: number;
   dividerColor: string;
   animateSweep?: boolean;
+  beforeCropZoom?: number; // 1.0 to 3.0
+  beforeCropX?: number; // -1 to 1
+  beforeCropY?: number; // -1 to 1
+  afterCropZoom?: number; // 1.0 to 3.0
+  afterCropX?: number; // -1 to 1
+  afterCropY?: number; // -1 to 1
 }
 
 export interface GridCell {

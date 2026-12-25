@@ -1,4 +1,5 @@
 import { assetStore } from '../storage/indexedDB';
+import { computeCoverDrawRect } from './imageFraming';
 import {
   applyDuotoneToContext,
   buildQrPayload,
@@ -846,8 +847,7 @@ function drawImageLayer(
   ctx.clip();
 
   if (img && img.complete && img.naturalWidth > 0) {
-    const baseScale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-    let cropZoom = Math.max(1, Math.min(3, layer.cropZoom ?? 1));
+    let kbZoomMult = 1;
     let kbOffsetX = 0;
     let kbOffsetY = 0;
 
@@ -856,30 +856,38 @@ function drawImageLayer(
       const p = Math.max(0, Math.min(1, animTimeSec / Math.max(2, storyDurationSec)));
       const smooth = 0.5 - 0.5 * Math.cos(p * Math.PI);
       if (layer.kenBurns === 'zoom-in') {
-        cropZoom *= 1 + smooth * 0.18;
+        kbZoomMult = 1 + smooth * 0.18;
       } else if (layer.kenBurns === 'zoom-out') {
-        cropZoom *= 1.18 - smooth * 0.18;
+        kbZoomMult = 1.18 - smooth * 0.18;
       } else if (layer.kenBurns === 'pan-left') {
-        cropZoom *= 1.16;
+        kbZoomMult = 1.16;
         kbOffsetX = 0.65 - smooth * 1.3;
       } else if (layer.kenBurns === 'pan-right') {
-        cropZoom *= 1.16;
+        kbZoomMult = 1.16;
         kbOffsetX = -0.65 + smooth * 1.3;
       } else if (layer.kenBurns === 'zoom-pan') {
-        cropZoom *= 1.04 + smooth * 0.16;
+        kbZoomMult = 1.04 + smooth * 0.16;
         kbOffsetX = -0.35 + smooth * 0.7;
         kbOffsetY = 0.25 - smooth * 0.5;
       }
     }
 
-    const dw = img.naturalWidth * baseScale * cropZoom;
-    const dh = img.naturalHeight * baseScale * cropZoom;
-    const maxPanX = Math.max(0, (dw - w) / 2);
-    const maxPanY = Math.max(0, (dh - h) / 2);
-    const clampedCropX = Math.max(-1, Math.min(1, (layer.cropX ?? 0) + kbOffsetX));
-    const clampedCropY = Math.max(-1, Math.min(1, (layer.cropY ?? 0) + kbOffsetY));
-    const panX = clampedCropX * maxPanX;
-    const panY = clampedCropY * maxPanY;
+    const rect = computeCoverDrawRect(
+      w,
+      h,
+      img.naturalWidth,
+      img.naturalHeight,
+      layer.cropZoom,
+      layer.cropX,
+      layer.cropY,
+      {
+        flipX: Boolean(layer.flipX),
+        flipY: Boolean(layer.flipY),
+        extraZoomMultiplier: kbZoomMult,
+        extraOffsetX: kbOffsetX,
+        extraOffsetY: kbOffsetY,
+      }
+    );
 
     ctx.save();
     if (layer.flipX || layer.flipY) {
@@ -888,10 +896,10 @@ function drawImageLayer(
     drawFilteredImageIntoRect(
       ctx,
       img,
-      -dw / 2 + (layer.flipX ? -panX : panX),
-      -dh / 2 + (layer.flipY ? -panY : panY),
-      dw,
-      dh,
+      rect.drawX,
+      rect.drawY,
+      rect.drawW,
+      rect.drawH,
       story,
       bypassFilters,
       layer.grading
@@ -975,12 +983,17 @@ function drawBeforeAfterLayer(
   const beforeImg = layer.beforeAssetId ? assetStore.getImage(layer.beforeAssetId) : null;
   const afterImg = layer.afterAssetId ? assetStore.getImage(layer.afterAssetId) : null;
 
-  const drawCover = (img: HTMLImageElement | null, fallbackBg: string, fallbackText: string) => {
+  const drawCover = (
+    img: HTMLImageElement | null,
+    cropZoom: number | undefined,
+    cropX: number | undefined,
+    cropY: number | undefined,
+    fallbackBg: string,
+    fallbackText: string
+  ) => {
     if (img && img.complete && img.naturalWidth > 0) {
-      const sc = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-      const dw = img.naturalWidth * sc;
-      const dh = img.naturalHeight * sc;
-      drawFilteredImageIntoRect(ctx, img, -dw / 2, -dh / 2, dw, dh, story, bypassFilters);
+      const rect = computeCoverDrawRect(w, h, img.naturalWidth, img.naturalHeight, cropZoom, cropX, cropY);
+      drawFilteredImageIntoRect(ctx, img, rect.drawX, rect.drawY, rect.drawW, rect.drawH, story, bypassFilters);
     } else {
       ctx.fillStyle = fallbackBg;
       ctx.fillRect(-w / 2, -h / 2, w, h);
@@ -997,7 +1010,14 @@ function drawBeforeAfterLayer(
   ctx.clip();
 
   // Base full frame = AFTER photo
-  drawCover(afterImg, '#1E293B', 'FOTO DEPOIS');
+  drawCover(
+    afterImg,
+    layer.afterCropZoom,
+    layer.afterCropX,
+    layer.afterCropY,
+    '#1E293B',
+    'FOTO DEPOIS'
+  );
 
   // Clipped half = BEFORE photo
   ctx.save();
@@ -1010,7 +1030,14 @@ function drawBeforeAfterLayer(
     ctx.rect(-w / 2, -h / 2, w, splitY - -h / 2);
   }
   ctx.clip();
-  drawCover(beforeImg, '#0F172A', 'FOTO ANTES');
+  drawCover(
+    beforeImg,
+    layer.beforeCropZoom,
+    layer.beforeCropX,
+    layer.beforeCropY,
+    '#0F172A',
+    'FOTO ANTES'
+  );
   ctx.restore();
 
   // Divider line + circular handle knob

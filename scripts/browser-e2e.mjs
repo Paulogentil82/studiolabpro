@@ -259,7 +259,7 @@ async function waitForAppBoot(page) {
   );
 }
 
-describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)', { timeout: 120000 }, () => {
+describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)', { timeout: 300000 }, () => {
   let server;
   let baseUrl;
   let browser;
@@ -1970,5 +1970,257 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await ctxMobile.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B17 — Real App UI: Photo framing (pan, zoom, reset, undo/redo, persist, PNG export match, safe swap)
+  // -------------------------------------------------------------------------
+  it('B17 — Enquadramento de foto: zoom, deslocamento, exportação PNG fiel, undo/redo, persistência e troca segura', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-framing-'));
+    tmpDirs.push(tmpDir);
+    const photoReplacement = path.join(tmpDir, 'foto-nova.png');
+    fs.writeFileSync(photoReplacement, Buffer.from(PNG_GREEN.split(',')[1], 'base64'));
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      // Generate a 400x200 two-tone PNG (left half pure RED, right half pure BLUE) so horizontal framing visibly shifts PNG pixels
+      const splitPngBase64 = await page.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 400;
+        c.height = 200;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#FF0000';
+        ctx.fillRect(0, 0, 200, 200);
+        ctx.fillStyle = '#0000FF';
+        ctx.fillRect(200, 0, 200, 200);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const splitPhotoPath = path.join(tmpDir, 'two-tone-400x200.png');
+      fs.writeFileSync(splitPhotoPath, Buffer.from(splitPngBase64, 'base64'));
+
+      // 1. Apply PH · Treino do Dia and replace photo with the wide two-tone image
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
+      await lib.locator('button[data-template-id="ph-treino-dia"]').click();
+      await lib.getByRole('button', { name: /Criar nova página/ }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      const initialStores = await readAllRawIDBStores(page);
+      const initialStory = initialStores.workspace[0].stories.find(
+        (s) => s.id === initialStores.workspace[0].currentStoryId
+      );
+      const imgLayer = initialStory.layers.find((l) => l.type === 'image');
+      assert.ok(imgLayer);
+
+      await page.locator('aside').first().getByText(imgLayer.name, { exact: false }).first().click();
+      await page.locator('label[title*="Trocar foto desta camada"] input[type="file"]').setInputFiles(splitPhotoPath);
+      await page.waitForTimeout(800);
+
+      // 2. Open "Ajustar enquadramento" from floating bar
+      await page.getByRole('button', { name: 'Ajustar enquadramento' }).click();
+      const qm = page.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+
+      // Increase zoom + pan right (cropX = +1 moves image right -> left RED half enters center of frame)
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      const xSlider = qm.getByLabel('Posição horizontal da foto');
+      await xSlider.fill('1');
+      await xSlider.dispatchEvent('change');
+      const ySlider = qm.getByLabel('Posição vertical da foto');
+      await ySlider.fill('-0.4');
+      await ySlider.dispatchEvent('change');
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      // Verify frame geometry is untouched and framing persisted
+      const framedStores = await readAllRawIDBStores(page);
+      const framedLayer = framedStores.workspace[0].stories
+        .find((s) => s.id === framedStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === imgLayer.id);
+      assert.equal(framedLayer.x, imgLayer.x);
+      assert.equal(framedLayer.y, imgLayer.y);
+      assert.equal(framedLayer.w, imgLayer.w);
+      assert.equal(framedLayer.h, imgLayer.h);
+      assert.ok(framedLayer.cropZoom > 1.2, `cropZoom deve ter aumentado (obtido ${framedLayer.cropZoom})`);
+      assert.equal(framedLayer.cropX, 1);
+
+      // 3. Export PNG HD and verify center pixel of the photo frame (540, 690) is predominantly RED (not BLUE!)
+      const [dl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: /Exportar HD/ }).click(),
+      ]);
+      const pngPath = path.join(tmpDir, dl.suggestedFilename());
+      await dl.saveAs(pngPath);
+      const pngB64 = fs.readFileSync(pngPath).toString('base64');
+      const centerRgb = await page.evaluate(async (src) => {
+        const img = new Image();
+        await new Promise((res, rej) => {
+          img.onload = res;
+          img.onerror = rej;
+          img.src = src;
+        });
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const px = ctx.getImageData(540, 690, 1, 1).data;
+        return { r: px[0], g: px[1], b: px[2] };
+      }, `data:image/png;base64,${pngB64}`);
+      assert.ok(centerRgb.r > centerRgb.b + 80, `Exportação PNG deve refletir o enquadramento deslocado para o lado vermelho (rgb=${JSON.stringify(centerRgb)})`);
+
+      // 4. Reload and confirm framing survives reopen
+      await page.reload({ waitUntil: 'load' });
+      await waitForAppBoot(page);
+      await page.waitForTimeout(500);
+      const reloadedStores = await readAllRawIDBStores(page);
+      const reloadedLayer = reloadedStores.workspace[0].stories
+        .find((s) => s.id === reloadedStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === imgLayer.id);
+      assert.ok(reloadedLayer.cropZoom > 1.2);
+      assert.equal(reloadedLayer.cropX, 1);
+
+      // 5. Reopen framing modal -> Centralizar / Restaurar -> Undo brings framing back!
+      await page.locator('aside').first().getByText(imgLayer.name, { exact: false }).first().click();
+      await page.getByRole('button', { name: 'Ajustar enquadramento' }).click();
+      await qm.waitFor({ state: 'visible' });
+      await qm.getByRole('button', { name: 'Centralizar e restaurar enquadramento' }).click();
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      const resetStores = await readAllRawIDBStores(page);
+      const resetLayer = resetStores.workspace[0].stories
+        .find((s) => s.id === resetStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === imgLayer.id);
+      assert.equal(resetLayer.cropZoom, 1);
+      assert.equal(resetLayer.cropX, 0);
+      assert.equal(resetLayer.cropY, 0);
+
+      // Undo (Ctrl+Z) restores previous custom framing
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(900);
+      const undoneStores = await readAllRawIDBStores(page);
+      const undoneLayer = undoneStores.workspace[0].stories
+        .find((s) => s.id === undoneStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === imgLayer.id);
+      assert.ok(undoneLayer.cropZoom > 1.2, 'Desfazer deve restaurar o enquadramento anterior');
+      assert.equal(undoneLayer.cropX, 1);
+
+      // 6. Swap photo while framed -> frame geometry preserved and framing safely reset to center
+      await page.locator('aside').first().getByText(imgLayer.name, { exact: false }).first().click();
+      await page.locator('label[title*="Trocar foto desta camada"] input[type="file"]').setInputFiles(photoReplacement);
+      await page.getByText(/enquadramento centralizado/i).waitFor({ state: 'visible', timeout: 5000 });
+      await page.waitForTimeout(900);
+      const swappedStores = await readAllRawIDBStores(page);
+      const swappedLayer = swappedStores.workspace[0].stories
+        .find((s) => s.id === swappedStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === imgLayer.id);
+      assert.equal(swappedLayer.w, imgLayer.w);
+      assert.equal(swappedLayer.h, imgLayer.h);
+      assert.equal(swappedLayer.cropZoom, 1);
+      assert.equal(swappedLayer.cropX, 0);
+      assert.equal(swappedLayer.cropY, 0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B18 — Real App UI Mobile (390x844): Independent Before & After framing + pointer drag + safe single-slot reset
+  // -------------------------------------------------------------------------
+  it('B18 — Celular (390×844): enquadramento independente de Antes e Depois, arraste na prévia e troca isolada', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-ba-framing-'));
+    tmpDirs.push(tmpDir);
+    const photoNewBefore = path.join(tmpDir, 'novo-antes.png');
+    fs.writeFileSync(photoNewBefore, Buffer.from(PNG_RED.split(',')[1], 'base64'));
+
+    const ctxMobile = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const mpage = await ctxMobile.newPage();
+    try {
+      await mpage.goto(baseUrl, { waitUntil: 'load' });
+      await mpage.waitForSelector('header', { timeout: 15000 });
+      await mpage.waitForSelector('canvas', { timeout: 15000 });
+      await mpage.waitForTimeout(600);
+
+      // Open PH · Antes e Depois on mobile
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Modelos' }).click();
+      const lib = mpage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
+      await lib.locator('button[data-template-id="ph-antes-depois"]').click();
+      await lib.getByRole('button', { name: /Criar nova página/ }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(700);
+
+      // Select Before & After layer from mobile Camadas drawer and open Editar
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Camadas' }).click();
+      await mpage.getByText('Comparativo Antes & Depois', { exact: false }).first().click();
+      await mpage.locator('button[aria-label="Fechar painel de camadas"]').click();
+      await mpage.getByRole('button', { name: 'Editar', exact: true }).click();
+      const qm = mpage.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+
+      // Adjust Foto Antes: zoom in + pointer drag on interactive preview canvas
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      const previewCanvas = qm.locator('canvas[aria-label="Prévia interativa de enquadramento da foto"]');
+      const box = await previewCanvas.boundingBox();
+      assert.ok(box && box.width > 80 && box.height > 80);
+      await mpage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await mpage.mouse.down();
+      await mpage.mouse.move(box.x + box.width / 2 + 45, box.y + box.height / 2 - 20, { steps: 5 });
+      await mpage.mouse.up();
+
+      // Switch to Foto Depois tab and set independent framing
+      await qm.getByRole('button', { name: 'Foto Depois', exact: true }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      const afterX = qm.getByLabel('Posição horizontal da foto');
+      await afterX.fill('-0.6');
+      await afterX.dispatchEvent('change');
+
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(900);
+
+      // Verify both independent framings persisted in IndexedDB
+      const stores = await readAllRawIDBStores(mpage);
+      const ba = stores.workspace[0].stories
+        .find((s) => s.id === stores.workspace[0].currentStoryId)
+        .layers.find((l) => l.type === 'before-after');
+      assert.ok(ba.beforeCropZoom > 1.2, 'Foto Antes deve manter seu próprio zoom');
+      assert.ok(ba.beforeCropX > 0.1, `Arraste na prévia deve ter deslocado beforeCropX (obtido ${ba.beforeCropX})`);
+      assert.ok(ba.afterCropZoom > 1.35, 'Foto Depois deve manter seu próprio zoom independente');
+      assert.equal(ba.afterCropX, -0.6, 'Foto Depois deve manter seu próprio cropX independente');
+
+      // Swap ONLY Foto Antes -> beforeCrop* resets to center, while afterCrop* remains untouched!
+      await mpage.getByRole('button', { name: 'Editar', exact: true }).click();
+      await qm.waitFor({ state: 'visible' });
+      await qm.locator('label:has-text("Trocar Foto Antes") input[type="file"]').setInputFiles(photoNewBefore);
+      await mpage.waitForTimeout(900);
+
+      const afterSwap = await readAllRawIDBStores(mpage);
+      const baAfter = afterSwap.workspace[0].stories
+        .find((s) => s.id === afterSwap.workspace[0].currentStoryId)
+        .layers.find((l) => l.type === 'before-after');
+      assert.equal(baAfter.beforeCropZoom, 1);
+      assert.equal(baAfter.beforeCropX, 0);
+      assert.ok(baAfter.afterCropZoom > 1.35, 'Trocar Foto Antes não deve apagar o enquadramento da Foto Depois');
+      assert.equal(baAfter.afterCropX, -0.6);
+    } finally {
+      await ctxMobile.close();
+    }
+  });
 });
+
 

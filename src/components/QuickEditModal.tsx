@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { AlignCenter, AlignLeft, AlignRight, Check, Plus, Trash2, Upload, X } from 'lucide-react';
+import { hasCustomFraming } from '../canvasEngine/imageFraming';
 import { assetStore } from '../storage/indexedDB';
 import { useStudio } from '../store/useStudioStore';
 import { WidgetTheme } from '../types/studio';
+import { PhotoFramingControl } from './PhotoFramingControl';
 
 export const QuickEditModal: React.FC = () => {
   const {
@@ -10,13 +12,15 @@ export const QuickEditModal: React.FC = () => {
     quickEditLayerId,
     setQuickEditLayerId,
     updateLayer,
+    replaceImageLayerPhoto,
     commitHistory,
     reportStorageError,
     showToast,
     brand,
   } = useStudio();
 
-  const [uploadingSlot, setUploadingSlot] = useState<'before' | 'after' | null>(null);
+  const [uploadingSlot, setUploadingSlot] = useState<'before' | 'after' | 'image' | null>(null);
+  const [baFramingTab, setBaFramingTab] = useState<'before' | 'after'>('before');
 
   if (!quickEditLayerId) return null;
   const layer = currentStory?.layers.find((l) => l.id === quickEditLayerId);
@@ -30,18 +34,29 @@ export const QuickEditModal: React.FC = () => {
   const handleBeforeAfterUpload = async (slot: 'before' | 'after', file: File) => {
     setUploadingSlot(slot);
     try {
+      const hadCustom =
+        layer.type === 'before-after' &&
+        (slot === 'before'
+          ? hasCustomFraming(layer.beforeCropZoom, layer.beforeCropX, layer.beforeCropY)
+          : hasCustomFraming(layer.afterCropZoom, layer.afterCropX, layer.afterCropY));
       const assetId = await assetStore.registerFile(file);
       updateLayer(
         layer.id,
         (l) =>
           l.type === 'before-after'
             ? slot === 'before'
-              ? { ...l, beforeAssetId: assetId }
-              : { ...l, afterAssetId: assetId }
+              ? { ...l, beforeAssetId: assetId, beforeCropZoom: 1, beforeCropX: 0, beforeCropY: 0 }
+              : { ...l, afterAssetId: assetId, afterCropZoom: 1, afterCropX: 0, afterCropY: 0 }
             : l,
         true
       );
-      showToast(slot === 'before' ? 'Foto "Antes" atualizada!' : 'Foto "Depois" atualizada!');
+      setBaFramingTab(slot);
+      const slotName = slot === 'before' ? 'Antes' : 'Depois';
+      showToast(
+        hadCustom
+          ? `Foto "${slotName}" trocada · enquadramento centralizado com segurança.`
+          : `Foto "${slotName}" atualizada!`
+      );
     } catch (err) {
       reportStorageError(err);
     } finally {
@@ -62,7 +77,9 @@ export const QuickEditModal: React.FC = () => {
         className="w-full max-w-md studio-panel rounded-2xl p-4 space-y-3.5 shadow-2xl border border-white/15 max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-          <h3 className="text-sm font-bold text-white truncate pr-2">Edição Rápida · {layer.name}</h3>
+          <h3 className="text-sm font-bold text-white truncate pr-2">
+            {layer.type === 'image' ? `Enquadramento · ${layer.name}` : `Edição Rápida · ${layer.name}`}
+          </h3>
           <button
             type="button"
             onClick={close}
@@ -107,6 +124,91 @@ export const QuickEditModal: React.FC = () => {
                   }}
                 />
               </label>
+            </div>
+
+            {/* Independent Before / After Framing */}
+            <div className="p-3 rounded-xl bg-[#0B1020] border border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-white">Ajustar enquadramento</span>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setBaFramingTab('before')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                      baFramingTab === 'before'
+                        ? 'bg-[#845EF7] text-white'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    Foto Antes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBaFramingTab('after')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                      baFramingTab === 'after'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    Foto Depois
+                  </button>
+                </div>
+              </div>
+
+              {baFramingTab === 'before' ? (
+                <PhotoFramingControl
+                  assetId={layer.beforeAssetId}
+                  frameW={layer.w}
+                  frameH={layer.h}
+                  cropZoom={layer.beforeCropZoom}
+                  cropX={layer.beforeCropX}
+                  cropY={layer.beforeCropY}
+                  radius={layer.radius}
+                  onChange={(next, commit) =>
+                    updateLayer(
+                      layer.id,
+                      (l) =>
+                        l.type === 'before-after'
+                          ? {
+                              ...l,
+                              beforeCropZoom: next.cropZoom,
+                              beforeCropX: next.cropX,
+                              beforeCropY: next.cropY,
+                            }
+                          : l,
+                      Boolean(commit)
+                    )
+                  }
+                  onCommit={commitHistory}
+                />
+              ) : (
+                <PhotoFramingControl
+                  assetId={layer.afterAssetId}
+                  frameW={layer.w}
+                  frameH={layer.h}
+                  cropZoom={layer.afterCropZoom}
+                  cropX={layer.afterCropX}
+                  cropY={layer.afterCropY}
+                  radius={layer.radius}
+                  onChange={(next, commit) =>
+                    updateLayer(
+                      layer.id,
+                      (l) =>
+                        l.type === 'before-after'
+                          ? {
+                              ...l,
+                              afterCropZoom: next.cropZoom,
+                              afterCropX: next.cropX,
+                              afterCropY: next.cropY,
+                            }
+                          : l,
+                      Boolean(commit)
+                    )
+                  }
+                  onCommit={commitHistory}
+                />
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -179,20 +281,68 @@ export const QuickEditModal: React.FC = () => {
           </div>
         )}
 
-        {/* Polaroid Caption */}
-        {layer.type === 'image' && layer.shape === 'polaroid' && (
-          <div className="space-y-2 text-xs">
-            <label className="text-slate-300 font-semibold block">Legenda da Polaroid</label>
-            <input
-              autoFocus
-              type="text"
-              value={layer.caption || ''}
-              onChange={(e) =>
-                updateLayer(layer.id, (l) => (l.type === 'image' ? { ...l, caption: e.target.value } : l))
+        {/* Image Layer Framing (+ Polaroid Caption when applicable) */}
+        {layer.type === 'image' && (
+          <div className="space-y-3 text-xs">
+            <PhotoFramingControl
+              assetId={layer.assetId}
+              frameW={layer.w}
+              frameH={layer.h}
+              cropZoom={layer.cropZoom}
+              cropX={layer.cropX}
+              cropY={layer.cropY}
+              flipX={layer.flipX}
+              flipY={layer.flipY}
+              radius={layer.radius}
+              onChange={(next, commit) =>
+                updateLayer(
+                  layer.id,
+                  (l) =>
+                    l.type === 'image'
+                      ? { ...l, cropZoom: next.cropZoom, cropX: next.cropX, cropY: next.cropY }
+                      : l,
+                  Boolean(commit)
+                )
               }
-              placeholder="Escreva uma legenda..."
-              className="w-full bg-[#090D18] border border-white/15 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#845EF7]"
+              onCommit={commitHistory}
             />
+
+            <label className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-white font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition">
+              <Upload className="w-3.5 h-3.5 text-[#845EF7]" />
+              <span>{uploadingSlot === 'image' ? 'Trocando foto...' : 'Trocar foto desta moldura'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                disabled={uploadingSlot !== null}
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!f) return;
+                  setUploadingSlot('image');
+                  try {
+                    await replaceImageLayerPhoto(layer.id, f);
+                  } finally {
+                    setUploadingSlot(null);
+                  }
+                }}
+              />
+            </label>
+
+            {layer.shape === 'polaroid' && (
+              <div className="space-y-1.5 pt-2 border-t border-white/10">
+                <label className="text-slate-300 font-semibold block">Legenda da Polaroid</label>
+                <input
+                  type="text"
+                  value={layer.caption || ''}
+                  onChange={(e) =>
+                    updateLayer(layer.id, (l) => (l.type === 'image' ? { ...l, caption: e.target.value } : l))
+                  }
+                  placeholder="Escreva uma legenda..."
+                  className="w-full bg-[#090D18] border border-white/15 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#845EF7]"
+                />
+              </div>
+            )}
           </div>
         )}
 

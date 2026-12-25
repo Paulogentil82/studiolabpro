@@ -1001,6 +1001,22 @@ export const FotosGradesTab: React.FC = () => {
 
             {/* Crop Zoom & Pan */}
             <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-200">Enquadramento na Moldura</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayer(
+                      selectedLayer.id,
+                      (l) => (l.type === 'image' ? { ...l, cropZoom: 1, cropX: 0, cropY: 0 } : l),
+                      true
+                    )
+                  }
+                  className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10.5px] font-semibold text-slate-200 transition"
+                >
+                  Centralizar
+                </button>
+              </div>
               <div>
                 <div className="flex justify-between text-slate-400 mb-0.5 text-[11px]">
                   <span>Zoom na Moldura</span>
@@ -1011,7 +1027,7 @@ export const FotosGradesTab: React.FC = () => {
                 <input
                   type="range"
                   min={1}
-                  max={2.5}
+                  max={3}
                   step={0.05}
                   value={selectedLayer.cropZoom ?? 1}
                   onChange={(e) =>
@@ -1025,56 +1041,54 @@ export const FotosGradesTab: React.FC = () => {
                 />
               </div>
 
-              {(selectedLayer.cropZoom ?? 1) > 1.01 && (
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
-                      <span>Deslocar X</span>
-                      <span className="font-mono tabular-nums text-slate-200">
-                        {Math.round((selectedLayer.cropX ?? 0) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-1}
-                      max={1}
-                      step={0.05}
-                      value={selectedLayer.cropX ?? 0}
-                      onChange={(e) =>
-                        updateLayer(selectedLayer.id, (l) =>
-                          l.type === 'image' ? { ...l, cropX: Number(e.target.value) } : l
-                        )
-                      }
-                      onMouseUp={commitHistory}
-                      onTouchEnd={commitHistory}
-                      className="studio-slider"
-                    />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
+                    <span>Deslocar X</span>
+                    <span className="font-mono tabular-nums text-slate-200">
+                      {Math.round((selectedLayer.cropX ?? 0) * 100)}%
+                    </span>
                   </div>
-                  <div>
-                    <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
-                      <span>Deslocar Y</span>
-                      <span className="font-mono tabular-nums text-slate-200">
-                        {Math.round((selectedLayer.cropY ?? 0) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={-1}
-                      max={1}
-                      step={0.05}
-                      value={selectedLayer.cropY ?? 0}
-                      onChange={(e) =>
-                        updateLayer(selectedLayer.id, (l) =>
-                          l.type === 'image' ? { ...l, cropY: Number(e.target.value) } : l
-                        )
-                      }
-                      onMouseUp={commitHistory}
-                      onTouchEnd={commitHistory}
-                      className="studio-slider"
-                    />
-                  </div>
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.05}
+                    value={selectedLayer.cropX ?? 0}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) =>
+                        l.type === 'image' ? { ...l, cropX: Number(e.target.value) } : l
+                      )
+                    }
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
                 </div>
-              )}
+                <div>
+                  <div className="flex justify-between text-slate-400 mb-0.5 text-[10.5px]">
+                    <span>Deslocar Y</span>
+                    <span className="font-mono tabular-nums text-slate-200">
+                      {Math.round((selectedLayer.cropY ?? 0) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.05}
+                    value={selectedLayer.cropY ?? 0}
+                    onChange={(e) =>
+                      updateLayer(selectedLayer.id, (l) =>
+                        l.type === 'image' ? { ...l, cropY: Number(e.target.value) } : l
+                      )
+                    }
+                    onMouseUp={commitHistory}
+                    onTouchEnd={commitHistory}
+                    className="studio-slider"
+                  />
+                </div>
+              </div>
             </div>
 
             {/* Border Thickness & Color */}
