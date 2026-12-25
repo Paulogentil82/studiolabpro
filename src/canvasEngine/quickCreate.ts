@@ -56,7 +56,7 @@ export const QUICK_CREATE_LAYOUTS: QuickCreateLayoutMeta[] = [
     title: 'Agenda aberta',
     description: 'Divulgação rápida de horários disponíveis e chamada',
     defaultHeadline: 'AGENDA ABERTA',
-    defaultSubtext: 'Manhã: 07h · 09h  |  Noite: 18h · 19h30 — Chame no Direct',
+    defaultSubtext: 'Informe os horários disponíveis e como entrar em contato',
     defaultAccent: '#10B981',
   },
 ];

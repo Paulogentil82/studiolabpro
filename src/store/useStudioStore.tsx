@@ -2346,17 +2346,62 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     []
   );
 
+  const triggerCanvasPngDownload = useCallback(
+    async (canvas: HTMLCanvasElement, fileName: string): Promise<boolean> => {
+      const triggerAnchor = (href: string, revokeAfter = false) => {
+        const a = document.createElement('a');
+        a.href = href;
+        a.download = fileName;
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        window.setTimeout(() => {
+          a.remove();
+          if (revokeAfter) URL.revokeObjectURL(href);
+        }, 10000);
+      };
+
+      try {
+        const blob = await new Promise<Blob | null>((resolve) => {
+          if (typeof canvas.toBlob === 'function') {
+            canvas.toBlob((b) => resolve(b), 'image/png', 1.0);
+          } else {
+            resolve(null);
+          }
+        });
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          triggerAnchor(url, true);
+          return true;
+        }
+        const dataUrl = canvas.toDataURL('image/png', 1.0);
+        if (dataUrl && dataUrl.startsWith('data:image/png')) {
+          triggerAnchor(dataUrl, false);
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    },
+    []
+  );
+
   const exportStoryHD = useCallback(() => {
     const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
     if (!cur) return;
     const spec = getCanvasFormatSpec(stateRef.current.canvasFormat);
     const off = renderCleanOffscreen(cur);
-    const a = document.createElement('a');
-    a.href = off.toDataURL('image/png', 1.0);
-    a.download = `${cur.name.replace(/[^a-zA-Z0-9_-]/g, '_')}-${spec.width}x${spec.height}.png`;
-    a.click();
-    showToast(`Arte HD ${spec.width}×${spec.height} (${spec.shortLabel}) exportada!`);
-  }, [renderCleanOffscreen, showToast]);
+    const fileName = `${cur.name.replace(/[^a-zA-Z0-9_-]/g, '_')}-${spec.width}x${spec.height}.png`;
+    void triggerCanvasPngDownload(off, fileName).then((ok) => {
+      if (ok) {
+        showToast(`Arte HD ${spec.width}×${spec.height} (${spec.shortLabel}) exportada!`);
+      } else {
+        showToast('Falha ao gerar o arquivo PNG HD. Tente novamente.');
+      }
+    });
+  }, [renderCleanOffscreen, triggerCanvasPngDownload, showToast]);
 
   const exportAllStoriesZip = useCallback(async () => {
     const zip = new JSZip();
@@ -2376,8 +2421,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const a = document.createElement('a');
     a.href = url;
     a.download = `storylab-${spec.id}-${list.length}-slides.zip`;
+    a.style.display = 'none';
+    document.body.appendChild(a);
     a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    window.setTimeout(() => {
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 10000);
     showToast(`Pacote .zip com ${list.length} artes (${spec.shortLabel}) baixado!`);
   }, [renderCleanOffscreen, showToast]);
 
@@ -2397,12 +2447,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       sCtx.drawImage(slideCanvas, i * spec.width, 0);
     });
 
-    const a = document.createElement('a');
-    a.href = strip.toDataURL('image/png', 1.0);
-    a.download = `storylab-carrossel-continuo-${list.length}-slides-${strip.width}x${strip.height}.png`;
-    a.click();
-    showToast(`Carrossel contínuo (${list.length} slides · ${strip.width}×${strip.height}px) exportado!`);
-  }, [renderCleanOffscreen, showToast]);
+    const fileName = `storylab-carrossel-continuo-${list.length}-slides-${strip.width}x${strip.height}.png`;
+    void triggerCanvasPngDownload(strip, fileName).then((ok) => {
+      if (ok) {
+        showToast(`Carrossel contínuo (${list.length} slides · ${strip.width}×${strip.height}px) exportado!`);
+      } else {
+        showToast('Falha ao gerar o PNG do carrossel contínuo.');
+      }
+    });
+  }, [renderCleanOffscreen, triggerCanvasPngDownload, showToast]);
 
   const exportMultiFormatZip = useCallback(async () => {
     const list = stateRef.current.stories;

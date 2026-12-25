@@ -1468,6 +1468,14 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       assert.equal(await qcDialog.getByRole('button', { name: 'Abrir no Editor Completo' }).isVisible(), true);
       await qcDialog.getByRole('button', { name: 'Cancelar' }).click();
       await qcDialog.waitFor({ state: 'hidden', timeout: 10000 });
+
+      // Open Marca sheet on mobile and close it cleanly
+      await page.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Marca' }).click();
+      await page.locator('span:visible', { hasText: 'Kit de Marca Oficial' }).waitFor({ state: 'visible', timeout: 5000 });
+      const closeSheetBtn = page.getByRole('button', { name: 'Fechar', exact: true });
+      await closeSheetBtn.waitFor({ state: 'visible', timeout: 5000 });
+      await closeSheetBtn.click();
+      await closeSheetBtn.waitFor({ state: 'hidden', timeout: 5000 });
     } finally {
       await context.close();
     }
@@ -1553,4 +1561,147 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
     }
   });
 
+  // -------------------------------------------------------------------------
+  // B13 — Real App UI: Exportar HD PNG download via Blob + ObjectURL (desktop & mobile)
+  // -------------------------------------------------------------------------
+  it('B13 — Exportar HD: baixa arquivo PNG válido e íntegro (magic bytes PNG) no desktop e no celular', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-png-'));
+    tmpDirs.push(tmpDir);
+    const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    // 1. Desktop: apply photo+grain template and export PNG HD
+    const ctxDesktop = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    try {
+      const page = await ctxDesktop.newPage();
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      const [dl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: /Exportar HD/ }).click(),
+      ]);
+      assert.match(dl.suggestedFilename(), /\.png$/i, 'Arquivo baixado deve ter extensão .png');
+      const outPath = path.join(tmpDir, dl.suggestedFilename());
+      await dl.saveAs(outPath);
+      const bytes = fs.readFileSync(outPath);
+      assert.ok(bytes.length > 5000, 'PNG exportado deve ser não vazio');
+      assert.ok(bytes.subarray(0, 8).equals(PNG_MAGIC), 'Cabeçalho binário deve ser PNG válido');
+    } finally {
+      await ctxDesktop.close();
+    }
+
+    // 2. Mobile 390x844: click HD button and confirm real PNG download
+    const ctxMobile = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+    try {
+      const mpage = await ctxMobile.newPage();
+      await mpage.goto(baseUrl, { waitUntil: 'load' });
+      await mpage.waitForSelector('header', { timeout: 15000 });
+      await mpage.waitForSelector('canvas', { timeout: 15000 });
+      await mpage.waitForTimeout(600);
+
+      const [mdl] = await Promise.all([
+        mpage.waitForEvent('download', { timeout: 15000 }),
+        mpage.locator('header button[title*="Exportar arte atual em PNG HD"]').click(),
+      ]);
+      assert.match(mdl.suggestedFilename(), /\.png$/i);
+      const mOutPath = path.join(tmpDir, `mobile-${mdl.suggestedFilename()}`);
+      await mdl.saveAs(mOutPath);
+      const mBytes = fs.readFileSync(mOutPath);
+      assert.ok(mBytes.length > 5000);
+      assert.ok(mBytes.subarray(0, 8).equals(PNG_MAGIC));
+    } finally {
+      await ctxMobile.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B14 — Real App UI: Upload Brand Kit logo in Marca tab & apply in PH Agenda Aberta + Quick Create
+  // -------------------------------------------------------------------------
+  it('B14 — App real: cadastrar logo no Kit de Marca pela UI e aplicar em modelo PH Agenda Aberta (sem horários fictícios) e na Criação Rápida', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-logo-'));
+    tmpDirs.push(tmpDir);
+    const logoPath = path.join(tmpDir, 'logo-oficial-teste.png');
+    fs.writeFileSync(logoPath, Buffer.from(PNG_RED.split(',')[1], 'base64'));
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      // 1. Open Marca tab in RightInspector and upload Brand Kit logo
+      await page.locator('aside').last().getByRole('button', { name: 'Marca' }).click();
+      const logoInput = page.locator('label:has-text("Enviar Logo PNG") input[type="file"]');
+      await logoInput.setInputFiles(logoPath);
+      await page.waitForFunction(
+        () => document.body.innerText.includes('logo-oficial-teste'),
+        null,
+        { timeout: 10000 }
+      );
+
+      // 2. Open Visual Template Library -> PH Personal -> PH · Agenda Aberta (brand logo toggle ON by default)
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      assert.equal(await lib.getByRole('button', { name: /Aplicar logo da marca/ }).isVisible(), true);
+      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
+      await lib.locator('button[data-template-id="ph-agenda-aberta"]').click();
+      const confirm = lib.getByRole('alertdialog');
+      if (await confirm.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await confirm.getByRole('button', { name: 'Criar nova página' }).click();
+      }
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      // Inspect IndexedDB: logo must be applied, NO "SEU LOGO AQUI", and NO invented clock hours
+      const storesAfterTpl = await readAllRawIDBStores(page);
+      const agendaStory = storesAfterTpl.workspace[0]?.stories?.find(
+        (s) => s.id === storesAfterTpl.workspace[0]?.currentStoryId
+      );
+      assert.ok(agendaStory);
+      assert.ok(
+        agendaStory.layers.some(
+          (l) => l.type === 'image' && storesAfterTpl.assets.some((a) => a.id === l.assetId && a.dataUrl === PNG_RED)
+        ),
+        'Logo cadastrada no Kit de Marca deve ser aplicada no modelo PH'
+      );
+      const agendaTexts = agendaStory.layers
+        .filter((l) => l.type === 'sticker')
+        .map((l) => l.text)
+        .join(' | ');
+      assert.doesNotMatch(agendaTexts, /SEU LOGO AQUI/i);
+      assert.doesNotMatch(agendaTexts, /\b\d{1,2}h\d{0,2}\b/i, 'Modelo PH Agenda Aberta não pode conter horários fictícios');
+      assert.match(agendaTexts, /Informe os dias e horários disponíveis/i);
+
+      // 3. Also test Quick Create with the configured Brand Kit logo
+      await page.locator('button[title="Criar Story no Modo Rápido"]').click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: /Agenda aberta/ }).click();
+      assert.equal(await qc.getByRole('button', { name: /Inserir logo configurado/ }).isVisible(), true);
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      const storesAfterQc = await readAllRawIDBStores(page);
+      const qcStory = storesAfterQc.workspace[0]?.stories?.find(
+        (s) => s.id === storesAfterQc.workspace[0]?.currentStoryId
+      );
+      assert.ok(qcStory);
+      assert.ok(
+        qcStory.layers.some(
+          (l) => l.type === 'image' && storesAfterQc.assets.some((a) => a.id === l.assetId && a.dataUrl === PNG_RED)
+        ),
+        'Criação Rápida deve incluir o logo cadastrado no Kit de Marca'
+      );
+      const qcTexts = qcStory.layers
+        .filter((l) => l.type === 'sticker')
+        .map((l) => l.text)
+        .join(' | ');
+      assert.match(qcTexts, /Informe os horários disponíveis/i);
+      assert.doesNotMatch(qcTexts, /\b\d{1,2}h\d{0,2}\b/i);
+    } finally {
+      await context.close();
+    }
+  });
 });

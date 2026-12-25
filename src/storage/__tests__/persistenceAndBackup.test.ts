@@ -1789,4 +1789,36 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     const withLayers = buildQuickCreateStory({ layoutId: 'foto-titulo', headline: 'Teste', subtext: '', accentColor: '#000000', textColor: '#ffffff', fontFamily: 'Arial', textStyle: 'clean', includeBrandLogo: false }, { colors: ['#000000', '#ffffff', '#888888', '#555555', '#222222'], primaryFont: 'Arial', secondaryFont: 'Arial', handle: '@teste' });
     assert.equal(storyHasContent(withLayers), true);
   });
+
+  it('P6.5 — modelos de agenda e Criação Rápida não inventam horários nem vagas fictícias', () => {
+    const brand = {
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'] as [string, string, string, string, string],
+      primaryFont: 'Playfair Display',
+      secondaryFont: 'Montserrat',
+      handle: '@phpersonalmg',
+    };
+    const demos = [{ assetId: 'demo_1', name: 'Demo', dataUrl: 'data:image/png;base64,QQ==' }];
+
+    for (const tplId of ['ph-agenda-aberta', 'agenda-semana'] as const) {
+      const story = buildTemplateStory(tplId, createDefaultStory('Agenda'), demos, brand);
+      const allTexts: string[] = [];
+      for (const l of story.layers) {
+        if (l.type === 'sticker') allTexts.push(l.text);
+        if (l.type === 'widget') {
+          if (l.title) allTexts.push(l.title);
+          if (l.subtitle) allTexts.push(l.subtitle);
+          if (l.checklistItems) allTexts.push(...l.checklistItems.map((i) => i.text));
+        }
+      }
+      const joined = allTexts.join(' | ');
+      assert.doesNotMatch(joined, /\b\d{1,2}h\d{0,2}\b/i, `${tplId} não deve conter horários fictícios`);
+      assert.doesNotMatch(joined, /última vaga/i, `${tplId} não deve inventar escassez de vagas`);
+      assert.match(joined, /informe/i, `${tplId} deve exibir instrução claramente editável`);
+    }
+
+    const qcAgenda = QUICK_CREATE_LAYOUTS.find((l) => l.id === 'agenda-aberta');
+    assert.ok(qcAgenda);
+    assert.doesNotMatch(qcAgenda!.defaultSubtext, /\b\d{1,2}h\d{0,2}\b/i);
+    assert.match(qcAgenda!.defaultSubtext, /informe os horários disponíveis/i);
+  });
 });
