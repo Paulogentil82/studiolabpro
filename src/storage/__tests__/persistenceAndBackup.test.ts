@@ -1703,8 +1703,8 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
     assert.ok(phBeforeAfter.layers.some((l) => l.type === 'before-after'));
   });
 
-  it('P6.2 — Modo de Criação Rápida gera os 4 layouts determinísticos, aplica foto/texto/estilo/logo e valida no backup', () => {
-    assert.equal(QUICK_CREATE_LAYOUTS.length, 4);
+  it('P6.2 — Modo de Criação Rápida gera os 6 layouts determinísticos, aplica foto/texto/estilo/logo e valida no backup', () => {
+    assert.equal(QUICK_CREATE_LAYOUTS.length, 6);
     const brandWithLogo = makeBrand('logo_ph_123');
 
     for (const layout of QUICK_CREATE_LAYOUTS) {
@@ -1712,6 +1712,7 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
         {
           layoutId: layout.id,
           photoAssetId: 'photo_user_01',
+          afterPhotoAssetId: 'photo_user_02',
           headline: `Título ${layout.title}`,
           subtext: `Detalhe ${layout.id}`,
           accentColor: '#10B981',
@@ -1723,7 +1724,15 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
         brandWithLogo
       );
 
-      assert.ok(story.layers.some((l) => l.type === 'image' && l.assetId === 'photo_user_01'));
+      if (layout.id === 'antes-depois') {
+        assert.ok(
+          story.layers.some(
+            (l) => l.type === 'before-after' && l.beforeAssetId === 'photo_user_01' && l.afterAssetId === 'photo_user_02'
+          )
+        );
+      } else if (layout.id !== 'ranking-semanal') {
+        assert.ok(story.layers.some((l) => l.type === 'image' && l.assetId === 'photo_user_01'));
+      }
       assert.ok(story.layers.some((l) => l.type === 'image' && l.assetId === 'logo_ph_123'));
       assert.ok(
         story.layers.some((l) => l.type === 'sticker' && l.text === `Título ${layout.title}`)
@@ -1742,13 +1751,16 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
         updatedAt: 1700000000000,
       };
       const ids = collectAssetIdsFromProjects([proj]);
-      assert.ok(ids.includes('photo_user_01'));
+      if (layout.id !== 'ranking-semanal') {
+        assert.ok(ids.includes('photo_user_01'));
+      }
       assert.ok(ids.includes('logo_ph_123'));
 
       const val = validateBackupJson(
         JSON.stringify(
           buildSingleProjectExportPayload(proj, {
             photo_user_01: 'data:image/png;base64,QQ==',
+            photo_user_02: 'data:image/png;base64,Qw==',
             logo_ph_123: 'data:image/png;base64,Qg==',
           })
         ),
@@ -1821,4 +1833,107 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.doesNotMatch(qcAgenda!.defaultSubtext, /\b\d{1,2}h\d{0,2}\b/i);
     assert.match(qcAgenda!.defaultSubtext, /informe os horários disponíveis/i);
   });
+
+  it('P6.6 — PH Ranking Semanal e PH Antes e Depois não inventam nomes de alunos nem resultados fictícios', () => {
+    const brand = {
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'] as [string, string, string, string, string],
+      primaryFont: 'Playfair Display',
+      secondaryFont: 'Montserrat',
+      handle: '@phpersonalmg',
+    };
+    const demos = [
+      { assetId: 'demo_1', name: 'Demo 1', dataUrl: 'data:image/png;base64,QQ==' },
+      { assetId: 'demo_2', name: 'Demo 2', dataUrl: 'data:image/png;base64,Qg==' },
+      { assetId: 'demo_3', name: 'Demo 3', dataUrl: 'data:image/png;base64,Qw==' },
+    ];
+
+    const ranking = buildTemplateStory('ph-ranking-semanal', createDefaultStory('Ranking'), demos, brand);
+    const rankingTexts = ranking.layers
+      .filter((l) => l.type === 'sticker')
+      .map((l) => l.text)
+      .join(' | ');
+    assert.doesNotMatch(rankingTexts, /\b\d+\s*treinos?\b/i, 'Ranking não deve inventar contagem de treinos');
+    assert.doesNotMatch(rankingTexts, /\b(Ana|Lucas|Rafael|Carla|Bruno|Mariana)\b/i, 'Ranking não deve inventar nomes de alunos');
+    assert.ok(rankingTexts.includes('/'), 'Ranking deve continuar ilustrando suporte a empates');
+    assert.match(rankingTexts, /informe/i);
+
+    const ba = buildTemplateStory('ph-antes-depois', createDefaultStory('Antes e Depois'), demos, brand);
+    const baTexts = ba.layers
+      .filter((l) => l.type === 'sticker')
+      .map((l) => l.text)
+      .join(' | ');
+    assert.doesNotMatch(baTexts, /\b\d+\s*semanas?\b/i, 'Antes & Depois não deve inventar período de resultado');
+    assert.match(baTexts, /informe o período/i);
+  });
+
+  it('P6.7 — Criação Rápida suporta Antes & Depois (2 fotos) e Ranking Semanal manual com empates compatíveis com backup', () => {
+    const brand = {
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'] as [string, string, string, string, string],
+      primaryFont: 'Playfair Display',
+      secondaryFont: 'Montserrat',
+      handle: '@phpersonalmg',
+    };
+
+    const baStory = buildQuickCreateStory(
+      {
+        layoutId: 'antes-depois',
+        photoAssetId: 'img_antes_1',
+        afterPhotoAssetId: 'img_depois_2',
+        headline: 'EVOLUÇÃO',
+        subtext: 'Período informado pelo usuário',
+        accentColor: '#14B8A6',
+        textColor: '#FFFFFF',
+        fontFamily: 'Oswald',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+      },
+      brand
+    );
+    const baLayer = baStory.layers.find((l) => l.type === 'before-after');
+    assert.ok(baLayer && baLayer.type === 'before-after');
+    assert.equal(baLayer.beforeAssetId, 'img_antes_1');
+    assert.equal(baLayer.afterAssetId, 'img_depois_2');
+
+    const rankStory = buildQuickCreateStory(
+      {
+        layoutId: 'ranking-semanal',
+        headline: 'RANKING SEMANAL',
+        subtext: 'Semana informada',
+        rankingRows: [
+          { position: '1º', names: 'Aluno A / Aluno B', value: '5 presenças' },
+          { position: '2º', names: 'Aluno C', value: '4 presenças' },
+        ],
+        accentColor: '#F97316',
+        textColor: '#FFFFFF',
+        fontFamily: 'Oswald',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+      },
+      brand
+    );
+    const rankTexts = rankStory.layers
+      .filter((l) => l.type === 'sticker')
+      .map((l) => l.text)
+      .join(' | ');
+    assert.ok(rankTexts.includes('Aluno A / Aluno B'));
+    assert.ok(rankTexts.includes('5 presenças'));
+
+    const project: ProjectRecord = {
+      id: 'proj_qc_new',
+      name: 'Teste Rápido Novo',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      canvasFormat: 'story-9-16',
+      stories: [baStory, rankStory],
+      currentStoryId: baStory.id,
+      brand,
+    };
+    const payload = buildSingleProjectExportPayload(project, {
+      img_antes_1: 'data:image/png;base64,QQ==',
+      img_depois_2: 'data:image/png;base64,Qg==',
+    });
+    const validation = validateBackupJson(JSON.stringify(payload), { expectedKind: 'single-project' });
+    assert.equal(validation.valid, true, `Backup de novos layouts deve ser válido: ${validation.errors.join('; ')}`);
+  });
 });
+

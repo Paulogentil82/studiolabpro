@@ -1223,7 +1223,7 @@ export function buildTemplateStory(
       makeText({ text: 'EVOLUÇÃO REAL', fontFamily: 'Oswald', fontSize: 80, fontWeight: 700, effect: 'clean', color: '#FFFFFF', letterSpacing: 3, x: 540, y: 330, w: 880, h: 104 }),
       baLayer,
       makeShape({ name: 'Card Observação', x: 540, y: 1585, w: 920, h: 180, fillColor: '#0F1C2E', radius: 26, strokeColor: '#14B8A6', strokeWidth: 3 }),
-      makeText({ text: '12 semanas de treino planejado e constância · Troque as fotos e edite o período', fontFamily: 'Plus Jakarta Sans', fontSize: 31, fontWeight: 600, effect: 'clean', color: '#E2E8F0', lineHeight: 1.38, x: 540, y: 1585, w: 840, h: 120 }),
+      makeText({ text: 'Informe o período e observações · Troque as fotos antes e depois', fontFamily: 'Plus Jakarta Sans', fontSize: 31, fontWeight: 600, effect: 'clean', color: '#E2E8F0', lineHeight: 1.38, x: 540, y: 1585, w: 840, h: 120 }),
       makeText({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, effect: 'clean', color: '#5EEAD4', x: 540, y: 1755, w: 720, h: 56 }),
     ];
   } else if (tplId === 'ph-ranking-semanal') {
@@ -1231,27 +1231,27 @@ export function buildTemplateStory(
     next.layers = [
       ...makeLogoSlotLayers(540, 185, 270, 82, true),
       makeText({ text: 'RANKING SEMANAL', fontFamily: 'Oswald', fontSize: 84, fontWeight: 700, effect: 'clean', color: '#FFFFFF', letterSpacing: 3, x: 540, y: 335, w: 920, h: 110 }),
-      makeText({ text: 'SEMANA 01 · EDIÇÃO 100% MANUAL', fontFamily: 'Plus Jakarta Sans', fontSize: 28, fontWeight: 700, letterSpacing: 2, effect: 'clean', color: '#F97316', x: 540, y: 430, w: 880, h: 56 }),
+      makeText({ text: 'INFORME A SEMANA · EDIÇÃO 100% MANUAL', fontFamily: 'Plus Jakarta Sans', fontSize: 28, fontWeight: 700, letterSpacing: 2, effect: 'clean', color: '#F97316', x: 540, y: 430, w: 880, h: 56 }),
       // 1º lugar (aceita mais de um nome na mesma posição)
       makeShape({ name: 'Linha 1º Lugar', x: 540, y: 640, w: 900, h: 190, fillColor: '#1F2937', radius: 26, strokeColor: '#FACC15', strokeWidth: 4 }),
       makeText({ text: '1º', name: 'Posição 1', fontFamily: 'Oswald', fontSize: 64, fontWeight: 700, effect: 'clean', color: '#FACC15', align: 'left', x: 185, y: 640, w: 120, h: 86 }),
-      makeText({ text: 'Ana / Lucas', name: 'Nomes 1º Lugar', fontFamily: 'Plus Jakarta Sans', fontSize: 42, fontWeight: 700, effect: 'clean', color: '#FFFFFF', align: 'left', x: 500, y: 640, w: 460, h: 72 }),
-      makeText({ text: '6 treinos', name: 'Valor 1º Lugar', fontFamily: 'JetBrains Mono', fontSize: 34, fontWeight: 600, effect: 'clean', color: '#FDE047', align: 'right', x: 845, y: 640, w: 220, h: 64 }),
+      makeText({ text: 'Nome 1 / Nome 2', name: 'Nomes 1º Lugar', fontFamily: 'Plus Jakarta Sans', fontSize: 40, fontWeight: 700, effect: 'clean', color: '#FFFFFF', align: 'left', x: 500, y: 640, w: 460, h: 72 }),
+      makeText({ text: 'Informe valor', name: 'Valor 1º Lugar', fontFamily: 'JetBrains Mono', fontSize: 30, fontWeight: 600, effect: 'clean', color: '#FDE047', align: 'right', x: 845, y: 640, w: 230, h: 64 }),
       // 2º lugar
       makeShape({ name: 'Linha 2º Lugar', x: 540, y: 870, w: 900, h: 180, fillColor: '#151E2E', radius: 26, strokeColor: '#94A3B8', strokeWidth: 3 }),
       makeText({ text: '2º', name: 'Posição 2', fontFamily: 'Oswald', fontSize: 60, fontWeight: 700, effect: 'clean', color: '#CBD5E1', align: 'left', x: 185, y: 870, w: 120, h: 82 }),
-      makeText({ text: 'Rafael', name: 'Nomes 2º Lugar', fontFamily: 'Plus Jakarta Sans', fontSize: 40, fontWeight: 700, effect: 'clean', color: '#F8FAFC', align: 'left', x: 500, y: 870, w: 460, h: 70 }),
-      makeText({ text: '5 treinos', name: 'Valor 2º Lugar', fontFamily: 'JetBrains Mono', fontSize: 34, fontWeight: 600, effect: 'clean', color: '#CBD5E1', align: 'right', x: 845, y: 870, w: 220, h: 64 }),
+      makeText({ text: 'Informe o nome', name: 'Nomes 2º Lugar', fontFamily: 'Plus Jakarta Sans', fontSize: 38, fontWeight: 700, effect: 'clean', color: '#F8FAFC', align: 'left', x: 500, y: 870, w: 460, h: 70 }),
+      makeText({ text: 'Informe valor', name: 'Valor 2º Lugar', fontFamily: 'JetBrains Mono', fontSize: 30, fontWeight: 600, effect: 'clean', color: '#CBD5E1', align: 'right', x: 845, y: 870, w: 230, h: 64 }),
       // 3º lugar (também exemplifica empate com mais de um nome)
       makeShape({ name: 'Linha 3º Lugar', x: 540, y: 1090, w: 900, h: 180, fillColor: '#151E2E', radius: 26, strokeColor: '#F97316', strokeWidth: 3 }),
       makeText({ text: '3º', name: 'Posição 3', fontFamily: 'Oswald', fontSize: 60, fontWeight: 700, effect: 'clean', color: '#FB923C', align: 'left', x: 185, y: 1090, w: 120, h: 82 }),
-      makeText({ text: 'Carla / Bruno', name: 'Nomes 3º Lugar', fontFamily: 'Plus Jakarta Sans', fontSize: 40, fontWeight: 700, effect: 'clean', color: '#F8FAFC', align: 'left', x: 500, y: 1090, w: 460, h: 70 }),
-      makeText({ text: '4 treinos', name: 'Valor 3º Lugar', fontFamily: 'JetBrains Mono', fontSize: 34, fontWeight: 600, effect: 'clean', color: '#FDBA74', align: 'right', x: 845, y: 1090, w: 220, h: 64 }),
+      makeText({ text: 'Nome 3 / Nome 4', name: 'Nomes 3º Lugar', fontFamily: 'Plus Jakarta Sans', fontSize: 38, fontWeight: 700, effect: 'clean', color: '#F8FAFC', align: 'left', x: 500, y: 1090, w: 460, h: 70 }),
+      makeText({ text: 'Informe valor', name: 'Valor 3º Lugar', fontFamily: 'JetBrains Mono', fontSize: 30, fontWeight: 600, effect: 'clean', color: '#FDBA74', align: 'right', x: 845, y: 1090, w: 230, h: 64 }),
       // 4º lugar opcional
       makeShape({ name: 'Linha 4º Lugar', x: 540, y: 1310, w: 900, h: 165, fillColor: '#111827', radius: 24, strokeColor: 'rgba(255,255,255,0.16)', strokeWidth: 2 }),
       makeText({ text: '4º', name: 'Posição 4', fontFamily: 'Oswald', fontSize: 52, fontWeight: 700, effect: 'clean', color: '#94A3B8', align: 'left', x: 185, y: 1310, w: 120, h: 76 }),
-      makeText({ text: 'Mariana', name: 'Nomes 4º Lugar', fontFamily: 'Plus Jakarta Sans', fontSize: 38, fontWeight: 600, effect: 'clean', color: '#E2E8F0', align: 'left', x: 500, y: 1310, w: 460, h: 68 }),
-      makeText({ text: '3 treinos', name: 'Valor 4º Lugar', fontFamily: 'JetBrains Mono', fontSize: 32, fontWeight: 600, effect: 'clean', color: '#94A3B8', align: 'right', x: 845, y: 1310, w: 220, h: 60 }),
+      makeText({ text: 'Informe o nome (opcional)', name: 'Nomes 4º Lugar', fontFamily: 'Plus Jakarta Sans', fontSize: 34, fontWeight: 600, effect: 'clean', color: '#E2E8F0', align: 'left', x: 500, y: 1310, w: 460, h: 68 }),
+      makeText({ text: 'Informe valor', name: 'Valor 4º Lugar', fontFamily: 'JetBrains Mono', fontSize: 28, fontWeight: 600, effect: 'clean', color: '#94A3B8', align: 'right', x: 845, y: 1310, w: 230, h: 60 }),
       makeText({ text: 'Edite posições, nomes (inclusive empates) e valores manualmente', fontFamily: 'Plus Jakarta Sans', fontSize: 26, fontWeight: 500, effect: 'clean', color: '#94A3B8', x: 540, y: 1565, w: 880, h: 64 }),
       makeText({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, effect: 'clean', color: '#FDBA74', x: 540, y: 1715, w: 720, h: 56 }),
     ];

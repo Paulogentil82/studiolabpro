@@ -162,6 +162,7 @@ export const CanvasStage: React.FC = () => {
     commitHistory,
     setQuickEditLayerId,
     setMagicCutoutLayerId,
+    replaceImageLayerPhoto,
     applySampledColor,
     setActiveTab,
     exportIsolatedLayerPng,
@@ -438,6 +439,7 @@ export const CanvasStage: React.FC = () => {
           hit.type === 'sticker' ||
           hit.type === 'widget' ||
           hit.type === 'shape' ||
+          hit.type === 'before-after' ||
           (hit.type === 'image' && hit.shape === 'polaroid')
         ) {
           setQuickEditLayerId(hit.id);
@@ -1667,6 +1669,7 @@ export const CanvasStage: React.FC = () => {
             {(selectedLayer.type === 'sticker' ||
               selectedLayer.type === 'widget' ||
               selectedLayer.type === 'shape' ||
+              selectedLayer.type === 'before-after' ||
               (selectedLayer.type === 'image' && selectedLayer.shape === 'polaroid')) && (
               <button
                 type="button"
@@ -1702,15 +1705,34 @@ export const CanvasStage: React.FC = () => {
             )}
 
             {selectedLayer.type === 'image' && (
-              <button
-                type="button"
-                onClick={() => setMagicCutoutLayerId(selectedLayer.id)}
-                className="px-2 py-1 rounded-full bg-[#FF6B8B]/20 hover:bg-[#FF6B8B]/40 text-pink-100 font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
-                title="Remover fundo mágico e transformar foto em figurinha PNG"
-              >
-                <Wand2 className="w-3 h-3 text-[#FF6B8B]" />
-                <span className="hidden sm:inline">Recortar Fundo</span>
-              </button>
+              <>
+                <label
+                  className="px-2.5 py-1 rounded-full bg-[#845EF7]/25 hover:bg-[#845EF7] text-white font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Trocar foto desta camada preservando posição e moldura"
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>Trocar Foto</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) void replaceImageLayerPhoto(selectedLayer.id, file);
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setMagicCutoutLayerId(selectedLayer.id)}
+                  className="px-2 py-1 rounded-full bg-[#FF6B8B]/20 hover:bg-[#FF6B8B]/40 text-pink-100 font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                  title="Remover fundo mágico e transformar foto em figurinha PNG"
+                >
+                  <Wand2 className="w-3 h-3 text-[#FF6B8B]" />
+                  <span className="hidden sm:inline">Recortar Fundo</span>
+                </button>
+              </>
             )}
 
             {selectedLayer.type !== 'brush' && (

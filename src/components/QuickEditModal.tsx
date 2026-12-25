@@ -1,5 +1,6 @@
-import React from 'react';
-import { Check, Plus, Trash2, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { AlignCenter, AlignLeft, AlignRight, Check, Plus, Trash2, Upload, X } from 'lucide-react';
+import { assetStore } from '../storage/indexedDB';
 import { useStudio } from '../store/useStudioStore';
 import { WidgetTheme } from '../types/studio';
 
@@ -10,8 +11,12 @@ export const QuickEditModal: React.FC = () => {
     setQuickEditLayerId,
     updateLayer,
     commitHistory,
+    reportStorageError,
+    showToast,
     brand,
   } = useStudio();
+
+  const [uploadingSlot, setUploadingSlot] = useState<'before' | 'after' | null>(null);
 
   if (!quickEditLayerId) return null;
   const layer = currentStory?.layers.find((l) => l.id === quickEditLayerId);
@@ -22,25 +27,157 @@ export const QuickEditModal: React.FC = () => {
     setQuickEditLayerId(null);
   };
 
+  const handleBeforeAfterUpload = async (slot: 'before' | 'after', file: File) => {
+    setUploadingSlot(slot);
+    try {
+      const assetId = await assetStore.registerFile(file);
+      updateLayer(
+        layer.id,
+        (l) =>
+          l.type === 'before-after'
+            ? slot === 'before'
+              ? { ...l, beforeAssetId: assetId }
+              : { ...l, afterAssetId: assetId }
+            : l,
+        true
+      );
+      showToast(slot === 'before' ? 'Foto "Antes" atualizada!' : 'Foto "Depois" atualizada!');
+    } catch (err) {
+      reportStorageError(err);
+    } finally {
+      setUploadingSlot(null);
+    }
+  };
+
   return (
     <div
       onClick={close}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Edição Rápida"
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md studio-panel rounded-2xl p-4 space-y-3.5 shadow-2xl border border-white/15"
+        className="w-full max-w-md studio-panel rounded-2xl p-4 space-y-3.5 shadow-2xl border border-white/15 max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
-          <h3 className="text-sm font-bold text-white">Edição Rápida · {layer.name}</h3>
+          <h3 className="text-sm font-bold text-white truncate pr-2">Edição Rápida · {layer.name}</h3>
           <button
             type="button"
             onClick={close}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
+            aria-label="Fechar Edição Rápida"
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {/* Before & After Comparison */}
+        {layer.type === 'before-after' && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <label className="min-h-[42px] px-3 py-2 rounded-xl bg-[#845EF7]/20 hover:bg-[#845EF7]/35 border border-[#845EF7]/45 text-white font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition">
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                <span>{uploadingSlot === 'before' ? 'Enviando...' : 'Trocar Foto Antes'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={uploadingSlot !== null}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) void handleBeforeAfterUpload('before', f);
+                  }}
+                />
+              </label>
+              <label className="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-white font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition">
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                <span>{uploadingSlot === 'after' ? 'Enviando...' : 'Trocar Foto Depois'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={uploadingSlot !== null}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) void handleBeforeAfterUpload('after', f);
+                  }}
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-slate-300 font-semibold block mb-1">Rótulo Antes</label>
+                <input
+                  type="text"
+                  value={layer.beforeLabel}
+                  onChange={(e) =>
+                    updateLayer(layer.id, (l) => (l.type === 'before-after' ? { ...l, beforeLabel: e.target.value } : l))
+                  }
+                  placeholder="ANTES"
+                  className="w-full bg-[#090D18] border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#845EF7]"
+                />
+              </div>
+              <div>
+                <label className="text-slate-300 font-semibold block mb-1">Rótulo Depois</label>
+                <input
+                  type="text"
+                  value={layer.afterLabel}
+                  onChange={(e) =>
+                    updateLayer(layer.id, (l) => (l.type === 'before-after' ? { ...l, afterLabel: e.target.value } : l))
+                  }
+                  placeholder="DEPOIS"
+                  className="w-full bg-[#090D18] border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#845EF7]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-300 font-semibold">Orientação</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['vertical', 'horizontal'] as const).map((ori) => (
+                  <button
+                    key={ori}
+                    type="button"
+                    onClick={() =>
+                      updateLayer(layer.id, (l) => (l.type === 'before-after' ? { ...l, orientation: ori } : l), true)
+                    }
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                      layer.orientation === ori
+                        ? 'bg-[#845EF7] text-white'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {ori === 'vertical' ? 'Lado a lado' : 'Cima / Baixo'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-slate-300 font-semibold">Divisória</span>
+                <span className="font-mono text-slate-400">{layer.splitPercent}%</span>
+              </div>
+              <input
+                type="range"
+                min={15}
+                max={85}
+                value={layer.splitPercent}
+                onChange={(e) =>
+                  updateLayer(layer.id, (l) =>
+                    l.type === 'before-after' ? { ...l, splitPercent: Number(e.target.value) } : l
+                  )
+                }
+                className="w-full accent-[#845EF7]"
+              />
+            </div>
+          </div>
+        )}
 
         {/* Polaroid Caption */}
         {layer.type === 'image' && layer.shape === 'polaroid' && (
@@ -118,6 +255,78 @@ export const QuickEditModal: React.FC = () => {
                 }
                 className="w-full bg-[#090D18] border border-white/15 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-[#845EF7]"
               />
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-300 font-semibold">Tamanho ({layer.fontSize}px)</span>
+              <div className="flex items-center gap-1.5 flex-1 max-w-[220px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayer(layer.id, (l) =>
+                      l.type === 'sticker' ? { ...l, fontSize: Math.max(16, l.fontSize - 4) } : l
+                    )
+                  }
+                  className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold shrink-0"
+                  aria-label="Diminuir tamanho da fonte"
+                >
+                  −
+                </button>
+                <input
+                  type="range"
+                  min={16}
+                  max={140}
+                  value={layer.fontSize}
+                  onChange={(e) =>
+                    updateLayer(layer.id, (l) =>
+                      l.type === 'sticker' ? { ...l, fontSize: Number(e.target.value) } : l
+                    )
+                  }
+                  className="flex-1 accent-[#845EF7]"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayer(layer.id, (l) =>
+                      l.type === 'sticker' ? { ...l, fontSize: Math.min(140, l.fontSize + 4) } : l
+                    )
+                  }
+                  className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold shrink-0"
+                  aria-label="Aumentar tamanho da fonte"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-300 font-semibold">Alinhamento</span>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: 'left', label: 'Esquerda', icon: <AlignLeft className="w-3.5 h-3.5" /> },
+                    { id: 'center', label: 'Centro', icon: <AlignCenter className="w-3.5 h-3.5" /> },
+                    { id: 'right', label: 'Direita', icon: <AlignRight className="w-3.5 h-3.5" /> },
+                  ] as const
+                ).map((al) => (
+                  <button
+                    key={al.id}
+                    type="button"
+                    title={al.label}
+                    aria-label={`Alinhar ${al.label}`}
+                    onClick={() =>
+                      updateLayer(layer.id, (l) => (l.type === 'sticker' ? { ...l, align: al.id } : l))
+                    }
+                    className={`px-2.5 py-1.5 rounded-lg flex items-center justify-center transition ${
+                      layer.align === al.id
+                        ? 'bg-[#845EF7] text-white'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {al.icon}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex items-center justify-between">

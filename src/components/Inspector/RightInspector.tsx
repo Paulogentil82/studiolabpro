@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ClipboardCopy,
@@ -55,6 +55,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenMobileLaye
 
   // Mobile bottom sheet state
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+
+  useEffect(() => {
+    const onOpenTab = (e: Event) => {
+      const tab = (e as CustomEvent<InspectorTab>).detail;
+      if (tab && tab !== 'modelos') {
+        setActiveTab(tab);
+        setMobileSheetOpen(true);
+      }
+    };
+    window.addEventListener('slp:open-inspector-tab', onOpenTab);
+    return () => window.removeEventListener('slp:open-inspector-tab', onOpenTab);
+  }, [setActiveTab]);
 
   const renderTabContent = () => {
     switch (activeTab) {

@@ -4,6 +4,7 @@ import {
   Check,
   FilePlus2,
   LayoutTemplate,
+  Search,
   Sparkles,
   Square,
   X,
@@ -23,6 +24,12 @@ import {
 } from '../canvasEngine/templates';
 import { useStudio } from '../store/useStudioStore';
 import { BrandKit, CanvasFormatId, DemoPhotoItem, getCanvasFormatSpec } from '../types/studio';
+
+const normalizeSearch = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
 
 const PREVIEW_W = 216;
 
@@ -85,6 +92,7 @@ export const TemplateLibraryModal: React.FC = () => {
     templateLibraryOpen,
     setTemplateLibraryOpen,
     setQuickCreateOpen,
+    setActiveTab,
     currentStory,
     canvasFormat,
     demoPhotos,
@@ -95,6 +103,7 @@ export const TemplateLibraryModal: React.FC = () => {
   } = useStudio();
 
   const [category, setCategory] = useState<'Todos' | TemplateCategory>('Todos');
+  const [searchQuery, setSearchQuery] = useState('');
   const [includeBrandLogo, setIncludeBrandLogo] = useState<boolean>(Boolean(brand.logoAssetId));
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
 
@@ -102,16 +111,24 @@ export const TemplateLibraryModal: React.FC = () => {
     if (templateLibraryOpen) {
       setIncludeBrandLogo(Boolean(brand.logoAssetId));
       setPendingAction(null);
+      setSearchQuery('');
     }
   }, [templateLibraryOpen, brand.logoAssetId]);
 
-  const visibleTemplates = useMemo(
-    () =>
+  const visibleTemplates = useMemo(() => {
+    const byCat =
       category === 'Todos'
         ? BUILTIN_TEMPLATES
-        : BUILTIN_TEMPLATES.filter((t) => t.category === category),
-    [category]
-  );
+        : BUILTIN_TEMPLATES.filter((t) => t.category === category);
+    const q = normalizeSearch(searchQuery.trim());
+    if (!q) return byCat;
+    return byCat.filter(
+      (t) =>
+        normalizeSearch(t.title).includes(q) ||
+        normalizeSearch(t.subtitle).includes(q) ||
+        normalizeSearch(t.category).includes(q)
+    );
+  }, [category, searchQuery]);
 
   if (!templateLibraryOpen) return null;
 
@@ -245,8 +262,29 @@ export const TemplateLibraryModal: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[11px] text-slate-300">Formato do projeto: {formatSpec.label}</span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="relative flex-1 sm:flex-initial sm:w-48 min-w-[150px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar modelo..."
+                aria-label="Buscar modelo"
+                className="w-full min-h-[36px] bg-[#090D18] border border-white/15 rounded-xl pl-8 pr-7 py-1 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#845EF7]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Limpar busca"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <span className="text-[11px] text-slate-300 hidden md:inline">Formato do projeto: {formatSpec.label}</span>
             {hasBrandLogo ? (
               <button
                 type="button"
@@ -261,9 +299,19 @@ export const TemplateLibraryModal: React.FC = () => {
                 <span>Aplicar logo da marca</span>
               </button>
             ) : (
-              <span className="text-[11px] text-slate-400 whitespace-nowrap">
-                Sem logo no Kit de Marca · espaço editável indicado nos modelos PH
-              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingAction(null);
+                  setTemplateLibraryOpen(false);
+                  setActiveTab('marca');
+                  window.dispatchEvent(new CustomEvent('slp:open-inspector-tab', { detail: 'marca' }));
+                }}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-[11px] font-bold text-purple-200 transition whitespace-nowrap"
+                title="Abrir Kit de Marca para enviar seu logo PNG"
+              >
+                Configurar logo
+              </button>
             )}
           </div>
         </div>
@@ -314,6 +362,23 @@ export const TemplateLibraryModal: React.FC = () => {
 
         {/* Template Grid */}
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-5">
+          {visibleTemplates.length === 0 ? (
+            <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+              <p className="text-sm font-semibold text-slate-300">
+                Nenhum modelo encontrado para "{searchQuery}".
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setCategory('Todos');
+                }}
+                className="min-h-[40px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white transition"
+              >
+                Mostrar todos os modelos
+              </button>
+            </div>
+          ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
             {/* Blank canvas card */}
             <button
@@ -386,6 +451,7 @@ export const TemplateLibraryModal: React.FC = () => {
               );
             })}
           </div>
+          )}
         </div>
       </div>
     </div>

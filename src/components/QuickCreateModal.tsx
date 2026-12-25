@@ -4,6 +4,8 @@ import {
   Check,
   ImagePlus,
   Palette,
+  Plus,
+  Trash2,
   Type,
   Upload,
   X,
@@ -11,10 +13,12 @@ import {
 } from 'lucide-react';
 import {
   buildQuickCreateStory,
+  DEFAULT_QUICK_RANKING_ROWS,
   QUICK_CREATE_FONTS,
   QUICK_CREATE_LAYOUTS,
   QuickCreateConfig,
   QuickCreateLayoutId,
+  QuickCreateRankingRow,
   QuickCreateTextStyle,
 } from '../canvasEngine/quickCreate';
 import { renderStoryCanvas } from '../canvasEngine/renderer';
@@ -39,6 +43,7 @@ export const QuickCreateModal: React.FC = () => {
   const {
     quickCreateOpen,
     setQuickCreateOpen,
+    setActiveTab,
     currentStory,
     canvasFormat,
     demoPhotos,
@@ -50,6 +55,11 @@ export const QuickCreateModal: React.FC = () => {
   const [layoutId, setLayoutId] = useState<QuickCreateLayoutId>('foto-titulo');
   const [photoAssetId, setPhotoAssetId] = useState<string | undefined>(undefined);
   const [photoLabel, setPhotoLabel] = useState<string>('');
+  const [afterPhotoAssetId, setAfterPhotoAssetId] = useState<string | undefined>(undefined);
+  const [afterPhotoLabel, setAfterPhotoLabel] = useState<string>('');
+  const [rankingRows, setRankingRows] = useState<QuickCreateRankingRow[]>(() =>
+    DEFAULT_QUICK_RANKING_ROWS.map((r) => ({ ...r }))
+  );
   const [headline, setHeadline] = useState<string>(QUICK_CREATE_LAYOUTS[0].defaultHeadline);
   const [subtext, setSubtext] = useState<string>(QUICK_CREATE_LAYOUTS[0].defaultSubtext);
   const [accentColor, setAccentColor] = useState<string>(QUICK_CREATE_LAYOUTS[0].defaultAccent);
@@ -71,6 +81,15 @@ export const QuickCreateModal: React.FC = () => {
       setLayoutId(first.id);
       setPhotoAssetId(demoPhotos[0]?.assetId);
       setPhotoLabel(demoPhotos[0]?.name ? `Foto demo · ${demoPhotos[0].name}` : '');
+      setAfterPhotoAssetId(demoPhotos[2]?.assetId || demoPhotos[1]?.assetId || demoPhotos[0]?.assetId);
+      setAfterPhotoLabel(
+        demoPhotos[2]?.name
+          ? `Foto demo · ${demoPhotos[2].name}`
+          : demoPhotos[1]?.name
+          ? `Foto demo · ${demoPhotos[1].name}`
+          : ''
+      );
+      setRankingRows(DEFAULT_QUICK_RANKING_ROWS.map((r) => ({ ...r })));
       setHeadline(first.defaultHeadline);
       setSubtext(first.defaultSubtext);
       setAccentColor(brand.colors[0] || first.defaultAccent);
@@ -85,6 +104,8 @@ export const QuickCreateModal: React.FC = () => {
     () => ({
       layoutId,
       photoAssetId,
+      afterPhotoAssetId,
+      rankingRows,
       headline,
       subtext,
       accentColor,
@@ -93,7 +114,19 @@ export const QuickCreateModal: React.FC = () => {
       textStyle,
       includeBrandLogo,
     }),
-    [layoutId, photoAssetId, headline, subtext, accentColor, textColor, fontFamily, textStyle, includeBrandLogo]
+    [
+      layoutId,
+      photoAssetId,
+      afterPhotoAssetId,
+      rankingRows,
+      headline,
+      subtext,
+      accentColor,
+      textColor,
+      fontFamily,
+      textStyle,
+      includeBrandLogo,
+    ]
   );
 
   const previewStory = useMemo(() => buildQuickCreateStory(config, brand), [config, brand]);
@@ -145,7 +178,10 @@ export const QuickCreateModal: React.FC = () => {
     }
   };
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    slot: 'main' | 'after' = 'main'
+  ) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || uploadInProgress.current) return;
@@ -155,8 +191,13 @@ export const QuickCreateModal: React.FC = () => {
     try {
       const assetId = await assetStore.registerFile(file);
       if (generation !== uploadGeneration.current) return;
-      setPhotoAssetId(assetId);
-      setPhotoLabel(file.name);
+      if (slot === 'after') {
+        setAfterPhotoAssetId(assetId);
+        setAfterPhotoLabel(file.name);
+      } else {
+        setPhotoAssetId(assetId);
+        setPhotoLabel(file.name);
+      }
       setPreviewTick((v) => v + 1);
     } catch (err) {
       if (generation === uploadGeneration.current) reportStorageError(err);
@@ -166,6 +207,12 @@ export const QuickCreateModal: React.FC = () => {
         setUploadingPhoto(false);
       }
     }
+  };
+
+  const handleOpenBrandKit = () => {
+    handleCancel();
+    setActiveTab('marca');
+    window.dispatchEvent(new CustomEvent('slp:open-inspector-tab', { detail: 'marca' }));
   };
 
   const handleCancel = () => {
@@ -244,73 +291,106 @@ export const QuickCreateModal: React.FC = () => {
 
           {/* Controls */}
           <div className="md:col-span-7 space-y-4 text-xs">
-            {/* 1. Foto */}
-            <section className="p-3 rounded-xl bg-[#0B1020] border border-white/10 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-white flex items-center gap-1.5">
-                  <ImagePlus className="w-3.5 h-3.5 text-[#845EF7]" />
-                  1. Foto do dispositivo
-                </span>
-                {photoLabel && (
-                  <span className="text-[10.5px] text-slate-400 truncate max-w-[170px]">
-                    {photoLabel}
+            {/* 1. Foto (oculta no Ranking Semanal que é puramente textual) */}
+            {layoutId !== 'ranking-semanal' && (
+              <section className="p-3 rounded-xl bg-[#0B1020] border border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <ImagePlus className="w-3.5 h-3.5 text-[#845EF7]" />
+                    {layoutId === 'antes-depois' ? '1. Fotos Antes e Depois' : '1. Foto do dispositivo'}
                   </span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="min-h-[42px] px-3.5 py-2 rounded-xl accent-grad hover:opacity-95 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer transition">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{uploadingPhoto ? 'Carregando...' : 'Escolher foto'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    disabled={uploadingPhoto}
-                    onChange={handlePhotoUpload}
-                    className="hidden"
-                    aria-label="Escolher foto do dispositivo"
-                  />
-                </label>
-                {photoAssetId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPhotoAssetId(undefined);
-                      setPhotoLabel('Sem foto (apenas fundo)');
-                    }}
-                    className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition"
-                  >
-                    Remover foto
-                  </button>
-                )}
-              </div>
-              {demoPhotos.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
-                  {demoPhotos.slice(0, 4).map((d) => (
-                    <button
-                      key={d.assetId}
-                      type="button"
-                      onClick={() => {
-                        setPhotoAssetId(d.assetId);
-                        setPhotoLabel(`Demo · ${d.name}`);
-                      }}
-                      className={`w-10 h-14 rounded-lg overflow-hidden border shrink-0 transition ${
-                        photoAssetId === d.assetId
-                          ? 'border-[#845EF7] ring-2 ring-[#845EF7]/50'
-                          : 'border-white/15 opacity-75 hover:opacity-100'
-                      }`}
-                      title={`Usar foto demo: ${d.name}`}
-                    >
-                      <img src={d.dataUrl} alt={d.name} className="w-full h-full object-cover" />
-                    </button>
-                  ))}
+                  {photoLabel && layoutId !== 'antes-depois' && (
+                    <span className="text-[10.5px] text-slate-400 truncate max-w-[170px]">
+                      {photoLabel}
+                    </span>
+                  )}
                 </div>
-              )}
-            </section>
+                {layoutId === 'antes-depois' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="min-h-[42px] px-3 py-2 rounded-xl accent-grad hover:opacity-95 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer transition">
+                      <Upload className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{uploadingPhoto ? 'Carregando...' : `Foto Antes${photoLabel ? ` (${photoLabel})` : ''}`}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingPhoto}
+                        onChange={(e) => handlePhotoUpload(e, 'main')}
+                        className="hidden"
+                        aria-label="Escolher foto Antes"
+                      />
+                    </label>
+                    <label className="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer transition">
+                      <Upload className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{uploadingPhoto ? 'Carregando...' : `Foto Depois${afterPhotoLabel ? ` (${afterPhotoLabel})` : ''}`}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={uploadingPhoto}
+                        onChange={(e) => handlePhotoUpload(e, 'after')}
+                        className="hidden"
+                        aria-label="Escolher foto Depois"
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="min-h-[42px] px-3.5 py-2 rounded-xl accent-grad hover:opacity-95 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer transition">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{uploadingPhoto ? 'Carregando...' : 'Escolher foto'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={uploadingPhoto}
+                          onChange={(e) => handlePhotoUpload(e, 'main')}
+                          className="hidden"
+                          aria-label="Escolher foto do dispositivo"
+                        />
+                      </label>
+                      {photoAssetId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPhotoAssetId(undefined);
+                            setPhotoLabel('Sem foto (apenas fundo)');
+                          }}
+                          className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition"
+                        >
+                          Remover foto
+                        </button>
+                      )}
+                    </div>
+                    {demoPhotos.length > 0 && (
+                      <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
+                        {demoPhotos.slice(0, 4).map((d) => (
+                          <button
+                            key={d.assetId}
+                            type="button"
+                            onClick={() => {
+                              setPhotoAssetId(d.assetId);
+                              setPhotoLabel(`Demo · ${d.name}`);
+                            }}
+                            className={`w-10 h-14 rounded-lg overflow-hidden border shrink-0 transition ${
+                              photoAssetId === d.assetId
+                                ? 'border-[#845EF7] ring-2 ring-[#845EF7]/50'
+                                : 'border-white/15 opacity-75 hover:opacity-100'
+                            }`}
+                            title={`Usar foto demo: ${d.name}`}
+                          >
+                            <img src={d.dataUrl} alt={d.name} className="w-full h-full object-cover" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
 
             {/* 2. Layout rápido */}
             <section className="p-3 rounded-xl bg-[#0B1020] border border-white/10 space-y-2">
               <span className="font-bold text-white block">2. Layout rápido</span>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {QUICK_CREATE_LAYOUTS.map((layout) => {
                   const active = layoutId === layout.id;
                   return (
@@ -334,7 +414,7 @@ export const QuickCreateModal: React.FC = () => {
               </div>
             </section>
 
-            {/* 3. Frase / Texto */}
+            {/* 3. Frase / Texto (+ Linhas do Ranking quando selecionado) */}
             <section className="p-3 rounded-xl bg-[#0B1020] border border-white/10 space-y-2">
               <span className="font-bold text-white flex items-center gap-1.5">
                 <Type className="w-3.5 h-3.5 text-[#845EF7]" />
@@ -356,6 +436,81 @@ export const QuickCreateModal: React.FC = () => {
                 aria-label="Complemento do Story"
                 className="w-full bg-[#090D18] border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#845EF7] resize-none"
               />
+
+              {layoutId === 'ranking-semanal' && (
+                <div className="pt-2 border-t border-white/10 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-200">
+                      Linhas do Ranking (100% manual · aceita empates com "/")
+                    </span>
+                    {rankingRows.length < 6 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRankingRows((prev) => [
+                            ...prev,
+                            { position: `${prev.length + 1}º`, names: 'Informe o nome', value: 'Informe valor' },
+                          ])
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-white flex items-center gap-1"
+                      >
+                        <Plus className="w-3 h-3" /> Linha
+                      </button>
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    {rankingRows.map((row, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                        <input
+                          type="text"
+                          value={row.position}
+                          aria-label={`Posição linha ${idx + 1}`}
+                          onChange={(e) =>
+                            setRankingRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, position: e.target.value } : r))
+                            )
+                          }
+                          className="col-span-2 min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-2 text-xs text-white font-bold text-center outline-none focus:border-[#845EF7]"
+                          placeholder="1º"
+                        />
+                        <input
+                          type="text"
+                          value={row.names}
+                          aria-label={`Nomes linha ${idx + 1}`}
+                          onChange={(e) =>
+                            setRankingRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, names: e.target.value } : r))
+                            )
+                          }
+                          className="col-span-6 min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-2 text-xs text-white outline-none focus:border-[#845EF7]"
+                          placeholder="Nome 1 / Nome 2"
+                        />
+                        <input
+                          type="text"
+                          value={row.value}
+                          aria-label={`Valor linha ${idx + 1}`}
+                          onChange={(e) =>
+                            setRankingRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, value: e.target.value } : r))
+                            )
+                          }
+                          className="col-span-3 min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-2 text-xs text-white outline-none focus:border-[#845EF7]"
+                          placeholder="Valor"
+                        />
+                        <button
+                          type="button"
+                          disabled={rankingRows.length <= 1}
+                          aria-label={`Remover linha ${idx + 1}`}
+                          onClick={() => setRankingRows((prev) => prev.filter((_, i) => i !== idx))}
+                          className="col-span-1 h-9 rounded-lg bg-slate-800/80 hover:bg-rose-500/25 text-slate-400 hover:text-rose-300 flex items-center justify-center disabled:opacity-30"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* 4. Cores, Estilo de Texto e Logo */}
@@ -443,7 +598,7 @@ export const QuickCreateModal: React.FC = () => {
                 </div>
               </div>
 
-              <div className="pt-1 border-t border-white/10 flex items-center justify-between gap-2">
+              <div className="pt-1 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
                 {brand.logoAssetId ? (
                   <button
                     type="button"
@@ -458,9 +613,18 @@ export const QuickCreateModal: React.FC = () => {
                     <span>Inserir logo configurado ({brand.logoName || 'Marca'})</span>
                   </button>
                 ) : (
-                  <span className="text-[11px] text-slate-400">
-                    Logo não configurado no Kit de Marca — você pode adicionar depois na aba Marca.
-                  </span>
+                  <>
+                    <span className="text-[11px] text-slate-400">
+                      Logo não configurado no Kit de Marca.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleOpenBrandKit}
+                      className="min-h-[36px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-[11px] font-bold text-purple-200 transition"
+                    >
+                      Configurar logo na aba Marca
+                    </button>
+                  </>
                 )}
               </div>
             </section>

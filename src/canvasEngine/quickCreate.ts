@@ -1,4 +1,5 @@
 import {
+  BeforeAfterLayer,
   BrandKit,
   ImageLayer,
   ShapeLayer,
@@ -13,9 +14,23 @@ export type QuickCreateLayoutId =
   | 'foto-titulo'
   | 'treino-dia'
   | 'dica-curta'
-  | 'agenda-aberta';
+  | 'agenda-aberta'
+  | 'antes-depois'
+  | 'ranking-semanal';
 
 export type QuickCreateTextStyle = 'clean' | 'pill' | 'shadow' | 'outline';
+
+export interface QuickCreateRankingRow {
+  position: string;
+  names: string;
+  value: string;
+}
+
+export const DEFAULT_QUICK_RANKING_ROWS: QuickCreateRankingRow[] = [
+  { position: '1º', names: 'Nome 1 / Nome 2', value: 'Informe valor' },
+  { position: '2º', names: 'Informe o nome', value: 'Informe valor' },
+  { position: '3º', names: 'Nome 3 / Nome 4', value: 'Informe valor' },
+];
 
 export interface QuickCreateLayoutMeta {
   id: QuickCreateLayoutId;
@@ -59,6 +74,22 @@ export const QUICK_CREATE_LAYOUTS: QuickCreateLayoutMeta[] = [
     defaultSubtext: 'Informe os horários disponíveis e como entrar em contato',
     defaultAccent: '#10B981',
   },
+  {
+    id: 'antes-depois',
+    title: 'Antes & Depois',
+    description: 'Comparativo manual com 2 fotos e observação editável',
+    defaultHeadline: 'EVOLUÇÃO REAL',
+    defaultSubtext: 'Informe o período e observações',
+    defaultAccent: '#14B8A6',
+  },
+  {
+    id: 'ranking-semanal',
+    title: 'Ranking semanal',
+    description: 'Ranking 100% manual com posições, empates e valores',
+    defaultHeadline: 'RANKING SEMANAL',
+    defaultSubtext: 'Informe a semana ou período',
+    defaultAccent: '#F97316',
+  },
 ];
 
 export const QUICK_CREATE_FONTS = [
@@ -73,6 +104,8 @@ export const QUICK_CREATE_FONTS = [
 export interface QuickCreateConfig {
   layoutId: QuickCreateLayoutId;
   photoAssetId?: string;
+  afterPhotoAssetId?: string;
+  rankingRows?: QuickCreateRankingRow[];
   headline: string;
   subtext: string;
   accentColor: string;
@@ -402,7 +435,7 @@ export function buildQuickCreateStory(
         })
       );
     }
-  } else {
+  } else if (config.layoutId === 'agenda-aberta') {
     // agenda-aberta
     if (config.photoAssetId) {
       layers.push(
@@ -489,6 +522,214 @@ export function buildQuickCreateStory(
         h: 54,
       })
     );
+  } else if (config.layoutId === 'antes-depois') {
+    const beforeId = config.photoAssetId || 'demo_cafe_manha';
+    const afterId = config.afterPhotoAssetId || config.photoAssetId || 'demo_editorial_bistro';
+    const baLayer: BeforeAfterLayer = {
+      id: makeId('ba'),
+      type: 'before-after',
+      name: 'Comparativo Antes & Depois',
+      beforeAssetId: beforeId,
+      afterAssetId: afterId,
+      splitPercent: 50,
+      orientation: 'vertical',
+      beforeLabel: 'ANTES',
+      afterLabel: 'DEPOIS',
+      radius: 32,
+      dividerColor: accent,
+      x: 540,
+      y: 940,
+      w: 920,
+      h: 980,
+      scale: 100,
+      rotation: 0,
+      opacity: 100,
+      blend: 'source-over',
+      shadowPreset: 'soft',
+      shadowBlur: 22,
+      visible: true,
+      locked: false,
+    };
+    layers.push(
+      makeText({
+        name: 'Título Antes & Depois',
+        text: headline,
+        fontSize: 74,
+        y: 345,
+        w: 900,
+        h: 110,
+      }),
+      baLayer,
+      makeShape({
+        name: 'Card Observação',
+        x: 540,
+        y: 1585,
+        w: 920,
+        h: 170,
+        fillColor: '#0F1C2E',
+        strokeColor: accent,
+        strokeWidth: 3,
+        opacity: 96,
+        radius: 26,
+      })
+    );
+    if (subtext) {
+      layers.push(
+        makeText({
+          name: 'Observação do Período',
+          text: subtext,
+          fontFamily: 'Plus Jakarta Sans',
+          fontSize: 32,
+          fontWeight: 600,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: '#E2E8F0',
+          lineHeight: 1.38,
+          x: 540,
+          y: 1585,
+          w: 840,
+          h: 115,
+        })
+      );
+    }
+    if (brand.handle) {
+      layers.push(
+        makeText({
+          name: 'Perfil',
+          text: brand.handle,
+          fontFamily: 'JetBrains Mono',
+          fontSize: 28,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: accent,
+          x: 540,
+          y: 1745,
+          w: 720,
+          h: 56,
+        })
+      );
+    }
+  } else if (config.layoutId === 'ranking-semanal') {
+    const rows = (config.rankingRows && config.rankingRows.length > 0
+      ? config.rankingRows
+      : DEFAULT_QUICK_RANKING_ROWS
+    ).slice(0, 6);
+
+    layers.push(
+      makeText({
+        name: 'Título Ranking',
+        text: headline,
+        fontSize: 78,
+        y: 340,
+        w: 920,
+        h: 110,
+      })
+    );
+    if (subtext) {
+      layers.push(
+        makeText({
+          name: 'Período do Ranking',
+          text: subtext,
+          fontFamily: 'Plus Jakarta Sans',
+          fontSize: 30,
+          fontWeight: 700,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: accent,
+          y: 440,
+          w: 880,
+          h: 58,
+        })
+      );
+    }
+
+    const startY = 610;
+    const rowStep = rows.length <= 4 ? 220 : rows.length === 5 ? 185 : 160;
+    const rowH = rows.length <= 4 ? 175 : rows.length === 5 ? 150 : 132;
+    const strokePalette = ['#FACC15', '#94A3B8', accent, 'rgba(255,255,255,0.22)'];
+
+    rows.forEach((row, idx) => {
+      const y = startY + idx * rowStep;
+      const stroke = strokePalette[Math.min(idx, strokePalette.length - 1)];
+      const posColor = idx === 0 ? '#FACC15' : idx === 1 ? '#CBD5E1' : accent;
+      layers.push(
+        makeShape({
+          name: `Linha Ranking ${idx + 1}`,
+          x: 540,
+          y,
+          w: 900,
+          h: rowH,
+          fillColor: idx === 0 ? '#1F2937' : '#151E2E',
+          strokeColor: stroke,
+          strokeWidth: idx === 0 ? 4 : 2,
+          opacity: 96,
+          radius: 24,
+        }),
+        makeText({
+          name: `Posição ${idx + 1}`,
+          text: row.position.trim() || `${idx + 1}º`,
+          fontFamily: 'Oswald',
+          fontSize: rows.length <= 4 ? 58 : 48,
+          fontWeight: 700,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: posColor,
+          align: 'left',
+          x: 185,
+          y,
+          w: 120,
+          h: 78,
+        }),
+        makeText({
+          name: `Nomes ${idx + 1}`,
+          text: row.names.trim() || 'Informe o nome',
+          fontFamily: 'Plus Jakarta Sans',
+          fontSize: rows.length <= 4 ? 38 : 32,
+          fontWeight: 700,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: textColor,
+          align: 'left',
+          x: 500,
+          y,
+          w: 460,
+          h: 68,
+        }),
+        makeText({
+          name: `Valor ${idx + 1}`,
+          text: row.value.trim() || 'Informe valor',
+          fontFamily: 'JetBrains Mono',
+          fontSize: rows.length <= 4 ? 30 : 26,
+          fontWeight: 600,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: idx === 0 ? '#FDE047' : '#CBD5E1',
+          align: 'right',
+          x: 845,
+          y,
+          w: 230,
+          h: 60,
+        })
+      );
+    });
+
+    if (brand.handle) {
+      layers.push(
+        makeText({
+          name: 'Perfil',
+          text: brand.handle,
+          fontFamily: 'JetBrains Mono',
+          fontSize: 28,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: '#94A3B8',
+          x: 540,
+          y: 1745,
+          w: 720,
+          h: 56,
+        })
+      );
+    }
   }
 
   // Optional configured brand logo (never invents an alternative logo)

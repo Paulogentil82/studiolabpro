@@ -1792,4 +1792,183 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B15 — Real App UI: 1-tap Trocar Foto in floating bar + Before/After QuickEditModal
+  // -------------------------------------------------------------------------
+  it('B15 — Barra flutuante: trocar foto em 1 toque preservando moldura e editar Antes & Depois no QuickEditModal', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-quickedit-'));
+    tmpDirs.push(tmpDir);
+    const photoGreen = path.join(tmpDir, 'foto-verde.png');
+    const photoRed = path.join(tmpDir, 'foto-vermelha.png');
+    fs.writeFileSync(photoGreen, Buffer.from(PNG_GREEN.split(',')[1], 'base64'));
+    fs.writeFileSync(photoRed, Buffer.from(PNG_RED.split(',')[1], 'base64'));
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      // 1. Apply PH · Treino do Dia and select the photo layer in sidebar
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
+      await lib.locator('button[data-template-id="ph-treino-dia"]').click();
+      await lib.getByRole('button', { name: /Criar nova página/ }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      const beforeStores = await readAllRawIDBStores(page);
+      const beforeStory = beforeStores.workspace[0].stories.find(
+        (s) => s.id === beforeStores.workspace[0].currentStoryId
+      );
+      const origImg = beforeStory.layers.find((l) => l.type === 'image');
+      assert.ok(origImg);
+
+      // Select photo layer -> use direct floating bar "Trocar Foto" input
+      await page.locator('aside').first().getByText(origImg.name, { exact: false }).first().click();
+      const floatingSwap = page.locator('label[title*="Trocar foto desta camada"] input[type="file"]');
+      await floatingSwap.setInputFiles(photoGreen);
+      await page.waitForTimeout(900);
+
+      const afterSwapStores = await readAllRawIDBStores(page);
+      const afterSwapStory = afterSwapStores.workspace[0].stories.find(
+        (s) => s.id === afterSwapStores.workspace[0].currentStoryId
+      );
+      const swappedImg = afterSwapStory.layers.find((l) => l.id === origImg.id);
+      assert.ok(swappedImg);
+      assert.equal(swappedImg.x, origImg.x);
+      assert.equal(swappedImg.y, origImg.y);
+      assert.equal(swappedImg.w, origImg.w);
+      assert.equal(swappedImg.h, origImg.h);
+      assert.ok(afterSwapStores.assets.some((a) => a.id === swappedImg.assetId && a.dataUrl === PNG_GREEN));
+
+      // 2. Apply PH · Antes e Depois -> open QuickEditModal via floating "Editar" button -> swap Antes/Depois photos & label
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
+      await lib.locator('button[data-template-id="ph-antes-depois"]').click();
+      await lib.getByRole('button', { name: /Criar nova página/ }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      await page.locator('aside').first().getByText('Comparativo Antes & Depois', { exact: false }).first().click();
+      await page.getByRole('button', { name: 'Editar', exact: true }).click();
+      const qm = page.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+
+      await qm.locator('label:has-text("Trocar Foto Antes") input[type="file"]').setInputFiles(photoRed);
+      await page.waitForTimeout(400);
+      await qm.locator('label:has-text("Trocar Foto Depois") input[type="file"]').setInputFiles(photoGreen);
+      await page.waitForTimeout(400);
+      const beforeLblInput = qm.locator('input[placeholder="ANTES"]');
+      await beforeLblInput.fill('INÍCIO');
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      const baStores = await readAllRawIDBStores(page);
+      const baStory = baStores.workspace[0].stories.find(
+        (s) => s.id === baStores.workspace[0].currentStoryId
+      );
+      const baLayer = baStory.layers.find((l) => l.type === 'before-after');
+      assert.ok(baLayer);
+      assert.equal(baLayer.beforeLabel, 'INÍCIO');
+      assert.ok(baStores.assets.some((a) => a.id === baLayer.beforeAssetId && a.dataUrl === PNG_RED));
+      assert.ok(baStores.assets.some((a) => a.id === baLayer.afterAssetId && a.dataUrl === PNG_GREEN));
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B16 — Real App UI: Library search, Mobile Marca shortcut & Quick Create Ranking / Antes & Depois
+  // -------------------------------------------------------------------------
+  it('B16 — Busca na Biblioteca, atalho Marca no celular e Criação Rápida (Ranking com empate e Antes & Depois)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-qc-new-'));
+    tmpDirs.push(tmpDir);
+    const photoA = path.join(tmpDir, 'antes.png');
+    const photoB = path.join(tmpDir, 'depois.png');
+    fs.writeFileSync(photoA, Buffer.from(PNG_RED.split(',')[1], 'base64'));
+    fs.writeFileSync(photoB, Buffer.from(PNG_GREEN.split(',')[1], 'base64'));
+
+    // 1. Desktop: Library search + Quick Create Ranking Semanal with manual tie
+    const ctxDesktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await ctxDesktop.newPage();
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByLabel('Buscar modelo').fill('ranking');
+      assert.equal(await lib.locator('button[data-template-id="ph-ranking-semanal"]').isVisible(), true);
+      assert.equal(await lib.locator('button[data-template-id="ph-agenda-aberta"]').count(), 0);
+      await lib.getByRole('button', { name: 'Editor', exact: true }).click();
+      await lib.waitFor({ state: 'hidden' });
+
+      // Quick Create -> Ranking semanal with manual tie
+      await page.locator('button[title="Criar Story no Modo Rápido"]').click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: /Ranking semanal/ }).click();
+      await qc.getByLabel('Nomes linha 1').fill('João / Maria');
+      await qc.getByLabel('Valor linha 1').fill('5 presenças');
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      const stores = await readAllRawIDBStores(page);
+      const active = stores.workspace[0].stories.find((s) => s.id === stores.workspace[0].currentStoryId);
+      const texts = active.layers.filter((l) => l.type === 'sticker').map((l) => l.text).join(' | ');
+      assert.ok(texts.includes('João / Maria'), 'Empate manual deve estar salvo no Ranking');
+      assert.ok(texts.includes('5 presenças'), 'Valor manual deve estar salvo no Ranking');
+    } finally {
+      await ctxDesktop.close();
+    }
+
+    // 2. Mobile 390x844: Library "Configurar logo" opens Marca sheet + Quick Create Antes & Depois (2 photos)
+    const ctxMobile = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const mpage = await ctxMobile.newPage();
+      await mpage.goto(baseUrl, { waitUntil: 'load' });
+      await mpage.waitForSelector('header', { timeout: 15000 });
+      await mpage.waitForSelector('canvas', { timeout: 15000 });
+      await mpage.waitForTimeout(600);
+
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Modelos' }).click();
+      const mlib = mpage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await mlib.waitFor({ state: 'visible' });
+      await mlib.getByRole('button', { name: 'Configurar logo' }).click();
+      await mlib.waitFor({ state: 'hidden' });
+      await mpage.locator('span:visible', { hasText: 'Kit de Marca Oficial' }).waitFor({ state: 'visible', timeout: 5000 });
+      await mpage.getByRole('button', { name: 'Fechar', exact: true }).click();
+
+      // Quick Create Antes & Depois on mobile with 2 uploaded photos
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Rápido' }).click();
+      const mqc = mpage.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await mqc.waitFor({ state: 'visible' });
+      await mqc.getByRole('button', { name: /Antes & Depois/ }).click();
+      await mqc.locator('input[aria-label="Escolher foto Antes"]').setInputFiles(photoA);
+      await mpage.waitForTimeout(400);
+      await mqc.locator('input[aria-label="Escolher foto Depois"]').setInputFiles(photoB);
+      await mpage.waitForTimeout(400);
+      await mqc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await mqc.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(900);
+
+      const mStores = await readAllRawIDBStores(mpage);
+      const mActive = mStores.workspace[0].stories.find((s) => s.id === mStores.workspace[0].currentStoryId);
+      const mBa = mActive.layers.find((l) => l.type === 'before-after');
+      assert.ok(mBa, 'Criação Rápida Antes & Depois no celular deve gerar camada before-after');
+      assert.ok(mStores.assets.some((a) => a.id === mBa.beforeAssetId && a.dataUrl === PNG_RED));
+      assert.ok(mStores.assets.some((a) => a.id === mBa.afterAssetId && a.dataUrl === PNG_GREEN));
+    } finally {
+      await ctxMobile.close();
+    }
+  });
 });
+
