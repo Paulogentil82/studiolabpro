@@ -1525,6 +1525,14 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       assert.match(await lib.innerText(), /Formato do projeto: Post Quadrado/);
       const libPreviewImg = lib.locator('img[alt^="Prévia de "]').first();
       await libPreviewImg.waitFor({ state: 'visible', timeout: 10000 });
+      await page.waitForFunction(
+        () => {
+          const img = document.querySelector('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"] img[alt^="Prévia de "]');
+          return Boolean(img && img.complete && img.naturalWidth > 0);
+        },
+        null,
+        { timeout: 10000 }
+      );
       assert.deepEqual(
         await libPreviewImg.evaluate((img) => [img.naturalWidth, img.naturalHeight]),
         [216, 216]

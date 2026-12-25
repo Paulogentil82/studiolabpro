@@ -522,16 +522,16 @@ export const TemplateLibraryModal: React.FC = () => {
             })}
           </div>
 
-          {/* Row 2: Search + Format pills + Logo toggle */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
-              <div className="relative flex-1 sm:flex-initial sm:w-64 min-w-[160px]">
+          {/* Row 2: Search + Format pills + Logo toggle (responsive for mobile 390px) */}
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
+            <div className="flex items-center gap-2 w-full sm:w-auto sm:flex-1 min-w-0">
+              <div className="relative flex-1 sm:flex-initial sm:w-64 min-w-0">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Buscar por nome, finalidade ou categoria..."
+                  placeholder="Buscar modelo..."
                   aria-label="Buscar modelo"
                   className="w-full min-h-[36px] bg-[#090D18] border border-white/15 rounded-xl pl-8 pr-7 py-1 text-xs text-white placeholder:text-slate-500 outline-none focus:border-[#845EF7]"
                 />
@@ -547,28 +547,64 @@ export const TemplateLibraryModal: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex items-center gap-1 overflow-x-auto" role="group" aria-label="Filtrar por formato">
-                {FORMAT_FILTERS.map((ff) => {
-                  const active = formatFilter === ff.id;
-                  return (
-                    <button
-                      key={ff.id}
-                      type="button"
-                      onClick={() => setFormatFilter(ff.id)}
-                      className={`min-h-[34px] px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap transition border ${
-                        active
-                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
-                          : 'bg-[#090D18] border-white/10 text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      {ff.label}
-                    </button>
-                  );
-                })}
+              <div className="sm:hidden shrink-0">
+                {hasBrandLogo ? (
+                  <button
+                    type="button"
+                    onClick={() => setIncludeBrandLogo((v) => !v)}
+                    className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1 transition whitespace-nowrap ${
+                      includeBrandLogo
+                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                        : 'bg-[#090D18] border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <Check className={`w-3.5 h-3.5 ${includeBrandLogo ? 'opacity-100' : 'opacity-30'}`} />
+                    <span>Logo</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingAction(null);
+                      setPreviewTpl(null);
+                      setTemplateLibraryOpen(false);
+                      setActiveTab('marca');
+                      window.dispatchEvent(new CustomEvent('slp:open-inspector-tab', { detail: 'marca' }));
+                    }}
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-[11px] font-bold text-purple-200 transition whitespace-nowrap"
+                    title="Abrir Kit de Marca para enviar seu logo PNG"
+                  >
+                    Configurar logo
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5 w-full sm:w-auto"
+              role="group"
+              aria-label="Filtrar por formato"
+            >
+              {FORMAT_FILTERS.map((ff) => {
+                const active = formatFilter === ff.id;
+                return (
+                  <button
+                    key={ff.id}
+                    type="button"
+                    onClick={() => setFormatFilter(ff.id)}
+                    className={`min-h-[34px] px-2.5 rounded-xl text-[11px] font-bold whitespace-nowrap shrink-0 transition border ${
+                      active
+                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                        : 'bg-[#090D18] border-white/10 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {ff.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="hidden sm:flex items-center gap-2 shrink-0">
               <span className="text-[11px] text-slate-300 hidden xl:inline">
                 Formato atual: {formatSpec.shortLabel}
               </span>

@@ -251,8 +251,8 @@ export function buildQuickCreateStory(
     if (config.photoAssetId) {
       layers.push(makeImg({ assetId: config.photoAssetId, name: 'Foto Principal', x: 540, y: 960, w: 1080, h: 1920 }));
     }
-    story.filter.scrimBottom = 58;
-    story.filter.scrimTop = 24;
+    story.filter.scrimBottom = 76;
+    story.filter.scrimTop = 26;
     layers.push(
       makeShape({
         name: 'Faixa Destaque',
@@ -272,6 +272,8 @@ export function buildQuickCreateStory(
         y: 1410,
         w: 900,
         h: 210,
+        shadowPreset: styleProps.shadowPreset === 'soft' ? 'strong' : styleProps.shadowPreset,
+        shadowBlur: Math.max(22, styleProps.shadowBlur),
       })
     );
     if (subtext) {

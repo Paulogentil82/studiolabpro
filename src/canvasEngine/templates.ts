@@ -1510,43 +1510,43 @@ export function buildTemplateStory(
     next.layers = [
       ...makeLogoSlotLayers(540, 175, 260, 80, true),
       makeImg({ assetId: p3, name: 'Foto do Treino', x: 540, y: 585, w: 920, h: 640, shape: 'none', radius: 34, fitMode: 'cover', borderWidth: 3, borderColor: 'rgba(132,94,247,0.55)', shadowPreset: 'float', shadowBlur: 32 }),
-      makeShape({ name: 'Badge Treino', shapeKind: 'pill', x: 540, y: 925, w: 500, h: 70, fillColor: '#845EF7', radius: 36 }),
-      makeText({ text: 'TREINO DO DIA · INFORME O GRUPO', fontFamily: 'Oswald', fontSize: 34, fontWeight: 700, effect: 'clean', color: '#FFFFFF', shadowPreset: 'none', shadowBlur: 0, x: 540, y: 925, w: 470, h: 50 }),
+      makeShape({ name: 'Badge Treino', shapeKind: 'pill', x: 540, y: 925, w: 640, h: 74, fillColor: '#845EF7', radius: 38 }),
+      makeText({ text: 'TREINO DO DIA · INFORME O GRUPO', fontFamily: 'Oswald', fontSize: 34, fontWeight: 700, effect: 'clean', color: '#FFFFFF', shadowPreset: 'none', shadowBlur: 0, x: 540, y: 925, w: 590, maxWidth: 590, h: 50 }),
       makeShape({ name: 'Bloco A', x: 540, y: 1110, w: 900, h: 175, fillColor: '#111827', radius: 26, strokeColor: 'rgba(132,94,247,0.4)', strokeWidth: 2 }),
-      makeText({ text: 'BLOCO 1 · AQUECIMENTO / ATIVAÇÃO\nInforme os exercícios e séries', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'left', lineHeight: 1.4, effect: 'clean', color: '#F8FAFC', x: 540, y: 1110, w: 820, h: 120 }),
+      makeText({ text: 'BLOCO 1 · AQUECIMENTO / ATIVAÇÃO\nInforme os exercícios e séries', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'left', lineHeight: 1.4, effect: 'clean', color: '#F8FAFC', x: 540, y: 1110, w: 820, maxWidth: 820, h: 120 }),
       makeShape({ name: 'Bloco B', x: 540, y: 1320, w: 900, h: 175, fillColor: '#111827', radius: 26, strokeColor: 'rgba(56,189,248,0.35)', strokeWidth: 2 }),
-      makeText({ text: 'BLOCO 2 · PARTE PRINCIPAL\nInforme os exercícios, séries e descanso', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'left', lineHeight: 1.4, effect: 'clean', color: '#F8FAFC', x: 540, y: 1320, w: 820, h: 120 }),
+      makeText({ text: 'BLOCO 2 · PARTE PRINCIPAL\nInforme os exercícios, séries e descanso', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'left', lineHeight: 1.4, effect: 'clean', color: '#F8FAFC', x: 540, y: 1320, w: 820, maxWidth: 820, h: 120 }),
       makeShape({ name: 'Bloco C', x: 540, y: 1530, w: 900, h: 160, fillColor: '#0F172A', radius: 26, strokeColor: 'rgba(255,255,255,0.16)', strokeWidth: 2 }),
-      makeText({ text: 'OBSERVAÇÕES DO DIA\nInforme ritmo, carga ou foco técnico', fontFamily: 'Plus Jakarta Sans', fontSize: 30, fontWeight: 500, align: 'left', lineHeight: 1.4, effect: 'clean', color: '#CBD5E1', x: 540, y: 1530, w: 820, h: 110 }),
-      makeText({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, effect: 'clean', color: '#C4B5FD', x: 540, y: 1730, w: 720, h: 56 }),
+      makeText({ text: 'OBSERVAÇÕES DO DIA\nInforme ritmo, carga ou foco técnico', fontFamily: 'Plus Jakarta Sans', fontSize: 30, fontWeight: 500, align: 'left', lineHeight: 1.4, effect: 'clean', color: '#CBD5E1', x: 540, y: 1530, w: 820, maxWidth: 820, h: 110 }),
+      makeText({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, effect: 'clean', color: '#C4B5FD', x: 540, y: 1730, w: 720, maxWidth: 720, h: 56 }),
     ];
   } else if (tplId === 'ph2-exercicio-destaque') {
     next.bg = '#071310';
     next.bgConfig = { mode: 'gradient', color1: '#0A1F18', color2: '#070B12', angle: 180, pattern: 'dots', patternColor: '#22C55E', patternOpacity: 10, patternScale: 100 };
     next.filter.preset = 'gym-natural';
     next.layers = [
-      ...makeLogoSlotLayers(540, 170, 260, 80, true),
-      makeText({ text: 'EXERCÍCIO EM DESTAQUE', fontFamily: 'Plus Jakarta Sans', fontSize: 28, fontWeight: 800, letterSpacing: 4, effect: 'clean', color: '#4ADE80', x: 540, y: 295, w: 860, h: 52 }),
-      makeText({ text: 'INFORME O NOME DO EXERCÍCIO', fontFamily: 'Oswald', fontSize: 66, fontWeight: 700, effect: 'clean', color: '#FFFFFF', lineHeight: 1.1, x: 540, y: 395, w: 920, h: 120 }),
-      makeImg({ assetId: p2, name: 'Foto do Movimento (Foto inteira)', x: 540, y: 855, w: 920, h: 700, shape: 'none', radius: 30, fitMode: 'contain', letterboxMode: 'blur', borderWidth: 3, borderColor: 'rgba(74,222,128,0.45)', shadowPreset: 'soft', shadowBlur: 24 }),
+      ...makeLogoSlotLayers(540, 165, 260, 80, true),
+      makeText({ text: 'EXERCÍCIO EM DESTAQUE', fontFamily: 'Plus Jakarta Sans', fontSize: 28, fontWeight: 800, letterSpacing: 4, effect: 'clean', color: '#4ADE80', x: 540, y: 270, w: 860, maxWidth: 860, h: 50 }),
+      makeText({ text: 'INFORME O NOME DO EXERCÍCIO', fontFamily: 'Oswald', fontSize: 64, fontWeight: 700, effect: 'clean', color: '#FFFFFF', lineHeight: 1.12, x: 540, y: 390, w: 900, maxWidth: 900, h: 145 }),
+      makeImg({ assetId: p2, name: 'Foto do Movimento (Foto inteira)', x: 540, y: 865, w: 920, h: 680, shape: 'none', radius: 30, fitMode: 'contain', letterboxMode: 'blur', borderWidth: 3, borderColor: 'rgba(74,222,128,0.45)', shadowPreset: 'soft', shadowBlur: 24 }),
       makeShape({ name: 'Card Técnico', x: 540, y: 1465, w: 920, h: 370, fillColor: '#0D1B18', radius: 28, strokeColor: '#22C55E', strokeWidth: 3 }),
-      makeText({ text: 'FOCO MUSCULAR: Informe o grupamento\nPOSTURA: Informe o alinhamento principal\nCONTROLE: Informe cadência ou amplitude', fontFamily: 'Plus Jakarta Sans', fontSize: 33, fontWeight: 600, align: 'left', lineHeight: 1.55, effect: 'clean', color: '#ECFDF5', x: 540, y: 1465, w: 830, h: 280 }),
-      makeText({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, effect: 'clean', color: '#86EFAC', x: 540, y: 1745, w: 720, h: 56 }),
+      makeText({ text: 'FOCO MUSCULAR: Informe o grupamento\nPOSTURA: Informe o alinhamento principal\nCONTROLE: Informe cadência ou amplitude', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'left', lineHeight: 1.55, effect: 'clean', color: '#ECFDF5', x: 540, y: 1465, w: 830, maxWidth: 830, h: 280 }),
+      makeText({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, effect: 'clean', color: '#86EFAC', x: 540, y: 1745, w: 720, maxWidth: 720, h: 56 }),
     ];
   } else if (tplId === 'ph2-dica-execucao') {
     next.bg = '#08101E';
     next.bgConfig = { mode: 'gradient', color1: '#0D1B33', color2: '#070B14', angle: 165, pattern: 'none', patternOpacity: 12, patternScale: 100 };
     next.layers = [
       ...makeLogoSlotLayers(540, 170, 260, 80, true),
-      makeText({ text: 'DICA DE EXECUÇÃO', fontFamily: 'Oswald', fontSize: 78, fontWeight: 700, letterSpacing: 2, effect: 'clean', color: '#FFFFFF', x: 540, y: 315, w: 920, h: 100 }),
+      makeText({ text: 'DICA DE EXECUÇÃO', fontFamily: 'Oswald', fontSize: 78, fontWeight: 700, letterSpacing: 2, effect: 'clean', color: '#FFFFFF', x: 540, y: 315, w: 920, maxWidth: 920, h: 100 }),
       makeImg({ assetId: p3, name: 'Foto da Execução', x: 540, y: 740, w: 900, h: 640, shape: 'none', radius: 30, fitMode: 'cover', shadowPreset: 'soft', shadowBlur: 24 }),
       makeShape({ name: 'Card Evite', x: 305, y: 1365, w: 430, h: 430, fillColor: '#1E1118', radius: 28, strokeColor: '#F43F5E', strokeWidth: 3 }),
-      makeText({ text: 'EVITE', fontFamily: 'Oswald', fontSize: 44, fontWeight: 700, effect: 'clean', color: '#FB7185', x: 305, y: 1215, w: 360, h: 60 }),
-      makeText({ text: 'Descreva o erro mais comum neste movimento', fontFamily: 'Plus Jakarta Sans', fontSize: 31, fontWeight: 600, lineHeight: 1.4, effect: 'clean', color: '#FFE4E6', x: 305, y: 1395, w: 360, h: 240 }),
+      makeText({ text: 'EVITE', fontFamily: 'Oswald', fontSize: 44, fontWeight: 700, effect: 'clean', color: '#FB7185', x: 305, y: 1215, w: 360, maxWidth: 360, h: 60 }),
+      makeText({ text: 'Descreva o erro mais comum neste movimento', fontFamily: 'Plus Jakarta Sans', fontSize: 30, fontWeight: 600, lineHeight: 1.4, effect: 'clean', color: '#FFE4E6', x: 305, y: 1395, w: 350, maxWidth: 350, h: 240 }),
       makeShape({ name: 'Card Ajuste', x: 775, y: 1365, w: 430, h: 430, fillColor: '#0D1F1B', radius: 28, strokeColor: '#10B981', strokeWidth: 3 }),
-      makeText({ text: 'AJUSTE', fontFamily: 'Oswald', fontSize: 44, fontWeight: 700, effect: 'clean', color: '#34D399', x: 775, y: 1215, w: 360, h: 60 }),
-      makeText({ text: 'Descreva o ajuste técnico recomendado', fontFamily: 'Plus Jakarta Sans', fontSize: 31, fontWeight: 600, lineHeight: 1.4, effect: 'clean', color: '#D1FAE5', x: 775, y: 1395, w: 360, h: 240 }),
-      makeText({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, effect: 'clean', color: '#7DD3FC', x: 540, y: 1720, w: 720, h: 56 }),
+      makeText({ text: 'AJUSTE', fontFamily: 'Oswald', fontSize: 44, fontWeight: 700, effect: 'clean', color: '#34D399', x: 775, y: 1215, w: 360, maxWidth: 360, h: 60 }),
+      makeText({ text: 'Descreva o ajuste técnico recomendado', fontFamily: 'Plus Jakarta Sans', fontSize: 30, fontWeight: 600, lineHeight: 1.4, effect: 'clean', color: '#D1FAE5', x: 775, y: 1395, w: 350, maxWidth: 350, h: 240 }),
+      makeText({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, effect: 'clean', color: '#7DD3FC', x: 540, y: 1720, w: 720, maxWidth: 720, h: 56 }),
     ];
   } else if (tplId === 'ph2-capa-carrossel') {
     next.bg = '#070B16';
@@ -1764,16 +1764,16 @@ export function buildTemplateStory(
       makeText({ text: 'INFORME A SEMANA · ACEITA EMPATES', fontFamily: 'Plus Jakarta Sans', fontSize: 28, fontWeight: 700, letterSpacing: 2, effect: 'clean', color: '#FACC15', x: 540, y: 430, w: 880, h: 54 }),
       // 2º degrau (esquerda)
       makeShape({ name: 'Degrau 2º Lugar', x: 220, y: 1120, w: 280, h: 520, fillColor: '#1E293B', radius: 26, strokeColor: '#94A3B8', strokeWidth: 3 }),
-      makeText({ text: '2º', fontFamily: 'Oswald', fontSize: 72, fontWeight: 700, effect: 'clean', color: '#CBD5E1', x: 220, y: 950, w: 220, h: 90 }),
-      makeText({ text: 'Informe nome(s)\nInforme valor', fontFamily: 'Plus Jakarta Sans', fontSize: 28, fontWeight: 700, lineHeight: 1.45, effect: 'clean', color: '#F8FAFC', x: 220, y: 1185, w: 240, h: 210 }),
+      makeText({ text: '2º', fontFamily: 'Oswald', fontSize: 72, fontWeight: 700, effect: 'clean', color: '#CBD5E1', x: 220, y: 950, w: 220, maxWidth: 220, h: 90 }),
+      makeText({ text: 'Informe nome(s)\nInforme valor', fontFamily: 'Plus Jakarta Sans', fontSize: 26, fontWeight: 700, lineHeight: 1.45, effect: 'clean', color: '#F8FAFC', x: 220, y: 1185, w: 240, maxWidth: 240, h: 210 }),
       // 1º degrau (centro - mais alto)
       makeShape({ name: 'Degrau 1º Lugar', x: 540, y: 1020, w: 310, h: 720, fillColor: '#241F12', radius: 28, strokeColor: '#FACC15', strokeWidth: 4, shadowPreset: 'glow', shadowBlur: 28, shadowColor: '#EAB308' }),
-      makeText({ text: '1º', fontFamily: 'Oswald', fontSize: 88, fontWeight: 700, effect: 'clean', color: '#FACC15', x: 540, y: 760, w: 240, h: 110 }),
-      makeText({ text: 'Nome 1 / Nome 2\n(empate editável)\nInforme valor', fontFamily: 'Plus Jakarta Sans', fontSize: 30, fontWeight: 700, lineHeight: 1.45, effect: 'clean', color: '#FFFFFF', x: 540, y: 1085, w: 270, h: 290 }),
+      makeText({ text: '1º', fontFamily: 'Oswald', fontSize: 88, fontWeight: 700, effect: 'clean', color: '#FACC15', x: 540, y: 760, w: 240, maxWidth: 240, h: 110 }),
+      makeText({ text: 'Nome 1 / Nome 2\n(empate editável)\nInforme valor', fontFamily: 'Plus Jakarta Sans', fontSize: 28, fontWeight: 700, lineHeight: 1.45, effect: 'clean', color: '#FFFFFF', x: 540, y: 1085, w: 270, maxWidth: 270, h: 290 }),
       // 3º degrau (direita)
       makeShape({ name: 'Degrau 3º Lugar', x: 860, y: 1180, w: 280, h: 400, fillColor: '#1E1920', radius: 26, strokeColor: '#F97316', strokeWidth: 3 }),
-      makeText({ text: '3º', fontFamily: 'Oswald', fontSize: 68, fontWeight: 700, effect: 'clean', color: '#FB923C', x: 860, y: 1055, w: 220, h: 86 }),
-      makeText({ text: 'Informe nome(s)\nInforme valor', fontFamily: 'Plus Jakarta Sans', fontSize: 28, fontWeight: 700, lineHeight: 1.45, effect: 'clean', color: '#F8FAFC', x: 860, y: 1235, w: 240, h: 190 }),
+      makeText({ text: '3º', fontFamily: 'Oswald', fontSize: 68, fontWeight: 700, effect: 'clean', color: '#FB923C', x: 860, y: 1055, w: 220, maxWidth: 220, h: 86 }),
+      makeText({ text: 'Informe nome(s)\nInforme valor', fontFamily: 'Plus Jakarta Sans', fontSize: 26, fontWeight: 700, lineHeight: 1.45, effect: 'clean', color: '#F8FAFC', x: 860, y: 1235, w: 240, maxWidth: 240, h: 190 }),
       makeText({ text: 'Todos os campos são 100% editáveis · ' + (brand.handle || '@phpersonalmg'), fontFamily: 'JetBrains Mono', fontSize: 24, effect: 'clean', color: '#FDE68A', x: 540, y: 1650, w: 880, h: 54 }),
     ];
   } else if (tplId === 'ph2-frase-sobre-foto') {
