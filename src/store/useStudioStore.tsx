@@ -52,6 +52,10 @@ import {
   planMergedRestore,
   validateBackupJson,
 } from '../storage/backupManager';
+import {
+  loadLibraryPreferences,
+  mergeLibraryPreferences,
+} from '../storage/libraryPreferences';
 
 import {
   BeforeAfterLayer,
@@ -72,6 +76,8 @@ import {
   ProjectCaptionData,
   ProjectRecord,
   ReelsCaptionsConfig,
+  SavedBrandStyle,
+  SavedBrandStyleKind,
   SavedSticker,
   ShapeLayer,
   StickerCategory,
@@ -196,6 +202,9 @@ interface StudioContextValue {
   removeBrandLogo: () => void;
   insertBrandWatermark: () => void;
   applyBrandKitToCurrentStory: () => void;
+  saveSelectedLayerStyleToBrand: (name: string, kind?: SavedBrandStyleKind) => void;
+  applySavedBrandStyle: (styleId: string) => void;
+  deleteSavedBrandStyle: (styleId: string) => void;
   copiedLayerStyle: CopiedLayerStyle | null;
   copiedStoryStyle: CopiedStoryStyle | null;
   copyLayerStyle: (layerId: string) => void;
@@ -3125,6 +3134,183 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [copiedLayerStyle, updateLayer, showToast]
   );
 
+  const saveSelectedLayerStyleToBrand = useCallback(
+    (rawName: string, explicitKind?: SavedBrandStyleKind) => {
+      const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
+      const layer = cur?.layers.find((l) => l.id === selectedLayerId);
+      if (!layer) {
+        showToast('Selecione uma camada no canvas para salvar o estilo.');
+        return;
+      }
+      const style: CopiedLayerStyle = {
+        sourceType: layer.type,
+        opacity: layer.opacity,
+        blend: layer.blend,
+        shadowPreset: layer.shadowPreset,
+        shadowBlur: layer.shadowBlur,
+        shadowColor: layer.shadowColor,
+        animation: layer.animation ? clone(layer.animation) : undefined,
+      };
+      if (layer.type === 'sticker') {
+        style.fontFamily = layer.fontFamily;
+        style.fontSize = layer.fontSize;
+        style.fontWeight = layer.fontWeight;
+        style.italic = layer.italic;
+        style.align = layer.align;
+        style.letterSpacing = layer.letterSpacing;
+        style.lineHeight = layer.lineHeight;
+        style.color = layer.color;
+        style.color2 = layer.color2;
+        style.effect = layer.effect;
+        style.curveStrength = layer.curveStrength;
+        style.textGradient = layer.textGradient;
+        style.neonGlow = layer.neonGlow;
+        style.neonColor = layer.neonColor;
+        style.outlineColor = layer.outlineColor;
+        style.outlineWidth = layer.outlineWidth;
+      } else if (layer.type === 'widget') {
+        style.widgetTheme = layer.theme;
+        style.widgetColor = layer.color;
+      } else if (layer.type === 'image') {
+        style.imageShape = layer.shape;
+        style.imageRadius = layer.radius;
+        style.borderWidth = layer.borderWidth;
+        style.borderColor = layer.borderColor;
+        style.kenBurns = layer.kenBurns;
+        style.photoGrading = layer.grading ? clone(layer.grading) : undefined;
+      } else if (layer.type === 'shape') {
+        style.shapeFillMode = layer.fillMode;
+        style.shapeFillColor = layer.fillColor;
+        style.shapeFillColor2 = layer.fillColor2;
+        style.shapeStrokeColor = layer.strokeColor;
+        style.shapeStrokeWidth = layer.strokeWidth;
+        style.shapeRadius = layer.radius;
+      }
+
+      const inferredKind: SavedBrandStyleKind =
+        explicitKind ||
+        (layer.type === 'sticker'
+          ? 'text'
+          : layer.type === 'image'
+          ? 'frame'
+          : layer.type === 'shape' || layer.type === 'widget'
+          ? 'card'
+          : 'shadow');
+
+      const name = (rawName || '').trim() || `Estilo ${layer.name}`;
+      const entry: SavedBrandStyle = {
+        id: `bstyle_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        kind: inferredKind,
+        style,
+        createdAt: Date.now(),
+      };
+      const existing = stateRef.current.brand.savedStyles || [];
+      updateBrand({ savedStyles: [entry, ...existing].slice(0, 24) });
+      showToast(`Estilo "${name}" salvo no Kit de Marca!`);
+    },
+    [selectedLayerId, updateBrand, showToast]
+  );
+
+  const applySavedBrandStyle = useCallback(
+    (styleId: string) => {
+      const entry = (stateRef.current.brand.savedStyles || []).find((s) => s.id === styleId);
+      if (!entry) return;
+      if (!selectedLayerId) {
+        showToast('Selecione uma camada no canvas para aplicar o estilo.');
+        return;
+      }
+      const st = entry.style;
+      updateLayer(
+        selectedLayerId,
+        (l) => {
+          if (entry.kind === 'shadow') {
+            return {
+              ...l,
+              shadowPreset: st.shadowPreset,
+              shadowBlur: st.shadowBlur,
+              shadowColor: st.shadowColor,
+            };
+          }
+          const common = {
+            opacity: st.opacity,
+            blend: st.blend,
+            shadowPreset: st.shadowPreset,
+            shadowBlur: st.shadowBlur,
+            shadowColor: st.shadowColor,
+          };
+          if (l.type === 'sticker' && st.sourceType === 'sticker') {
+            return {
+              ...l,
+              ...common,
+              fontFamily: st.fontFamily ?? l.fontFamily,
+              fontSize: st.fontSize ?? l.fontSize,
+              fontWeight: st.fontWeight ?? l.fontWeight,
+              italic: st.italic ?? l.italic,
+              align: st.align ?? l.align,
+              letterSpacing: st.letterSpacing ?? l.letterSpacing,
+              lineHeight: st.lineHeight ?? l.lineHeight,
+              color: st.color ?? l.color,
+              color2: st.color2 ?? l.color2,
+              effect: st.effect ?? l.effect,
+              curveStrength: st.curveStrength ?? l.curveStrength,
+              textGradient: st.textGradient ?? l.textGradient,
+              neonGlow: st.neonGlow ?? l.neonGlow,
+              neonColor: st.neonColor ?? l.neonColor,
+              outlineColor: st.outlineColor ?? l.outlineColor,
+              outlineWidth: st.outlineWidth ?? l.outlineWidth,
+            };
+          }
+          if (l.type === 'image' && st.sourceType === 'image') {
+            return {
+              ...l,
+              ...common,
+              shape: st.imageShape ?? l.shape,
+              radius: st.imageRadius ?? l.radius,
+              borderWidth: st.borderWidth ?? l.borderWidth,
+              borderColor: st.borderColor ?? l.borderColor,
+              kenBurns: st.kenBurns ?? l.kenBurns,
+              grading: st.photoGrading ? clone(st.photoGrading) : l.grading,
+            };
+          }
+          if (l.type === 'shape' && st.sourceType === 'shape') {
+            return {
+              ...l,
+              ...common,
+              fillMode: st.shapeFillMode ?? l.fillMode,
+              fillColor: st.shapeFillColor ?? l.fillColor,
+              fillColor2: st.shapeFillColor2 ?? l.fillColor2,
+              strokeColor: st.shapeStrokeColor ?? l.strokeColor,
+              strokeWidth: st.shapeStrokeWidth ?? l.strokeWidth,
+              radius: st.shapeRadius ?? l.radius,
+            };
+          }
+          if (l.type === 'widget' && st.sourceType === 'widget') {
+            return {
+              ...l,
+              ...common,
+              theme: st.widgetTheme ?? l.theme,
+              color: st.widgetColor ?? l.color,
+            };
+          }
+          return { ...l, ...common } as StudioLayer;
+        },
+        true
+      );
+      showToast(`Estilo "${entry.name}" aplicado!`);
+    },
+    [selectedLayerId, updateLayer, showToast]
+  );
+
+  const deleteSavedBrandStyle = useCallback(
+    (styleId: string) => {
+      const existing = stateRef.current.brand.savedStyles || [];
+      updateBrand({ savedStyles: existing.filter((s) => s.id !== styleId) });
+      showToast('Estilo removido do Kit de Marca.');
+    },
+    [updateBrand, showToast]
+  );
+
   const copyStoryStyle = useCallback(() => {
     const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
     if (!cur) return;
@@ -3676,7 +3862,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       currentTemplates,
       currentBrand,
       assets,
-      missing
+      missing,
+      loadLibraryPreferences()
     );
     const fileName = `storylab-full-backup-${Date.now()}.json`;
 
@@ -3816,6 +4003,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setStickers(plan.mergedStickers);
       setUserTemplates(plan.mergedTemplates);
       activateProjectRecord(plan.firstRestoredProject);
+
+      if (pendingRestoreBackup.normalized.libraryPreferences) {
+        mergeLibraryPreferences(pendingRestoreBackup.normalized.libraryPreferences, false);
+      }
 
       setPendingRestoreBackup(null);
       setSaveStatus('saved');
@@ -3993,6 +4184,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     removeBrandLogo,
     insertBrandWatermark,
     applyBrandKitToCurrentStory,
+    saveSelectedLayerStyleToBrand,
+    applySavedBrandStyle,
+    deleteSavedBrandStyle,
     copiedLayerStyle,
     copiedStoryStyle,
     copyLayerStyle,

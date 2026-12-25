@@ -42,12 +42,13 @@ import {
 export const CANVAS_W = 1080;
 export const CANVAS_H = 1920;
 
-export type FilterCategory = 'Quentes' | 'Filme' | 'Aesthetic' | 'Editorial' | 'P&B';
+export type FilterCategory = 'Academia' | 'Quentes' | 'Filme' | 'Aesthetic' | 'Editorial' | 'P&B';
 
 export interface FilterPresetDef {
   id: string;
   name: string;
   category: FilterCategory;
+  description?: string;
   dot: string;
   b: number;
   c: number;
@@ -61,7 +62,197 @@ export interface FilterPresetDef {
 }
 
 export const FILTER_PRESETS: FilterPresetDef[] = [
-  { id: 'original', name: 'Original', category: 'Editorial', dot: '#64748b', b: 100, c: 100, s: 100, sepia: 0, hue: 0, vig: 0 },
+  { id: 'original', name: 'Original', category: 'Editorial', description: 'Sem filtro aplicado (foto original).', dot: '#64748b', b: 100, c: 100, s: 100, sepia: 0, hue: 0, vig: 0 },
+  // ==================== 12 FILTROS PARA FOTOS DE ACADEMIA (PH PERSONAL) ====================
+  {
+    id: 'gym-natural',
+    name: 'Academia Natural',
+    category: 'Academia',
+    description: 'Equilíbrio limpo para luz artificial de academia sem exagerar cores.',
+    dot: '#22C55E',
+    b: 104,
+    c: 107,
+    s: 104,
+    sepia: 3,
+    hue: 0,
+    vig: 8,
+    tint: '#F8FAFC',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.12,
+  },
+  {
+    id: 'gym-premium',
+    name: 'Treino Premium',
+    category: 'Academia',
+    description: 'Contraste refinado com sombras controladas para destaque profissional.',
+    dot: '#6366F1',
+    b: 99,
+    c: 116,
+    s: 102,
+    sepia: 4,
+    hue: -2,
+    vig: 18,
+    tint: '#1E1B4B',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.18,
+  },
+  {
+    id: 'gym-luz-roxa',
+    name: 'Luz Roxa',
+    category: 'Academia',
+    description: 'Toque violáceo discreto alinhado à identidade visual da PH Personal.',
+    dot: '#845EF7',
+    b: 101,
+    c: 112,
+    s: 106,
+    sepia: 2,
+    hue: -5,
+    vig: 16,
+    tint: '#845EF7',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.22,
+  },
+  {
+    id: 'gym-pele-natural',
+    name: 'Pele Natural',
+    category: 'Academia',
+    description: 'Preserva tons de pele saudáveis suavizando luzes esverdeadas ou frias.',
+    dot: '#F4A261',
+    b: 104,
+    c: 103,
+    s: 102,
+    sepia: 8,
+    hue: -2,
+    vig: 6,
+    tint: '#FDE68A',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.14,
+  },
+  {
+    id: 'gym-pb',
+    name: 'Preto e Branco',
+    category: 'Academia',
+    description: 'P&B limpo de treino com contraste equilibrado para força e foco.',
+    dot: '#3F3F46',
+    b: 102,
+    c: 122,
+    s: 0,
+    sepia: 0,
+    hue: 0,
+    vig: 18,
+    tint: '#E4E4E7',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.1,
+  },
+  {
+    id: 'gym-antes-depois',
+    name: 'Antes e Depois',
+    category: 'Academia',
+    description: 'Tratamento neutro e fiel para manter coerência visual em comparativos.',
+    dot: '#14B8A6',
+    b: 103,
+    c: 105,
+    s: 98,
+    sepia: 0,
+    hue: 0,
+    vig: 4,
+    tint: '#F1F5F9',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.08,
+  },
+  {
+    id: 'gym-luz-academia',
+    name: 'Luz de Academia',
+    category: 'Academia',
+    description: 'Compensa iluminação mista de teto e melhora a clareza em ambientes fechados.',
+    dot: '#38BDF8',
+    b: 106,
+    c: 108,
+    s: 103,
+    sepia: 5,
+    hue: 2,
+    vig: 10,
+    tint: '#E0F2FE',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.14,
+  },
+  {
+    id: 'gym-contraste-suave',
+    name: 'Contraste Suave',
+    category: 'Academia',
+    description: 'Destaca contornos de forma leve sem estourar altas luzes nem escurecer sombras.',
+    dot: '#94A3B8',
+    b: 103,
+    c: 109,
+    s: 96,
+    sepia: 4,
+    hue: 0,
+    vig: 10,
+    tint: '#CBD5E1',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.12,
+  },
+  {
+    id: 'gym-editorial-fitness',
+    name: 'Editorial Fitness',
+    category: 'Academia',
+    description: 'Visual de revista esportiva com cor limpa, definição e acabamento sóbrio.',
+    dot: '#F8FAFC',
+    b: 102,
+    c: 115,
+    s: 94,
+    sepia: 3,
+    hue: -1,
+    vig: 14,
+    tint: '#F8FAFC',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.14,
+  },
+  {
+    id: 'gym-energia-quente',
+    name: 'Energia Quente',
+    category: 'Academia',
+    description: 'Calor moderado e vibração natural para registros de treinos intensos.',
+    dot: '#F97316',
+    b: 104,
+    c: 110,
+    s: 114,
+    sepia: 12,
+    hue: -4,
+    vig: 12,
+    tint: '#FB923C',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.16,
+  },
+  {
+    id: 'gym-tom-frio',
+    name: 'Tom Frio',
+    category: 'Academia',
+    description: 'Atmosfera moderna e azulada suave para fotos noturnas ou luz branca.',
+    dot: '#0EA5E9',
+    b: 101,
+    c: 111,
+    s: 92,
+    sepia: 0,
+    hue: -6,
+    vig: 14,
+    tint: '#38BDF8',
+    tintBlend: 'soft-light',
+    tintAlpha: 0.16,
+  },
+  {
+    id: 'gym-foto-limpa',
+    name: 'Foto Limpa',
+    category: 'Academia',
+    description: 'Ajuste mínimo de brilho e clareza preservando máxima fidelidade da foto.',
+    dot: '#10B981',
+    b: 105,
+    c: 104,
+    s: 101,
+    sepia: 0,
+    hue: 0,
+    vig: 0,
+  },
   { id: 'cafe-latte', name: 'Café Latte', category: 'Aesthetic', dot: '#c89f7c', b: 105, c: 96, s: 88, sepia: 28, hue: -4, vig: 14, tint: '#d6b28f', tintBlend: 'soft-light', tintAlpha: 0.28 },
   { id: 'clean-girl', name: 'Clean Girl', category: 'Aesthetic', dot: '#f5efe6', b: 110, c: 98, s: 94, sepia: 6, hue: 0, vig: 4, tint: '#fffbeb', tintBlend: 'soft-light', tintAlpha: 0.2 },
   { id: 'creamy', name: 'Creamy', category: 'Aesthetic', dot: '#e7d5c0', b: 108, c: 92, s: 94, sepia: 20, hue: 0, vig: 10, tint: '#fef3c7', tintBlend: 'soft-light', tintAlpha: 0.25 },
@@ -271,6 +462,33 @@ function getBackgroundPatternTile(pattern: Exclude<BackgroundPattern, 'none'>, c
         g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
         g.stroke();
       }
+    } else if (pattern === 'mesh') {
+      g.strokeStyle = color;
+      g.lineWidth = 1.25;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(size, size);
+      g.moveTo(size, 0);
+      g.lineTo(0, size);
+      g.stroke();
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(size / 2, size / 2, 2.5, 0, Math.PI * 2);
+      g.fill();
+    } else if (pattern === 'noise-fine') {
+      let seed = 82411;
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      g.fillStyle = color;
+      for (let i = 0; i < 420; i++) {
+        const x = rand() * size;
+        const y = rand() * size;
+        g.globalAlpha = 0.12 + rand() * 0.28;
+        g.fillRect(x, y, 1.5, 1.5);
+      }
+      g.globalAlpha = 1;
     }
   }
 
@@ -468,6 +686,29 @@ function applyShadowPreset(ctx: CanvasRenderingContext2D, layer: StudioLayer): v
   } else if (preset === 'glow') {
     ctx.shadowColor = layer.shadowColor || 'rgba(255, 255, 255, 0.72)';
     ctx.shadowBlur = Math.max(32, layer.shadowBlur * 1.2);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+  } else if (preset === 'dir-right') {
+    ctx.shadowColor = layer.shadowColor || 'rgba(0, 0, 0, 0.62)';
+    const dist = Math.max(10, Math.round((layer.shadowBlur || 24) * 0.65));
+    ctx.shadowBlur = Math.max(14, layer.shadowBlur || 22);
+    ctx.shadowOffsetX = dist;
+    ctx.shadowOffsetY = Math.round(dist * 0.65);
+  } else if (preset === 'dir-left') {
+    ctx.shadowColor = layer.shadowColor || 'rgba(0, 0, 0, 0.62)';
+    const dist = Math.max(10, Math.round((layer.shadowBlur || 24) * 0.65));
+    ctx.shadowBlur = Math.max(14, layer.shadowBlur || 22);
+    ctx.shadowOffsetX = -dist;
+    ctx.shadowOffsetY = Math.round(dist * 0.65);
+  } else if (preset === 'dir-top') {
+    ctx.shadowColor = layer.shadowColor || 'rgba(0, 0, 0, 0.56)';
+    const dist = Math.max(8, Math.round((layer.shadowBlur || 22) * 0.55));
+    ctx.shadowBlur = Math.max(16, layer.shadowBlur || 22);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = -dist;
+  } else if (preset === 'rim-light') {
+    ctx.shadowColor = layer.shadowColor || 'rgba(255, 255, 255, 0.55)';
+    ctx.shadowBlur = Math.max(14, Math.round((layer.shadowBlur || 18) * 0.85));
     ctx.shadowOffsetX = 0;
     ctx.shadowOffsetY = 0;
   } else if (layer.shadowBlur > 0) {

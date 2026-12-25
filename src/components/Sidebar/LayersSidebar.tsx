@@ -52,6 +52,10 @@ const SHADOW_PRESETS: Array<{ id: ShadowPreset; label: string }> = [
   { id: 'hard', label: 'Hard Pop' },
   { id: 'neon', label: 'Neon' },
   { id: 'glow', label: 'Brilho' },
+  { id: 'rim-light', label: 'Brilho Discreto' },
+  { id: 'dir-right', label: 'Dir. Direita' },
+  { id: 'dir-left', label: 'Dir. Esquerda' },
+  { id: 'dir-top', label: 'Dir. Topo' },
 ];
 
 const UNIVERSAL_ANIM_PRESETS: Array<{ id: TextAnimationType; label: string; textOnly?: boolean }> = [
@@ -1116,7 +1120,11 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
 
                   {(selectedLayer.shadowPreset === 'neon' ||
                     selectedLayer.shadowPreset === 'hard' ||
-                    selectedLayer.shadowPreset === 'glow') && (
+                    selectedLayer.shadowPreset === 'glow' ||
+                    selectedLayer.shadowPreset === 'rim-light' ||
+                    selectedLayer.shadowPreset === 'dir-right' ||
+                    selectedLayer.shadowPreset === 'dir-left' ||
+                    selectedLayer.shadowPreset === 'dir-top') && (
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-slate-400">Cor da Sombra</span>
                       <div className="flex items-center gap-1">
@@ -1149,6 +1157,76 @@ export const LayersSidebar: React.FC<LayersSidebarProps> = ({ mobileOpen, onClos
                       </div>
                     </div>
                   )}
+                </div>
+              )}
+
+              {selectedLayer.type === 'sticker' && (
+                <div className="pt-2 border-t border-white/10 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">Contorno de Leitura</span>
+                    <span className="font-mono text-[10px] text-slate-300">
+                      {selectedLayer.outlineWidth > 0 ? `${selectedLayer.outlineWidth}px` : 'Sem'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateLayer(
+                          selectedLayer.id,
+                          (l) => (l.type === 'sticker' ? { ...l, outlineWidth: 0 } : l),
+                          true
+                        )
+                      }
+                      className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition ${
+                        selectedLayer.outlineWidth === 0
+                          ? 'bg-[#845EF7] text-white'
+                          : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      Sem
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateLayer(
+                          selectedLayer.id,
+                          (l) =>
+                            l.type === 'sticker'
+                              ? { ...l, outlineColor: '#090D18', outlineWidth: Math.max(4, l.outlineWidth || 6) }
+                              : l,
+                          true
+                        )
+                      }
+                      className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition ${
+                        selectedLayer.outlineWidth > 0 && selectedLayer.outlineColor === '#090D18'
+                          ? 'bg-[#845EF7] text-white'
+                          : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      Escuro
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateLayer(
+                          selectedLayer.id,
+                          (l) =>
+                            l.type === 'sticker'
+                              ? { ...l, outlineColor: '#FFFFFF', outlineWidth: Math.max(4, l.outlineWidth || 6) }
+                              : l,
+                          true
+                        )
+                      }
+                      className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition ${
+                        selectedLayer.outlineWidth > 0 && selectedLayer.outlineColor === '#FFFFFF'
+                          ? 'bg-[#845EF7] text-white'
+                          : 'bg-slate-800/90 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      Claro
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

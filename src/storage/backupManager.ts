@@ -2,6 +2,7 @@ import {
   AssetRecord,
   BrandKit,
   CanvasFormatId,
+  LibraryPreferences,
   ProjectAudioConfig,
   ProjectCaptionData,
   ProjectRecord,
@@ -11,6 +12,7 @@ import {
   UserTemplate,
 } from '../types/studio';
 import { AtomicRestoreBatch, WorkspacePayload } from './indexedDB';
+import { sanitizeTemplateIdList } from './libraryPreferences';
 
 const VALID_LAYER_TYPES = new Set<StudioLayer['type']>([
   'image',
@@ -44,6 +46,7 @@ export interface NormalizedBackupData {
   stickers: SavedSticker[];
   userTemplates: UserTemplate[];
   assets: Record<string, string>;
+  libraryPreferences?: LibraryPreferences;
 }
 
 export interface BackupSummary {
@@ -551,6 +554,16 @@ export function validateBackupJson(
     );
   }
 
+  let libraryPreferences: LibraryPreferences | undefined;
+  if (isPlainObject(parsed.libraryPreferences)) {
+    const rawPrefs = parsed.libraryPreferences as Record<string, unknown>;
+    const favoriteTemplates = sanitizeTemplateIdList(rawPrefs.favoriteTemplates, 100);
+    const recentTemplates = sanitizeTemplateIdList(rawPrefs.recentTemplates, 16);
+    if (favoriteTemplates.length > 0 || recentTemplates.length > 0) {
+      libraryPreferences = { favoriteTemplates, recentTemplates };
+    }
+  }
+
   return {
     valid: true,
     errors: [],
@@ -564,6 +577,7 @@ export function validateBackupJson(
       stickers: validStickers,
       userTemplates: validTemplates,
       assets: validAssets,
+      libraryPreferences,
     },
   };
 }
@@ -776,7 +790,8 @@ export function buildFullBackupExportPayload(
   userTemplates: UserTemplate[],
   brand: BrandKit,
   assets: Record<string, string>,
-  missingAssetIds: string[] = []
+  missingAssetIds: string[] = [],
+  libraryPreferences?: LibraryPreferences
 ) {
   return {
     type: 'full-backup' as const,
@@ -789,5 +804,10 @@ export function buildFullBackupExportPayload(
     userTemplates: deepClone(userTemplates),
     brand: deepClone(brand),
     assets,
+    libraryPreferences:
+      libraryPreferences &&
+      (libraryPreferences.favoriteTemplates.length > 0 || libraryPreferences.recentTemplates.length > 0)
+        ? deepClone(libraryPreferences)
+        : undefined,
   };
 }

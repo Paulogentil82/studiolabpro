@@ -38,6 +38,14 @@ import {
   sanitizeLetterboxColor,
   sanitizeLetterboxMode,
 } from '../../canvasEngine/imageFraming';
+import { FILTER_PRESETS } from '../../canvasEngine/renderer';
+import {
+  loadLibraryPreferences,
+  mergeLibraryPreferences,
+  recordRecentTemplate,
+  saveLibraryPreferences,
+  toggleFavoriteTemplate,
+} from '../libraryPreferences';
 import {
   BrandKit,
   ProjectRecord,
@@ -1636,8 +1644,8 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
   // ------------------------------------------------------------------
   // PRIORIDADE 6 — MODELOS, PH PERSONAL, CRIAÇÃO RÁPIDA E AUSÊNCIA DE IA
   // ------------------------------------------------------------------
-  it('P6.1 — Biblioteca possui as 7 categorias, 6 modelos PH Personal editáveis (com e sem logo, ranking com empates) e 100% compatíveis com validação de backup', () => {
-    assert.deepEqual(TEMPLATE_CATEGORY_ORDER, [
+  it('P6.1 — Biblioteca possui as categorias organizadas, modelos PH Personal editáveis (com e sem logo, ranking com empates) e 100% compatíveis com validação de backup', () => {
+    for (const requiredCat of [
       'Minimalista',
       'Treino e academia',
       'Conteúdo educativo',
@@ -1645,10 +1653,15 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
       'Antes e depois',
       'Colagens',
       'PH Personal',
-    ]);
+      'Evolução e depoimentos',
+      'Rankings',
+      'Rotina e motivação',
+    ] as const) {
+      assert.ok(TEMPLATE_CATEGORY_ORDER.includes(requiredCat), `Categoria ausente: ${requiredCat}`);
+    }
 
     const phTemplates = BUILTIN_TEMPLATES.filter((t) => t.category === 'PH Personal');
-    assert.equal(phTemplates.length, 6);
+    assert.ok(phTemplates.length >= 6);
 
     const demos = [
       { assetId: 'demo_1', name: 'Demo 1', dataUrl: 'data:image/png;base64,QQ==' },
@@ -2333,6 +2346,188 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(restoredImg.fitMode, 'contain');
     assert.equal(restoredImg.letterboxMode, 'solid');
     assert.equal(restoredImg.letterboxColor, '#1E293B');
+  });
+
+  it('P9.1 — 20 novos modelos originais PH Personal (total 41): formatos 9:16/4:5/1:1, textos sem dados fictícios, empates manuais e compatíveis com backup', () => {
+    const newTemplates = BUILTIN_TEMPLATES.filter((t) => t.id.startsWith('ph2-'));
+    assert.equal(newTemplates.length, 20, 'Deve conter exatamente 20 novos modelos ph2-*');
+    assert.equal(BUILTIN_TEMPLATES.length, 41, 'Total de modelos embutidos deve ser 41 (21 + 20)');
+
+    const formats = new Set(newTemplates.map((t) => t.format));
+    assert.ok(formats.has('story-9-16'), 'Deve incluir Story 9:16');
+    assert.ok(formats.has('feed-4-5'), 'Deve incluir Feed 4:5');
+    assert.ok(formats.has('post-1-1'), 'Deve incluir Post 1:1');
+
+    const demos = [
+      { assetId: 'demo_1', name: 'Demo 1', dataUrl: 'data:image/png;base64,QQ==' },
+      { assetId: 'demo_2', name: 'Demo 2', dataUrl: 'data:image/png;base64,Qg==' },
+      { assetId: 'demo_3', name: 'Demo 3', dataUrl: 'data:image/png;base64,Qw==' },
+      { assetId: 'demo_4', name: 'Demo 4', dataUrl: 'data:image/png;base64,RA==' },
+    ];
+    const brandNoLogo: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+      primaryFont: 'Playfair Display',
+      secondaryFont: 'Montserrat',
+    };
+    const brandWithLogo: BrandKit = { ...brandNoLogo, logoAssetId: 'logo_ph_real', logoName: 'PH.png' };
+
+    for (const tpl of newTemplates) {
+      const sNoLogo = buildTemplateStory(tpl.id, createDefaultStory(tpl.title), demos, brandNoLogo, {
+        includeBrandLogo: false,
+      });
+      const sWithLogo = buildTemplateStory(tpl.id, createDefaultStory(tpl.title), demos, brandWithLogo, {
+        includeBrandLogo: true,
+      });
+
+      assert.ok(sNoLogo.layers.length >= 4, `Modelo ${tpl.id} deve ter camadas editáveis`);
+      // Sem logo configurado -> espaço editável indicado
+      const texts = sNoLogo.layers
+        .filter((l) => l.type === 'sticker')
+        .map((l) => (l as any).text as string)
+        .join('\n');
+      assert.ok(texts.includes('SEU LOGO AQUI'), `Modelo ${tpl.id} sem logo deve indicar SEU LOGO AQUI`);
+      // Não deve inventar horários fictícios
+      assert.ok(!/\b(07h00|08h00|18h00|19h00)\b/i.test(texts), `Modelo ${tpl.id} não deve inventar horários`);
+
+      // Com logo configurado -> aplica asset real do logo
+      assert.ok(
+        sWithLogo.layers.some((l) => l.type === 'image' && l.assetId === 'logo_ph_real'),
+        `Modelo ${tpl.id} com logo deve incluir logo_ph_real`
+      );
+
+      // Nenhum asset externo http(s)
+      for (const l of sNoLogo.layers) {
+        if (l.type === 'image') {
+          assert.ok(!/^https?:\/\//i.test(l.assetId), `Modelo ${tpl.id} não pode depender de URL externa`);
+        }
+      }
+    }
+
+    // Antes e depois feed possui camada before-after com 2 fotos independentes
+    const baFeed = buildTemplateStory('ph2-antes-depois-feed', createDefaultStory('BA'), demos, brandNoLogo);
+    const baLayer = baFeed.layers.find((l) => l.type === 'before-after');
+    assert.ok(baLayer && baLayer.type === 'before-after' && baLayer.beforeAssetId !== baLayer.afterAssetId);
+  });
+
+  it('P9.2 — 12 filtros de academia (categoria Academia) possuem finalidade descrita e parâmetros naturais', () => {
+    const gymFilters = FILTER_PRESETS.filter((f) => f.category === 'Academia');
+    assert.equal(gymFilters.length, 12, 'Deve existir exatamente 12 presets na categoria Academia');
+    for (const f of gymFilters) {
+      assert.ok(f.description && f.description.length > 12, `Filtro ${f.id} deve ter descrição de finalidade`);
+      assert.ok(f.b >= 90 && f.b <= 115, `Brilho natural fora da faixa em ${f.id}`);
+      assert.ok(f.c >= 95 && f.c <= 130, `Contraste natural fora da faixa em ${f.id}`);
+    }
+    assert.ok(gymFilters.some((f) => f.id === 'gym-natural'));
+    assert.ok(gymFilters.some((f) => f.id === 'gym-luz-roxa'));
+    assert.ok(gymFilters.some((f) => f.id === 'gym-pb' && f.s === 0));
+    assert.ok(gymFilters.some((f) => f.id === 'gym-antes-depois'));
+  });
+
+  it('P9.3 — Favoritos/recentes da biblioteca e Estilos Favoritos da Marca persistem e restauram no backup sem quebrar backups antigos', () => {
+    const prevStorage = (globalThis as any).localStorage;
+    const mem = new Map<string, string>();
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),
+      setItem: (k: string, v: string) => mem.set(k, String(v)),
+      removeItem: (k: string) => mem.delete(k),
+      clear: () => mem.clear(),
+    };
+    try {
+      // 1. Preferências da biblioteca (favoritos + recentes + deduplicação)
+      saveLibraryPreferences({ favoriteTemplates: [], recentTemplates: [] });
+      const afterFav1 = toggleFavoriteTemplate('ph2-treino-dia-card');
+      assert.deepEqual(afterFav1.favoriteTemplates, ['ph2-treino-dia-card']);
+      const afterRec1 = recordRecentTemplate('ph2-podio-empate');
+      const afterRec2 = recordRecentTemplate('ph2-treino-dia-card');
+      assert.deepEqual(afterRec2.recentTemplates, ['ph2-treino-dia-card', 'ph2-podio-empate']);
+      assert.deepEqual(loadLibraryPreferences().favoriteTemplates, ['ph2-treino-dia-card']);
+      assert.deepEqual(afterRec1.recentTemplates, ['ph2-podio-empate']);
+
+      // 2. Backup completo inclui libraryPreferences e brand.savedStyles
+      const brandWithStyles: BrandKit = {
+        handle: '@phpersonalmg',
+        colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+        primaryFont: 'Oswald',
+        secondaryFont: 'Plus Jakarta Sans',
+        savedStyles: [
+          {
+            id: 'bstyle_1',
+            name: 'Título PH Destaque',
+            kind: 'text',
+            createdAt: 1700000000000,
+            style: {
+              sourceType: 'sticker',
+              opacity: 100,
+              blend: 'source-over',
+              shadowPreset: 'dir-right',
+              shadowBlur: 20,
+              shadowColor: '#090D18',
+              fontFamily: 'Oswald',
+              fontSize: 72,
+              color: '#FFFFFF',
+              outlineColor: '#090D18',
+              outlineWidth: 6,
+            },
+          },
+        ],
+      };
+      const story = createDefaultStory('Teste');
+      const proj: ProjectRecord = {
+        id: 'proj_upgrade_ph',
+        name: 'Projeto Upgrade PH',
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+        canvasFormat: 'story-9-16',
+        stories: [story],
+        currentStoryId: story.id,
+        brand: brandWithStyles,
+      };
+
+      const fullPayload = buildFullBackupExportPayload(
+        [proj],
+        [],
+        [],
+        brandWithStyles,
+        {},
+        [],
+        loadLibraryPreferences()
+      );
+      const val = validateBackupJson(JSON.stringify(fullPayload), { expectedKind: 'full-backup' });
+      assert.equal(val.valid, true, `Backup completo deve ser válido: ${val.errors.join('; ')}`);
+      assert.deepEqual(val.normalized!.libraryPreferences?.favoriteTemplates, ['ph2-treino-dia-card']);
+      assert.deepEqual(val.normalized!.libraryPreferences?.recentTemplates, [
+        'ph2-treino-dia-card',
+        'ph2-podio-empate',
+      ]);
+      assert.equal(val.normalized!.projects[0].brand.savedStyles?.[0]?.name, 'Título PH Destaque');
+      assert.equal(val.normalized!.projects[0].brand.savedStyles?.[0]?.style.shadowPreset, 'dir-right');
+
+      // Merge sem duplicação
+      const merged = mergeLibraryPreferences({
+        favoriteTemplates: ['ph2-treino-dia-card', 'ph2-mito-verdade'],
+        recentTemplates: ['ph2-resumo-pesquisa'],
+      });
+      assert.deepEqual(merged.favoriteTemplates, ['ph2-treino-dia-card', 'ph2-mito-verdade']);
+
+      // Backup legado sem libraryPreferences nem savedStyles continua 100% válido
+      const legacyPayload = buildFullBackupExportPayload(
+        [{ ...proj, brand: { ...brandWithStyles, savedStyles: undefined } }],
+        [],
+        [],
+        { ...brandWithStyles, savedStyles: undefined },
+        {}
+      );
+      const legacyVal = validateBackupJson(JSON.stringify(legacyPayload), { expectedKind: 'full-backup' });
+      assert.equal(legacyVal.valid, true);
+      assert.equal(legacyVal.normalized!.libraryPreferences, undefined);
+    } finally {
+      if (prevStorage === undefined) {
+        delete (globalThis as any).localStorage;
+      } else {
+        (globalThis as any).localStorage = prevStorage;
+      }
+    }
   });
 });
 

@@ -91,7 +91,11 @@ export type ShadowPreset =
   | 'hard'
   | 'bottom'
   | 'warm'
-  | 'glow';
+  | 'glow'
+  | 'dir-right'
+  | 'dir-left'
+  | 'dir-top'
+  | 'rim-light';
 
 export type ImageShape =
   | 'none'
@@ -469,7 +473,15 @@ export interface StoryEffectsConfig {
 
 export type BackgroundMode = 'solid' | 'gradient' | 'radial';
 
-export type BackgroundPattern = 'none' | 'grid' | 'dots' | 'stripes' | 'checker' | 'paper';
+export type BackgroundPattern =
+  | 'none'
+  | 'grid'
+  | 'dots'
+  | 'stripes'
+  | 'checker'
+  | 'paper'
+  | 'mesh'
+  | 'noise-fine';
 
 export interface StoryBackgroundConfig {
   mode: BackgroundMode;
@@ -539,6 +551,21 @@ export interface ProjectRecord {
   updatedAt: number;
 }
 
+export type SavedBrandStyleKind = 'text' | 'card' | 'frame' | 'shadow';
+
+export interface SavedBrandStyle {
+  id: string;
+  name: string;
+  kind: SavedBrandStyleKind;
+  style: CopiedLayerStyle;
+  createdAt: number;
+}
+
+export interface LibraryPreferences {
+  favoriteTemplates: string[];
+  recentTemplates: string[];
+}
+
 export interface BrandKit {
   handle: string;
   colors: [string, string, string, string, string];
@@ -546,6 +573,7 @@ export interface BrandKit {
   secondaryFont: string;
   logoAssetId?: string;
   logoName?: string;
+  savedStyles?: SavedBrandStyle[];
 }
 
 export interface CopiedLayerStyle {

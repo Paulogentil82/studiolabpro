@@ -259,7 +259,7 @@ async function waitForAppBoot(page) {
   );
 }
 
-describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)', { timeout: 360000 }, () => {
+describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)', { timeout: 420000 }, () => {
   let server;
   let baseUrl;
   let browser;
@@ -1223,8 +1223,8 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await libraryDialog.waitFor({ state: 'visible', timeout: 10000 });
 
       // Filter by PH Personal
-      await libraryDialog.getByRole('button', { name: /PH Personal \(6\)/ }).click();
-      await libraryDialog.locator('button[data-template-id="ph-treino-dia"]').click();
+      await libraryDialog.getByRole('button', { name: /^PH Personal \(\d+\)$/ }).click();
+      await libraryDialog.locator('[data-template-id="ph-treino-dia"]').click();
 
       // Safe confirmation banner if current story had content
       const confirmBanner = libraryDialog.locator('div[role="alertdialog"][aria-label="Confirmar aplicação de modelo"]');
@@ -1456,8 +1456,8 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await page.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Modelos' }).click();
       const libDialog = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await libDialog.waitFor({ state: 'visible', timeout: 10000 });
-      await libDialog.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
-      assert.equal(await libDialog.locator('button[data-template-id="ph-ranking-semanal"]').isVisible(), true);
+      await libDialog.getByRole('button', { name: /^PH Personal \(\d+\)$/ }).click();
+      assert.equal(await libDialog.locator('[data-template-id="ph-ranking-semanal"]').isVisible(), true);
       await libDialog.getByRole('button', { name: 'Editor', exact: true }).click();
       await libDialog.waitFor({ state: 'hidden', timeout: 10000 });
 
@@ -1523,9 +1523,13 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
       assert.match(await lib.innerText(), /Formato do projeto: Post Quadrado/);
-      const libCanvas = lib.locator('canvas').first();
-      assert.deepEqual(await libCanvas.evaluate(c => [c.width, c.height]), [216, 216]);
-      await lib.locator('button[data-template-id="ph-agenda-aberta"]').click();
+      const libPreviewImg = lib.locator('img[alt^="Prévia de "]').first();
+      await libPreviewImg.waitFor({ state: 'visible', timeout: 10000 });
+      assert.deepEqual(
+        await libPreviewImg.evaluate((img) => [img.naturalWidth, img.naturalHeight]),
+        [216, 216]
+      );
+      await lib.locator('[data-template-id="ph-agenda-aberta"]').click();
       const confirm = lib.getByRole('alertdialog');
       assert.equal(await confirm.isVisible(), true);
       await confirm.getByRole('button', { name: 'Cancelar' }).click();
@@ -1652,7 +1656,7 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible', timeout: 10000 });
       await lib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
-      await lib.locator('button[data-template-id="viagem-35mm"]').click();
+      await lib.locator('[data-template-id="viagem-35mm"]').click();
       await lib.getByRole('button', { name: /Criar nova página/ }).click();
       await lib.waitFor({ state: 'hidden', timeout: 10000 });
       await page.waitForTimeout(800);
@@ -1683,7 +1687,7 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       const mlib = mpage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await mlib.waitFor({ state: 'visible', timeout: 10000 });
       await mlib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
-      await mlib.locator('button[data-template-id="viagem-35mm"]').click();
+      await mlib.locator('[data-template-id="viagem-35mm"]').click();
       await mlib.getByRole('button', { name: /Criar nova página/ }).click();
       await mlib.waitFor({ state: 'hidden', timeout: 10000 });
       await mpage.waitForTimeout(800);
@@ -1718,7 +1722,7 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await waitForAppBoot(page);
 
       // 1. Open Marca tab in RightInspector and upload Brand Kit logo
-      await page.locator('aside').last().getByRole('button', { name: 'Marca' }).click();
+      await page.locator('aside').last().getByRole('button', { name: 'Marca', exact: true }).click();
       const logoInput = page.locator('label:has-text("Enviar Logo PNG") input[type="file"]');
       await logoInput.setInputFiles(logoPath);
       await page.waitForFunction(
@@ -1732,8 +1736,8 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
       assert.equal(await lib.getByRole('button', { name: /Aplicar logo da marca/ }).isVisible(), true);
-      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
-      await lib.locator('button[data-template-id="ph-agenda-aberta"]').click();
+      await lib.getByRole('button', { name: /^PH Personal \(\d+\)$/ }).click();
+      await lib.locator('[data-template-id="ph-agenda-aberta"]').click();
       const confirm = lib.getByRole('alertdialog');
       if (await confirm.isVisible({ timeout: 2000 }).catch(() => false)) {
         await confirm.getByRole('button', { name: 'Criar nova página' }).click();
@@ -1814,8 +1818,8 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
       const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
-      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
-      await lib.locator('button[data-template-id="ph-treino-dia"]').click();
+      await lib.getByRole('button', { name: /^PH Personal \(\d+\)$/ }).click();
+      await lib.locator('[data-template-id="ph-treino-dia"]').click();
       await lib.getByRole('button', { name: /Criar nova página/ }).click();
       await lib.waitFor({ state: 'hidden' });
       await page.waitForTimeout(800);
@@ -1848,8 +1852,8 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       // 2. Apply PH · Antes e Depois -> open QuickEditModal via floating "Editar" button -> swap Antes/Depois photos & label
       await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
       await lib.waitFor({ state: 'visible' });
-      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
-      await lib.locator('button[data-template-id="ph-antes-depois"]').click();
+      await lib.getByRole('button', { name: /^PH Personal \(\d+\)$/ }).click();
+      await lib.locator('[data-template-id="ph-antes-depois"]').click();
       await lib.getByRole('button', { name: /Criar nova página/ }).click();
       await lib.waitFor({ state: 'hidden' });
       await page.waitForTimeout(800);
@@ -1905,8 +1909,8 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
       await lib.getByLabel('Buscar modelo').fill('ranking');
-      assert.equal(await lib.locator('button[data-template-id="ph-ranking-semanal"]').isVisible(), true);
-      assert.equal(await lib.locator('button[data-template-id="ph-agenda-aberta"]').count(), 0);
+      assert.equal(await lib.locator('[data-template-id="ph-ranking-semanal"]').isVisible(), true);
+      assert.equal(await lib.locator('[data-template-id="ph-agenda-aberta"]').count(), 0);
       await lib.getByRole('button', { name: 'Editor', exact: true }).click();
       await lib.waitFor({ state: 'hidden' });
 
@@ -2005,8 +2009,8 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
       const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
-      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
-      await lib.locator('button[data-template-id="ph-treino-dia"]').click();
+      await lib.getByRole('button', { name: /^PH Personal \(\d+\)$/ }).click();
+      await lib.locator('[data-template-id="ph-treino-dia"]').click();
       await lib.getByRole('button', { name: /Criar nova página/ }).click();
       await lib.waitFor({ state: 'hidden' });
       await page.waitForTimeout(700);
@@ -2155,8 +2159,8 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Modelos' }).click();
       const lib = mpage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
-      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
-      await lib.locator('button[data-template-id="ph-antes-depois"]').click();
+      await lib.getByRole('button', { name: /^PH Personal \(\d+\)$/ }).click();
+      await lib.locator('[data-template-id="ph-antes-depois"]').click();
       await lib.getByRole('button', { name: /Criar nova página/ }).click();
       await lib.waitFor({ state: 'hidden' });
       await mpage.waitForTimeout(700);
@@ -2257,7 +2261,7 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
       await lib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
-      await lib.locator('button[data-template-id="mural-4"]').click();
+      await lib.locator('[data-template-id="mural-4"]').click();
       await lib.getByRole('button', { name: /Criar nova página/ }).click();
       await lib.waitFor({ state: 'hidden' });
       await page.waitForTimeout(700);
@@ -2427,7 +2431,7 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       const lib = mpage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
       await lib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
-      await lib.locator('button[data-template-id="mural-4"]').click();
+      await lib.locator('[data-template-id="mural-4"]').click();
       await lib.getByRole('button', { name: /Criar nova página/ }).click();
       await lib.waitFor({ state: 'hidden' });
       await mpage.waitForTimeout(700);
@@ -2507,7 +2511,7 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
       await lib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
-      await lib.locator('button[data-template-id="mural-4"]').click();
+      await lib.locator('[data-template-id="mural-4"]').click();
       await lib.getByRole('button', { name: /Criar nova página/ }).click();
       await lib.waitFor({ state: 'hidden' });
       await page.waitForTimeout(700);
@@ -2630,8 +2634,8 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
       const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
-      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
-      await lib.locator('button[data-template-id="ph-treino-dia"]').click();
+      await lib.getByRole('button', { name: /^PH Personal \(\d+\)$/ }).click();
+      await lib.locator('[data-template-id="ph-treino-dia"]').click();
       await lib.getByRole('button', { name: /Substituir página atual/ }).click();
       await lib.waitFor({ state: 'hidden' });
       await page.waitForTimeout(700);
@@ -2747,7 +2751,7 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       const lib = mpage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
       await lib.waitFor({ state: 'visible' });
       await lib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
-      await lib.locator('button[data-template-id="mural-4"]').click();
+      await lib.locator('[data-template-id="mural-4"]').click();
       await lib.getByRole('button', { name: /Criar nova página/ }).click();
       await lib.waitFor({ state: 'hidden' });
       await mpage.waitForTimeout(700);
@@ -2994,6 +2998,165 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       assert.equal(toggledImg.fitMode, 'cover', 'Botão 1-toque no celular deve alternar para Preencher');
     } finally {
       await ctxMobile.close();
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // B26 — Biblioteca Criativa: busca sem acento, filtro de formato,
+  //       favoritos e recentes persistentes após reload, prévia e
+  //       aplicação de novos modelos PH Personal preservando página anterior
+  // ------------------------------------------------------------------
+  it('B26 — Biblioteca Criativa: busca sem acento, filtro de formato, favoritos/recentes persistentes, prévia e novo modelo PH Personal', async () => {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+
+      // 1. Total coerente com 41 modelos embutidos
+      const allBtnText = await lib.getByRole('button', { name: /^Todos \(\d+\)$/ }).textContent();
+      assert.match(allBtnText || '', /Todos \(41\)/, `Esperado Todos (41), obtido: ${allBtnText}`);
+
+      // 2. Busca sem distinção de acento por finalidade ("podio" encontra "Pódio (Aceita Empates)")
+      const searchInput = lib.locator('input[aria-label="Buscar modelo"]');
+      await searchInput.fill('podio');
+      await page.waitForTimeout(250);
+      const podiumCard = lib.locator('[data-template-id="ph2-podio-empate"]');
+      await podiumCard.waitFor({ state: 'visible' });
+
+      // 3. Estado vazio claro quando não encontra nada
+      await searchInput.fill('termoinexistentexyz999');
+      await page.waitForTimeout(200);
+      await lib.getByText('Nenhum modelo encontrado', { exact: false }).waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: 'Mostrar todos os modelos' }).click();
+      await page.waitForTimeout(200);
+
+      // 4. Filtro por formato Post 1:1
+      await lib.getByRole('button', { name: 'Post 1:1', exact: true }).click();
+      await page.waitForTimeout(250);
+      await podiumCard.waitFor({ state: 'visible' });
+
+      // 5. Favoritar "Pódio (Aceita Empates)" e abrir prévia antes de aplicar
+      await lib.locator('button[aria-label="Favoritar Pódio (Aceita Empates)"]').click();
+      await page.waitForTimeout(200);
+      await lib.locator('button[aria-label="Pré-visualizar Pódio (Aceita Empates)"]').click();
+      const previewDialog = lib.locator('div[role="dialog"][aria-label="Prévia de Pódio (Aceita Empates)"]');
+      await previewDialog.waitFor({ state: 'visible' });
+      await previewDialog.getByRole('button', { name: 'Usar este modelo' }).click();
+
+      // Página inicial já tem conteúdo -> oferece proteção "Criar nova página"
+      const confirmBanner = lib.locator('div[role="alertdialog"][aria-label="Confirmar aplicação de modelo"]');
+      await confirmBanner.waitFor({ state: 'visible' });
+      await confirmBanner.getByRole('button', { name: 'Criar nova página' }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(1000);
+
+      // 6. Recarregar página e verificar persistência de Favoritos (1) e Recentes (1)
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      await lib.waitFor({ state: 'visible' });
+
+      const favTabText = await lib.getByRole('button', { name: /Favoritos \(\d+\)/ }).textContent();
+      assert.match(favTabText || '', /Favoritos \(1\)/, `Favorito deve persistir após reload: ${favTabText}`);
+      const recTabText = await lib.getByRole('button', { name: /Recentes \(\d+\)/ }).textContent();
+      assert.match(recTabText || '', /Recentes \(1\)/, `Recente deve persistir após reload: ${recTabText}`);
+
+      await lib.getByRole('button', { name: /Favoritos \(1\)/ }).click();
+      await lib.locator('[data-template-id="ph2-podio-empate"]').waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /Recentes \(1\)/ }).click();
+      await lib.locator('[data-template-id="ph2-podio-empate"]').waitFor({ state: 'visible' });
+    } finally {
+      await context.close();
+    }
+  });
+
+  // ------------------------------------------------------------------
+  // B27 — Filtros de Academia (12 presets + intensidade + finalidade),
+  //       Sombras Direcionais + Contorno de Leitura e Estilos Favoritos da Marca
+  // ------------------------------------------------------------------
+  it('B27 — Filtros de Academia (12 presets + intensidade + PNG), Sombras Direcionais/Contorno e Estilos Favoritos da Marca', async () => {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Abrir aba Filtros Pro -> categoria Academia -> confirmar 12 filtros + Original = 13 botões
+      await page.locator('aside nav').getByRole('button', { name: 'Filtros Pro' }).click();
+      await page.locator('aside').getByRole('button', { name: 'Academia', exact: true }).click();
+      await page.waitForTimeout(250);
+
+      // Selecionar "Preto e Branco" (gym-pb) e verificar descrição de finalidade exibida
+      await page.locator('aside').getByRole('button', { name: 'Preto e Branco', exact: true }).click();
+      await page.waitForTimeout(300);
+      await page.locator('aside').getByText('P&B limpo de treino', { exact: false }).waitFor({ state: 'visible' });
+
+      // Selecionar "Luz Roxa" e ajustar intensidade
+      await page.locator('aside').getByRole('button', { name: 'Luz Roxa', exact: true }).click();
+      await page.waitForTimeout(300);
+      await page.locator('aside').getByText('identidade visual da PH Personal', { exact: false }).waitFor({ state: 'visible' });
+
+      const intensitySlider = page.locator('aside input[type="range"]').first();
+      await intensitySlider.fill('75');
+      await intensitySlider.dispatchEvent('input');
+      await intensitySlider.dispatchEvent('change');
+      await page.waitForTimeout(900);
+
+      const afterFilter = await readAllRawIDBStores(page);
+      const activeStory = afterFilter.workspace[0].stories.find(
+        (s) => s.id === afterFilter.workspace[0].currentStoryId
+      );
+      assert.equal(activeStory.filter.preset, 'gym-luz-roxa');
+      assert.equal(activeStory.filter.intensity, 75);
+
+      // 2. Selecionar camada de texto na sidebar esquerda, aplicar sombra direcional + contorno escuro
+      const textLayerBtn = page.locator('aside').first().getByText('BOM DIA', { exact: false }).first();
+      if (await textLayerBtn.isVisible()) {
+        await textLayerBtn.click();
+      } else {
+        await page.locator('aside').first().locator('button').first().click();
+      }
+      await page.waitForTimeout(300);
+
+      await page.getByRole('button', { name: 'Dir. Direita', exact: true }).click();
+      await page.waitForTimeout(250);
+      const darkOutlineBtn = page.getByRole('button', { name: 'Escuro', exact: true }).first();
+      if (await darkOutlineBtn.isVisible()) {
+        await darkOutlineBtn.click();
+        await page.waitForTimeout(250);
+      }
+
+      // 3. Salvar estilo favorito no Kit de Marca
+      await page.locator('aside nav').getByRole('button', { name: 'Marca' }).click();
+      await page.waitForTimeout(250);
+      const styleInput = page.locator('input[aria-label="Nome do estilo favorito"]');
+      await styleInput.fill('Título PH Sombra Direita');
+      await styleInput.locator('..').getByRole('button', { name: 'Salvar', exact: true }).click();
+      await page.waitForTimeout(1000);
+
+      const afterStyle = await readAllRawIDBStores(page);
+      const savedStyles = afterStyle.workspace[0].brand.savedStyles || [];
+      assert.ok(
+        savedStyles.some((s) => s.name === 'Título PH Sombra Direita' && s.style.shadowPreset === 'dir-right'),
+        'Estilo favorito da marca com sombra direcional deve ser salvo no workspace'
+      );
+
+      // 4. Recarregar e confirmar persistência do filtro de academia e do estilo salvo
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+      const reloaded = await readAllRawIDBStores(page);
+      const relStory = reloaded.workspace[0].stories.find((s) => s.id === reloaded.workspace[0].currentStoryId);
+      assert.equal(relStory.filter.preset, 'gym-luz-roxa');
+      assert.ok(
+        (reloaded.workspace[0].brand.savedStyles || []).some((s) => s.name === 'Título PH Sombra Direita')
+      );
+    } finally {
+      await context.close();
     }
   });
 });

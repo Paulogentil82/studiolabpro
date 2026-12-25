@@ -466,6 +466,8 @@ const BG_PATTERNS: Array<{ id: BackgroundPattern; label: string }> = [
   { id: 'stripes', label: 'Listras' },
   { id: 'checker', label: 'Xadrez' },
   { id: 'paper', label: 'Papel' },
+  { id: 'mesh', label: 'Malha' },
+  { id: 'noise-fine', label: 'Textura Fina' },
 ];
 
 export const FotosGradesTab: React.FC = () => {
@@ -1673,6 +1675,7 @@ export const FotosGradesTab: React.FC = () => {
 // ==================== TAB 3: FILTROS PRO, GOBOS & GRANULADO 60FPS ====================
 const FILTER_CATEGORIES: Array<'Todos' | FilterCategory> = [
   'Todos',
+  'Academia',
   'Aesthetic',
   'Quentes',
   'Filme',
@@ -2075,6 +2078,32 @@ export const FiltrosTab: React.FC = () => {
               );
             })}
           </div>
+
+          {(() => {
+            const activeDef = FILTER_PRESETS.find((p) => p.id === f.preset);
+            if (!activeDef || activeDef.id === 'original') return null;
+            return (
+              <div className="p-2.5 rounded-xl bg-[#090D18] border border-white/10 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="block text-[11px] font-bold text-white truncate">
+                    {activeDef.name} · {f.intensity}%
+                  </span>
+                  {activeDef.description && (
+                    <span className="block text-[10.5px] text-slate-400 leading-snug mt-0.5">
+                      {activeDef.description}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFilter({ preset: 'original', intensity: 100 }, true)}
+                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-200 shrink-0 transition"
+                >
+                  Remover
+                </button>
+              </div>
+            );
+          })()}
 
           {/* One-Click Pro Recipes (Preset + Gobo + Grain Combo) */}
           <div className="border-t border-white/10 pt-3 space-y-2">
@@ -3446,6 +3475,7 @@ export const MarcaTab: React.FC = () => {
     brand,
     updateBrand,
     currentStory,
+    selectedLayer,
     canvasFormatSpec,
     updateCurrentStory,
     addStickerTextLayer,
@@ -3453,11 +3483,25 @@ export const MarcaTab: React.FC = () => {
     removeBrandLogo,
     insertBrandWatermark,
     applyBrandKitToCurrentStory,
+    saveSelectedLayerStyleToBrand,
+    applySavedBrandStyle,
+    deleteSavedBrandStyle,
     exportFullBackupJson,
     importFullBackupJson,
     extractPaletteFromCurrentStory,
     showToast,
   } = useStudio();
+
+  const [styleName, setStyleName] = useState('');
+  const [styleKind, setStyleKind] = useState<'text' | 'card' | 'frame' | 'shadow'>('text');
+
+  useEffect(() => {
+    if (!selectedLayer) return;
+    if (selectedLayer.type === 'sticker') setStyleKind('text');
+    else if (selectedLayer.type === 'image') setStyleKind('frame');
+    else if (selectedLayer.type === 'shape' || selectedLayer.type === 'widget') setStyleKind('card');
+    else setStyleKind('shadow');
+  }, [selectedLayer?.id, selectedLayer?.type]);
 
   const logoPreviewUrl = brand.logoAssetId ? assetStore.getDataUrl(brand.logoAssetId) : undefined;
 
@@ -3714,6 +3758,114 @@ export const MarcaTab: React.FC = () => {
             onPick={(hex) => updateCurrentStory((s) => ({ ...s, bg: hex }), true)}
           />
         </div>
+      </div>
+
+      {/* Saved Favorite Styles (Text, Card, Frame, Shadow) */}
+      <div className="p-3.5 rounded-xl bg-[#0B1020] border border-white/10 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-white flex items-center gap-1.5">
+            <Star className="w-3.5 h-3.5 text-amber-400" />
+            Estilos Favoritos da Marca ({(brand.savedStyles || []).length})
+          </span>
+          <span className="text-[10px] text-slate-400">Texto · Cartão · Moldura · Sombra</span>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveSelectedLayerStyleToBrand(styleName, styleKind);
+            setStyleName('');
+          }}
+          className="space-y-1.5"
+        >
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              value={styleName}
+              onChange={(e) => setStyleName(e.target.value)}
+              placeholder={
+                selectedLayer
+                  ? `Nome do estilo (${selectedLayer.name})...`
+                  : 'Selecione uma camada no canvas...'
+              }
+              aria-label="Nome do estilo favorito"
+              className="flex-1 bg-[#131A2E] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#845EF7]"
+            />
+            <button
+              type="submit"
+              disabled={!selectedLayer}
+              className="px-2.5 py-1.5 rounded-lg bg-[#845EF7]/25 hover:bg-[#845EF7]/40 disabled:opacity-40 border border-[#845EF7]/45 text-purple-100 font-bold shrink-0 transition"
+            >
+              Salvar
+            </button>
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            {(
+              [
+                { id: 'text', label: 'Texto' },
+                { id: 'card', label: 'Cartão' },
+                { id: 'frame', label: 'Moldura' },
+                { id: 'shadow', label: 'Sombra' },
+              ] as const
+            ).map((k) => (
+              <button
+                key={k.id}
+                type="button"
+                onClick={() => setStyleKind(k.id)}
+                className={`py-1 rounded-lg text-[10px] font-bold transition ${
+                  styleKind === k.id
+                    ? 'bg-[#845EF7] text-white'
+                    : 'bg-[#090D18] text-slate-400 hover:text-white border border-white/10'
+                }`}
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+        </form>
+
+        {(brand.savedStyles || []).length > 0 ? (
+          <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+            {(brand.savedStyles || []).map((st) => (
+              <div
+                key={st.id}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#090D18] border border-white/10"
+              >
+                <button
+                  type="button"
+                  onClick={() => applySavedBrandStyle(st.id)}
+                  className="flex-1 text-left min-w-0 group"
+                  title="Aplicar estilo na camada selecionada"
+                >
+                  <span className="block text-[11px] font-bold text-slate-100 group-hover:text-purple-200 truncate">
+                    {st.name}
+                  </span>
+                  <span className="block text-[9.5px] text-slate-400 uppercase tracking-wide">
+                    {st.kind === 'text'
+                      ? 'Texto'
+                      : st.kind === 'card'
+                      ? 'Cartão'
+                      : st.kind === 'frame'
+                      ? 'Moldura'
+                      : 'Sombra'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteSavedBrandStyle(st.id)}
+                  aria-label={`Excluir estilo ${st.name}`}
+                  className="p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 shrink-0"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-[10.5px] text-slate-400 leading-snug">
+            Selecione qualquer texto, cartão ou foto no editor e salve seu estilo para reaplicar em 1 clique.
+          </p>
+        )}
       </div>
 
       {/* Full Backup Export / Import */}
