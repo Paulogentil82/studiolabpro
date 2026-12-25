@@ -315,16 +315,16 @@ export async function loadAllTemplatesDB(): Promise<UserTemplate[]> {
   return items.sort((a, b) => b.createdAt - a.createdAt);
 }
 
-export async function saveProjectDB(project: ProjectRecord): Promise<void> {
+export async function saveProjectDB(project: ProjectRecord): Promise<boolean> {
   const ok = await putRecord(STORES.projects, project);
-  if (!ok) {
-    try {
-      const existing = await loadAllProjectsDB();
-      const merged = [project, ...existing.filter((p) => p.id !== project.id)];
-      localStorage.setItem('sl_v3_projects', JSON.stringify(merged));
-    } catch {
-      // ignore quota errors
-    }
+  if (ok) return true;
+  try {
+    const existing = await loadAllProjectsDB();
+    const merged = [project, ...existing.filter((p) => p.id !== project.id)];
+    localStorage.setItem('sl_v3_projects', JSON.stringify(merged));
+    return true;
+  } catch {
+    return false;
   }
 }
 

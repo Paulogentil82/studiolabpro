@@ -2136,20 +2136,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [updateLayer, showToast]
   );
 
-  const saveNow = useCallback(async () => {
-    await saveWorkspaceDB({
-      key: 'main',
-      activeProjectId: stateRef.current.activeProjectId,
-      canvasFormat: stateRef.current.canvasFormat,
-      audio: stateRef.current.projectAudio,
-      captionData: stateRef.current.captionData,
-      stories: stateRef.current.stories,
-      currentStoryId: stateRef.current.currentStoryId,
-      brand: stateRef.current.brand,
-      updatedAt: Date.now(),
-    });
-    showToast('Projeto salvo offline no IndexedDB');
-  }, [showToast]);
+
 
   const renderCleanOffscreen = useCallback(
     (story: StoryDoc, formatOverride?: CanvasFormatId): HTMLCanvasElement => {
@@ -2935,6 +2922,35 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setProjects((prev) => prev.map((p) => (p.id === curPid ? updated : p)));
   }, []);
 
+  const saveNow = useCallback(async () => {
+    setSaveStatus('saving');
+    try {
+      await flushActiveProjectSnapshot();
+      const ok = await saveWorkspaceDB({
+        key: 'main',
+        activeProjectId: stateRef.current.activeProjectId,
+        canvasFormat: stateRef.current.canvasFormat,
+        audio: stateRef.current.projectAudio,
+        captionData: stateRef.current.captionData,
+        stories: stateRef.current.stories,
+        currentStoryId: stateRef.current.currentStoryId,
+        brand: stateRef.current.brand,
+        updatedAt: Date.now(),
+      });
+      if (ok) {
+        setSaveStatus('saved');
+        showToast('Projeto salvo com sucesso no dispositivo');
+        window.setTimeout(() => setSaveStatus('idle'), 3000);
+      } else {
+        setSaveStatus('error');
+        showToast('Erro: Falha ao gravar dados no IndexedDB.');
+      }
+    } catch {
+      setSaveStatus('error');
+      showToast('Erro crítico ao salvar dados.');
+    }
+  }, [flushActiveProjectSnapshot, showToast]);
+
   const createNewProject = useCallback(
     async (customName?: string) => {
       await flushActiveProjectSnapshot();
@@ -2977,10 +2993,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const switchProject = useCallback(
-    (projectId: string) => {
+    async (projectId: string) => {
       const target = stateRef.current.projects.find((p) => p.id === projectId);
       if (!target || projectId === stateRef.current.activeProjectId) return;
-      flushActiveProjectSnapshot();
+      setSaveStatus('saving');
+      try {
+        await flushActiveProjectSnapshot();
+      } catch {
+        showToast('Aviso: Falha ao persistir alterações do projeto anterior.');
+      }
       stopAudioPreview();
       const restoredStories = target.stories?.length ? clone(target.stories) : [createDefaultStory('Story 1')];
       const restoredCurrentId = restoredStories.some((s) => s.id === target.currentStoryId)
@@ -3003,7 +3024,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       historyIdxRef.current = -1;
       pushSnapshot(restoredStories, restoredCurrentId, null);
       setAssetRevision((v) => v + 1);
-      showToast(`Projeto "${target.name}" aberto!`);
+      setSaveStatus('saved');
+      window.setTimeout(() => setSaveStatus('idle'), 2500);
+      showToast(`Projeto "${target.name}" aberto com sucesso!`);
     },
     [flushActiveProjectSnapshot, pushSnapshot, setSelectionIds, showToast]
   );
@@ -3072,10 +3095,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [pushSnapshot, setSelectionIds, showToast]
   );
 
-  const exportCurrentProjectJson = useCallback(() => {
-    flushActiveProjectSnapshot();
-    const curProj = projects.find((p) => p.id === activeProjectId) || {
-      id: activeProjectId || 'proj_current',
+  const exportCurrentProjectJson = useCallback(async () => {
+    setSaveStatus('saving');
+    await flushActiveProjectSnapshot();
+    const curProj = stateRef.current.projects.find((p) => p.id === stateRef.current.activeProjectId) || {
+      id: stateRef.current.activeProjectId || 'proj_current',
       name: activeProjectName || 'Projeto Atual',
       canvasFormat,
       audio: projectAudio,
@@ -3088,6 +3112,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
     const ids = collectAssetIdsFromStories(curProj.stories, [], [], curProj.brand, curProj.audio);
     if (curProj.brand?.logoAssetId) ids.push(curProj.brand.logoAssetId);
+
+    let missingCount = 0;
+    for (const id of ids) {
+      if (!assetStore.getDataUrl(id)) missingCount++;
+    }
+    if (missingCount > 0) {
+      showToast(`Aviso: ${missingCount} arquivo(s) de mídia referenciado(s) estão ausentes do cache local.`);
+    }
+
     const assetsMap = assetStore.exportAssetsMap(ids);
     const payload = {
       type: 'single-project',
@@ -3103,8 +3136,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     a.download = `projeto-${curProj.name.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}-${Date.now()}.json`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    setSaveStatus('saved');
+    window.setTimeout(() => setSaveStatus('idle'), 3000);
     showToast(`Projeto "${curProj.name}" exportado com sucesso!`);
-  }, [projects, activeProjectId, activeProjectName, canvasFormat, projectAudio, captionData, stories, currentStoryId, brand, showToast, flushActiveProjectSnapshot]);
+  }, [activeProjectName, canvasFormat, projectAudio, captionData, stories, currentStoryId, brand, showToast, flushActiveProjectSnapshot]);
 
   const importProjectJson = useCallback(async (file: File) => {
     try {
@@ -3112,22 +3147,27 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const data = JSON.parse(text);
       const proj = data.project || data;
       if (!proj || !Array.isArray(proj.stories) || proj.stories.length === 0) {
-        showToast('Arquivo de projeto inválido.');
+        showToast('Arquivo de projeto inválido ou corrompido.');
         return;
       }
       if (data.assets && typeof data.assets === 'object') {
         await assetStore.importAssetsMap(data.assets as Record<string, string>);
       }
       const now = Date.now();
-      const newProjId = `proj_${now}_${Math.random().toString(36).slice(2, 5)}`;
+      const existingIds = new Set(stateRef.current.projects.map((p) => p.id));
+      const newProjId = existingIds.has(proj.id) ? `proj_${now}_${Math.random().toString(36).slice(2, 5)}` : proj.id;
       const restoredProj: ProjectRecord = {
         ...proj,
         id: newProjId,
-        name: `${proj.name || 'Projeto'} (Importado)`,
+        name: existingIds.has(proj.id) ? `${proj.name || 'Projeto'} (Importado)` : proj.name,
         updatedAt: now,
       };
-      await saveProjectDB(restoredProj);
-      setProjects((prev) => [restoredProj, ...prev]);
+      const ok = await saveProjectDB(restoredProj);
+      if (!ok) {
+        showToast('Erro: Falha ao gravar projeto importado no banco de dados.');
+        return;
+      }
+      setProjects((prev) => [restoredProj, ...prev.filter((p) => p.id !== restoredProj.id)]);
       switchProject(restoredProj.id);
       showToast(`Projeto "${restoredProj.name}" importado com sucesso!`);
     } catch {
@@ -3135,10 +3175,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [switchProject, showToast]);
 
-  const exportFullBackupJson = useCallback(() => {
-    flushActiveProjectSnapshot();
+  const exportFullBackupJson = useCallback(async () => {
+    setSaveStatus('saving');
+    await flushActiveProjectSnapshot();
     const allAssetIds = new Set<string>();
-    projects.forEach((p) => {
+    stateRef.current.projects.forEach((p) => {
       const pIds = collectAssetIdsFromStories(p.stories, [], [], p.brand, p.audio);
       pIds.forEach((id) => allAssetIds.add(id));
       if (p.brand?.logoAssetId) allAssetIds.add(p.brand.logoAssetId);
@@ -3149,12 +3190,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const tIds = collectAssetIdsFromStories([t.storySnapshot], [], [], undefined, undefined);
       tIds.forEach((id) => allAssetIds.add(id));
     });
+
+    let missingCount = 0;
+    for (const id of allAssetIds) {
+      if (!assetStore.getDataUrl(id)) missingCount++;
+    }
+    if (missingCount > 0) {
+      showToast(`Aviso: ${missingCount} asset(s) no backup geral estão ausentes do cache.`);
+    }
+
     const assetsMap = assetStore.exportAssetsMap(Array.from(allAssetIds));
     const payload = {
       type: 'full-backup',
       version: '3.2',
       exportedAt: new Date().toISOString(),
-      projects,
+      projects: stateRef.current.projects,
       stickers,
       userTemplates,
       brand,
@@ -3167,8 +3217,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     a.download = `storylab-full-backup-${Date.now()}.json`;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-    showToast('Backup geral exportado com todos os projetos e assets!');
-  }, [projects, stickers, userTemplates, brand, showToast, flushActiveProjectSnapshot]);
+    setSaveStatus('saved');
+    window.setTimeout(() => setSaveStatus('idle'), 3000);
+    showToast('Backup geral exportado com sucesso!');
+  }, [stickers, userTemplates, brand, showToast, flushActiveProjectSnapshot]);
 
   const importFullBackupJson = useCallback(async (file: File) => {
     try {
@@ -3206,6 +3258,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const confirmRestoreFullBackup = useCallback(async () => {
     if (!pendingRestoreBackup) return;
+    setSaveStatus('saving');
     try {
       const data = pendingRestoreBackup.payload;
       if (data.assets && typeof data.assets === 'object') {
@@ -3213,11 +3266,20 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       const parsedProjects = Array.isArray(data.projects) ? data.projects : [data.project || data];
       if (parsedProjects.length > 0) {
-        for (const p of parsedProjects) {
-          await saveProjectDB(p);
+        const existingIds = new Set(stateRef.current.projects.map((p) => p.id));
+        const mergedProjects = parsedProjects.map((p: ProjectRecord) => {
+          if (existingIds.has(p.id)) {
+            return { ...p, id: `proj_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, name: `${p.name} (Restaurado)` };
+          }
+          return p;
+        });
+
+        for (const p of mergedProjects) {
+          const ok = await saveProjectDB(p);
+          if (!ok) throw new Error('db-write-fail');
         }
-        setProjects(parsedProjects);
-        const firstProj = parsedProjects[0];
+        setProjects(mergedProjects);
+        const firstProj = mergedProjects[0];
         setActiveProjectId(firstProj.id);
         setCanvasFormat(firstProj.canvasFormat || 'story-9-16');
         setProjectAudio(firstProj.audio ? clone(firstProj.audio) : null);
@@ -3235,10 +3297,13 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setUserTemplates(data.userTemplates);
       }
       setPendingRestoreBackup(null);
+      setSaveStatus('saved');
+      window.setTimeout(() => setSaveStatus('idle'), 3000);
       setAssetRevision((v) => v + 1);
-      showToast('Backup geral restaurado com sucesso!');
+      showToast('Backup geral restaurado com sucesso e dados preservados!');
     } catch {
-      showToast('Erro ao aplicar restauração do backup.');
+      setSaveStatus('error');
+      showToast('Erro crítico ao restaurar backup. Dados existentes preservados.');
       setPendingRestoreBackup(null);
     }
   }, [pendingRestoreBackup, showToast]);
