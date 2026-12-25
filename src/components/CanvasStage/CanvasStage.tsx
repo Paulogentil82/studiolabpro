@@ -1708,6 +1708,45 @@ export const CanvasStage: React.FC = () => {
               <>
                 <button
                   type="button"
+                  onClick={() => {
+                    const nextFit = selectedLayer.fitMode === 'contain' ? 'cover' : 'contain';
+                    updateLayer(
+                      selectedLayer.id,
+                      (l) =>
+                        l.type === 'image'
+                          ? {
+                              ...l,
+                              fitMode: nextFit,
+                              cropZoom: 1,
+                              cropX: 0,
+                              cropY: 0,
+                              letterboxMode: l.letterboxMode || 'blur',
+                            }
+                          : l,
+                      true
+                    );
+                    showToast(
+                      nextFit === 'contain'
+                        ? 'Modo Foto inteira ativado (sem cortar bordas).'
+                        : 'Modo Preencher ativado.'
+                    );
+                  }}
+                  className={`px-2.5 py-1 rounded-full font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0 border ${
+                    selectedLayer.fitMode === 'contain'
+                      ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-100'
+                      : 'bg-slate-800 hover:bg-slate-700 border-white/10 text-slate-100'
+                  }`}
+                  title={
+                    selectedLayer.fitMode === 'contain'
+                      ? 'Mostrando foto inteira — toque para alternar para Preencher'
+                      : 'Preenchendo moldura — toque para mostrar Foto inteira sem cortes'
+                  }
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  <span>{selectedLayer.fitMode === 'contain' ? 'Foto inteira' : 'Preencher'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setQuickEditLayerId(selectedLayer.id)}
                   className="px-2.5 py-1 rounded-full bg-[#845EF7]/25 hover:bg-[#845EF7] text-white font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0"
                   title="Ajustar posição e zoom da imagem dentro da moldura"

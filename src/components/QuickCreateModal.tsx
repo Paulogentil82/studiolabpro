@@ -57,6 +57,9 @@ export const QuickCreateModal: React.FC = () => {
   const [photoLabel, setPhotoLabel] = useState<string>('');
   const [afterPhotoAssetId, setAfterPhotoAssetId] = useState<string | undefined>(undefined);
   const [afterPhotoLabel, setAfterPhotoLabel] = useState<string>('');
+  const [photoFitMode, setPhotoFitMode] = useState<'cover' | 'contain'>('cover');
+  const [photoLetterboxMode, setPhotoLetterboxMode] = useState<'blur' | 'solid'>('blur');
+  const [photoLetterboxColor, setPhotoLetterboxColor] = useState<string>('#0F172A');
   const [rankingRows, setRankingRows] = useState<QuickCreateRankingRow[]>(() =>
     DEFAULT_QUICK_RANKING_ROWS.map((r) => ({ ...r }))
   );
@@ -89,6 +92,9 @@ export const QuickCreateModal: React.FC = () => {
           ? `Foto demo · ${demoPhotos[1].name}`
           : ''
       );
+      setPhotoFitMode('cover');
+      setPhotoLetterboxMode('blur');
+      setPhotoLetterboxColor('#0F172A');
       setRankingRows(DEFAULT_QUICK_RANKING_ROWS.map((r) => ({ ...r })));
       setHeadline(first.defaultHeadline);
       setSubtext(first.defaultSubtext);
@@ -105,6 +111,9 @@ export const QuickCreateModal: React.FC = () => {
       layoutId,
       photoAssetId,
       afterPhotoAssetId,
+      photoFitMode,
+      photoLetterboxMode,
+      photoLetterboxColor,
       rankingRows,
       headline,
       subtext,
@@ -118,6 +127,9 @@ export const QuickCreateModal: React.FC = () => {
       layoutId,
       photoAssetId,
       afterPhotoAssetId,
+      photoFitMode,
+      photoLetterboxMode,
+      photoLetterboxColor,
       rankingRows,
       headline,
       subtext,
@@ -383,6 +395,81 @@ export const QuickCreateModal: React.FC = () => {
                       </div>
                     )}
                   </>
+                )}
+
+                {(photoAssetId || layoutId === 'antes-depois') && (
+                  <div className="pt-2 border-t border-white/10 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-300">Ajuste da foto</span>
+                      <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Ajuste da foto na Criação Rápida">
+                        <button
+                          type="button"
+                          onClick={() => setPhotoFitMode('cover')}
+                          aria-pressed={photoFitMode === 'cover'}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                            photoFitMode === 'cover'
+                              ? 'bg-[#845EF7] text-white'
+                              : 'bg-[#090D18] border border-white/10 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          Preencher
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPhotoFitMode('contain')}
+                          aria-pressed={photoFitMode === 'contain'}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                            photoFitMode === 'contain'
+                              ? 'bg-[#845EF7] text-white'
+                              : 'bg-[#090D18] border border-white/10 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          Foto inteira
+                        </button>
+                      </div>
+                    </div>
+
+                    {photoFitMode === 'contain' && (
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] text-slate-400">
+                          Mostra a foto completa sem cortar bordas; escolha o fundo para áreas livres:
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setPhotoLetterboxMode('blur')}
+                            className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                              photoLetterboxMode === 'blur'
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            Fundo desfocado
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPhotoLetterboxMode('solid')}
+                            className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                              photoLetterboxMode === 'solid'
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            Cor sólida
+                          </button>
+                          {photoLetterboxMode === 'solid' && (
+                            <input
+                              type="color"
+                              value={photoLetterboxColor}
+                              aria-label="Cor de fundo na Criação Rápida"
+                              onChange={(e) => setPhotoLetterboxColor(e.target.value)}
+                              className="w-8 h-8 rounded-lg bg-transparent border border-white/25 cursor-pointer"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
               </section>
             )}

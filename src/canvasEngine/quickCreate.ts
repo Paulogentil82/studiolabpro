@@ -2,6 +2,8 @@ import {
   BeforeAfterLayer,
   BrandKit,
   ImageLayer,
+  PhotoFitMode,
+  PhotoLetterboxMode,
   ShapeLayer,
   StickerTextLayer,
   StoryDoc,
@@ -105,6 +107,9 @@ export interface QuickCreateConfig {
   layoutId: QuickCreateLayoutId;
   photoAssetId?: string;
   afterPhotoAssetId?: string;
+  photoFitMode?: PhotoFitMode;
+  photoLetterboxMode?: PhotoLetterboxMode;
+  photoLetterboxColor?: string;
   rankingRows?: QuickCreateRankingRow[];
   headline: string;
   subtext: string;
@@ -135,7 +140,7 @@ function mapQuickTextEffect(style: QuickCreateTextStyle): {
 
 /**
  * Deterministic, 100% manual Story builder for Quick Create mode.
- * Uses only existing StoryDoc layer types (image, shape, sticker) for full
+ * Uses only existing StoryDoc layer types (image, shape, sticker, before-after) for full
  * compatibility with undo/redo, persistence, and JSON backup/restore.
  */
 export function buildQuickCreateStory(
@@ -172,6 +177,13 @@ export function buildQuickCreateStory(
     locked: false,
     shape: 'none',
     radius: 0,
+    ...(config.photoFitMode === 'contain'
+      ? {
+          fitMode: 'contain' as const,
+          letterboxMode: config.photoLetterboxMode || 'blur',
+          letterboxColor: config.photoLetterboxColor || '#0F172A',
+        }
+      : {}),
     ...partial,
   });
 
@@ -549,6 +561,16 @@ export function buildQuickCreateStory(
       shadowBlur: 22,
       visible: true,
       locked: false,
+      ...(config.photoFitMode === 'contain'
+        ? {
+            beforeFitMode: 'contain' as const,
+            beforeLetterboxMode: config.photoLetterboxMode || 'blur',
+            beforeLetterboxColor: config.photoLetterboxColor || '#0F172A',
+            afterFitMode: 'contain' as const,
+            afterLetterboxMode: config.photoLetterboxMode || 'blur',
+            afterLetterboxColor: config.photoLetterboxColor || '#0F172A',
+          }
+        : {}),
     };
     layers.push(
       makeText({
@@ -744,6 +766,9 @@ export function buildQuickCreateStory(
         h: 92,
         shape: 'none',
         radius: 0,
+        fitMode: 'cover',
+        letterboxMode: undefined,
+        letterboxColor: undefined,
       })
     );
   }

@@ -164,6 +164,10 @@ export const QuickEditModal: React.FC = () => {
                 cropZoom={activeCell.zoom}
                 cropX={activeCell.offsetX}
                 cropY={activeCell.offsetY}
+                fitMode={activeCell.fitMode}
+                letterboxMode={activeCell.letterboxMode}
+                letterboxColor={activeCell.letterboxColor}
+                brandColors={brand.colors}
                 radius={layer.radius}
                 label={`Célula ${safeCellIdx + 1} de ${layer.cells.length}`}
                 onChange={(next, commit) =>
@@ -175,7 +179,15 @@ export const QuickEditModal: React.FC = () => {
                             ...l,
                             cells: l.cells.map((c, idx) =>
                               idx === safeCellIdx
-                                ? { ...c, zoom: next.cropZoom, offsetX: next.cropX, offsetY: next.cropY }
+                                ? {
+                                    ...c,
+                                    zoom: next.cropZoom,
+                                    offsetX: next.cropX,
+                                    offsetY: next.cropY,
+                                    fitMode: next.fitMode,
+                                    letterboxMode: next.letterboxMode,
+                                    letterboxColor: next.letterboxColor,
+                                  }
                                 : c
                             ),
                           }
@@ -283,6 +295,10 @@ export const QuickEditModal: React.FC = () => {
                   cropZoom={layer.beforeCropZoom}
                   cropX={layer.beforeCropX}
                   cropY={layer.beforeCropY}
+                  fitMode={layer.beforeFitMode}
+                  letterboxMode={layer.beforeLetterboxMode}
+                  letterboxColor={layer.beforeLetterboxColor}
+                  brandColors={brand.colors}
                   radius={layer.radius}
                   onChange={(next, commit) =>
                     updateLayer(
@@ -294,6 +310,9 @@ export const QuickEditModal: React.FC = () => {
                               beforeCropZoom: next.cropZoom,
                               beforeCropX: next.cropX,
                               beforeCropY: next.cropY,
+                              beforeFitMode: next.fitMode,
+                              beforeLetterboxMode: next.letterboxMode,
+                              beforeLetterboxColor: next.letterboxColor,
                             }
                           : l,
                       Boolean(commit)
@@ -309,6 +328,10 @@ export const QuickEditModal: React.FC = () => {
                   cropZoom={layer.afterCropZoom}
                   cropX={layer.afterCropX}
                   cropY={layer.afterCropY}
+                  fitMode={layer.afterFitMode}
+                  letterboxMode={layer.afterLetterboxMode}
+                  letterboxColor={layer.afterLetterboxColor}
+                  brandColors={brand.colors}
                   radius={layer.radius}
                   onChange={(next, commit) =>
                     updateLayer(
@@ -320,6 +343,9 @@ export const QuickEditModal: React.FC = () => {
                               afterCropZoom: next.cropZoom,
                               afterCropX: next.cropX,
                               afterCropY: next.cropY,
+                              afterFitMode: next.fitMode,
+                              afterLetterboxMode: next.letterboxMode,
+                              afterLetterboxColor: next.letterboxColor,
                             }
                           : l,
                       Boolean(commit)
@@ -410,6 +436,10 @@ export const QuickEditModal: React.FC = () => {
               cropZoom={layer.cropZoom}
               cropX={layer.cropX}
               cropY={layer.cropY}
+              fitMode={layer.fitMode}
+              letterboxMode={layer.letterboxMode}
+              letterboxColor={layer.letterboxColor}
+              brandColors={brand.colors}
               flipX={layer.flipX}
               flipY={layer.flipY}
               radius={layer.radius}
@@ -418,7 +448,15 @@ export const QuickEditModal: React.FC = () => {
                   layer.id,
                   (l) =>
                     l.type === 'image'
-                      ? { ...l, cropZoom: next.cropZoom, cropX: next.cropX, cropY: next.cropY }
+                      ? {
+                          ...l,
+                          cropZoom: next.cropZoom,
+                          cropX: next.cropX,
+                          cropY: next.cropY,
+                          fitMode: next.fitMode,
+                          letterboxMode: next.letterboxMode,
+                          letterboxColor: next.letterboxColor,
+                        }
                       : l,
                   Boolean(commit)
                 )

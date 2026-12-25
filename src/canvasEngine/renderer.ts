@@ -1,5 +1,11 @@
 import { assetStore } from '../storage/indexedDB';
-import { computeCoverDrawRect } from './imageFraming';
+import {
+  computeCoverDrawRect,
+  computePhotoDrawRect,
+  sanitizeFitMode,
+  sanitizeLetterboxColor,
+  sanitizeLetterboxMode,
+} from './imageFraming';
 import {
   applyDuotoneToContext,
   buildQrPayload,
@@ -872,7 +878,8 @@ function drawImageLayer(
       }
     }
 
-    const rect = computeCoverDrawRect(
+    const fitMode = sanitizeFitMode(layer.fitMode);
+    const rect = computePhotoDrawRect(
       w,
       h,
       img.naturalWidth,
@@ -881,6 +888,7 @@ function drawImageLayer(
       layer.cropX,
       layer.cropY,
       {
+        fitMode,
         flipX: Boolean(layer.flipX),
         flipY: Boolean(layer.flipY),
         extraZoomMultiplier: kbZoomMult,
@@ -888,6 +896,30 @@ function drawImageLayer(
         extraOffsetY: kbOffsetY,
       }
     );
+
+    if (fitMode === 'contain' && rect.hasFreeSpace) {
+      const lbMode = sanitizeLetterboxMode(layer.letterboxMode);
+      if (lbMode === 'solid') {
+        ctx.fillStyle = sanitizeLetterboxColor(layer.letterboxColor);
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+      } else {
+        const bgRect = computeCoverDrawRect(w, h, img.naturalWidth, img.naturalHeight, 1, 0, 0, {
+          flipX: Boolean(layer.flipX),
+          flipY: Boolean(layer.flipY),
+          extraZoomMultiplier: 1.12,
+        });
+        ctx.save();
+        if (layer.flipX || layer.flipY) {
+          ctx.scale(layer.flipX ? -1 : 1, layer.flipY ? -1 : 1);
+        }
+        ctx.filter = 'blur(26px) brightness(0.72)';
+        ctx.drawImage(img, bgRect.drawX, bgRect.drawY, bgRect.drawW, bgRect.drawH);
+        ctx.filter = 'none';
+        ctx.restore();
+        ctx.fillStyle = 'rgba(9, 13, 24, 0.22)';
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+      }
+    }
 
     ctx.save();
     if (layer.flipX || layer.flipY) {
@@ -988,11 +1020,34 @@ function drawBeforeAfterLayer(
     cropZoom: number | undefined,
     cropX: number | undefined,
     cropY: number | undefined,
+    fitModeRaw: BeforeAfterLayer['beforeFitMode'],
+    letterboxModeRaw: BeforeAfterLayer['beforeLetterboxMode'],
+    letterboxColorRaw: BeforeAfterLayer['beforeLetterboxColor'],
     fallbackBg: string,
     fallbackText: string
   ) => {
     if (img && img.complete && img.naturalWidth > 0) {
-      const rect = computeCoverDrawRect(w, h, img.naturalWidth, img.naturalHeight, cropZoom, cropX, cropY);
+      const fitMode = sanitizeFitMode(fitModeRaw);
+      const rect = computePhotoDrawRect(w, h, img.naturalWidth, img.naturalHeight, cropZoom, cropX, cropY, {
+        fitMode,
+      });
+      if (fitMode === 'contain' && rect.hasFreeSpace) {
+        if (sanitizeLetterboxMode(letterboxModeRaw) === 'solid') {
+          ctx.fillStyle = sanitizeLetterboxColor(letterboxColorRaw);
+          ctx.fillRect(-w / 2, -h / 2, w, h);
+        } else {
+          const bgRect = computeCoverDrawRect(w, h, img.naturalWidth, img.naturalHeight, 1, 0, 0, {
+            extraZoomMultiplier: 1.12,
+          });
+          ctx.save();
+          ctx.filter = 'blur(26px) brightness(0.72)';
+          ctx.drawImage(img, bgRect.drawX, bgRect.drawY, bgRect.drawW, bgRect.drawH);
+          ctx.filter = 'none';
+          ctx.restore();
+          ctx.fillStyle = 'rgba(9, 13, 24, 0.22)';
+          ctx.fillRect(-w / 2, -h / 2, w, h);
+        }
+      }
       drawFilteredImageIntoRect(ctx, img, rect.drawX, rect.drawY, rect.drawW, rect.drawH, story, bypassFilters);
     } else {
       ctx.fillStyle = fallbackBg;
@@ -1015,6 +1070,9 @@ function drawBeforeAfterLayer(
     layer.afterCropZoom,
     layer.afterCropX,
     layer.afterCropY,
+    layer.afterFitMode,
+    layer.afterLetterboxMode,
+    layer.afterLetterboxColor,
     '#1E293B',
     'FOTO DEPOIS'
   );
@@ -1035,6 +1093,9 @@ function drawBeforeAfterLayer(
     layer.beforeCropZoom,
     layer.beforeCropX,
     layer.beforeCropY,
+    layer.beforeFitMode,
+    layer.beforeLetterboxMode,
+    layer.beforeLetterboxColor,
     '#0F172A',
     'FOTO ANTES'
   );
@@ -1147,17 +1208,36 @@ function drawGridLayer(
 
     const img = cell ? assetStore.getImage(cell.assetId) : null;
     if (img && img.complete && img.naturalWidth > 0) {
-      const cover = computeCoverDrawRect(
+      const fitMode = sanitizeFitMode(cell?.fitMode);
+      const cover = computePhotoDrawRect(
         rect.w,
         rect.h,
         img.naturalWidth,
         img.naturalHeight,
         cell?.zoom,
         cell?.offsetX,
-        cell?.offsetY
+        cell?.offsetY,
+        { fitMode }
       );
       const cx = rect.x + rect.w / 2;
       const cy = rect.y + rect.h / 2;
+      if (fitMode === 'contain' && cover.hasFreeSpace) {
+        if (sanitizeLetterboxMode(cell?.letterboxMode) === 'solid') {
+          ctx.fillStyle = sanitizeLetterboxColor(cell?.letterboxColor);
+          ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+        } else {
+          const bgRect = computeCoverDrawRect(rect.w, rect.h, img.naturalWidth, img.naturalHeight, 1, 0, 0, {
+            extraZoomMultiplier: 1.12,
+          });
+          ctx.save();
+          ctx.filter = 'blur(22px) brightness(0.72)';
+          ctx.drawImage(img, cx + bgRect.drawX, cy + bgRect.drawY, bgRect.drawW, bgRect.drawH);
+          ctx.filter = 'none';
+          ctx.restore();
+          ctx.fillStyle = 'rgba(9, 13, 24, 0.22)';
+          ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+        }
+      }
       drawFilteredImageIntoRect(
         ctx,
         img,

@@ -32,7 +32,11 @@ import {
 import {
   applyFramingDragDelta,
   computeCoverDrawRect,
+  computePhotoDrawRect,
   sanitizeCropValues,
+  sanitizeFitMode,
+  sanitizeLetterboxColor,
+  sanitizeLetterboxMode,
 } from '../../canvasEngine/imageFraming';
 import {
   BrandKit,
@@ -2246,7 +2250,92 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       }
     }
   });
+
+  it('P8.1 — Foto inteira (contain) preserva bordas e proporção sem distorcer (horizontal em 9:16 e vertical em 1:1)', () => {
+    // 1. Sanitização segura para valores ausentes/inválidos
+    assert.equal(sanitizeFitMode(undefined), 'cover');
+    assert.equal(sanitizeFitMode('invalid' as any), 'cover');
+    assert.equal(sanitizeFitMode('contain'), 'contain');
+    assert.equal(sanitizeLetterboxMode(undefined), 'blur');
+    assert.equal(sanitizeLetterboxMode('solid'), 'solid');
+    assert.equal(sanitizeLetterboxColor(''), '#0F172A');
+    assert.equal(sanitizeLetterboxColor('#123456'), '#123456');
+
+    // 2. Foto horizontal (1600×900) em Story vertical (1080×1920)
+    const horizInStory = computePhotoDrawRect(1080, 1920, 1600, 900, 1, 0, 0, { fitMode: 'contain' });
+    assert.equal(horizInStory.fitMode, 'contain');
+    assert.equal(horizInStory.hasFreeSpace, true);
+    assert.ok(Math.abs(horizInStory.drawW - 1080) < 0.01, 'Foto horizontal inteira deve ocupar toda a largura sem cortar bordas');
+    assert.ok(Math.abs(horizInStory.drawH - 607.5) < 0.01, 'Proporção 16:9 deve ser mantida intacta');
+
+    // 3. Foto vertical (900×1600) em post quadrado (1080×1080)
+    const vertInSquare = computePhotoDrawRect(1080, 1080, 900, 1600, 1, 0, 0, { fitMode: 'contain' });
+    assert.equal(vertInSquare.hasFreeSpace, true);
+    assert.ok(Math.abs(vertInSquare.drawH - 1080) < 0.01, 'Foto vertical inteira deve ocupar toda a altura sem cortar bordas');
+    assert.ok(Math.abs(vertInSquare.drawW - 607.5) < 0.01, 'Proporção 9:16 deve ser mantida intacta');
+
+    // 4. Proporções extremas em contain sempre cabem dentro da moldura no zoom=1
+    const pano = computePhotoDrawRect(1080, 1920, 4000, 200, 1, 0, 0, { fitMode: 'contain' });
+    assert.ok(pano.drawW <= 1080.01 && pano.drawH <= 1920.01);
+    assert.equal(pano.hasFreeSpace, true);
+  });
+
+  it('P8.2 — Backup/restauração preservam fitMode e fundo (Foto, Antes & Depois, Grade e Criação Rápida) sem alterar projetos legados', () => {
+    const brand = {
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'] as [string, string, string, string, string],
+      primaryFont: 'Playfair Display',
+      secondaryFont: 'Montserrat',
+      handle: '@phpersonalmg',
+    };
+
+    const qcStory = buildQuickCreateStory(
+      {
+        layoutId: 'foto-titulo',
+        photoAssetId: 'photo_horiz',
+        photoFitMode: 'contain',
+        photoLetterboxMode: 'solid',
+        photoLetterboxColor: '#1E293B',
+        headline: 'FOTO INTEIRA',
+        subtext: 'Sem cortes laterais',
+        accentColor: '#10B981',
+        textColor: '#FFFFFF',
+        fontFamily: 'Oswald',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+      },
+      brand
+    );
+
+    const imgLayer = qcStory.layers.find((l) => l.type === 'image');
+    assert.ok(imgLayer && imgLayer.type === 'image');
+    assert.equal(imgLayer.fitMode, 'contain');
+    assert.equal(imgLayer.letterboxMode, 'solid');
+    assert.equal(imgLayer.letterboxColor, '#1E293B');
+
+    const proj: ProjectRecord = {
+      id: 'proj_fit_mode',
+      name: 'Foto Inteira Teste',
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      canvasFormat: 'story-9-16',
+      stories: [qcStory],
+      currentStoryId: qcStory.id,
+      brand,
+    };
+
+    const payload = buildSingleProjectExportPayload(proj, {
+      photo_horiz: 'data:image/png;base64,QQ==',
+    });
+    const val = validateBackupJson(JSON.stringify(payload), { expectedKind: 'single-project' });
+    assert.equal(val.valid, true, `Backup com fitMode/letterbox deve ser válido: ${val.errors.join('; ')}`);
+    const restoredImg = val.normalized!.projects[0].stories[0].layers.find((l) => l.type === 'image');
+    assert.ok(restoredImg && restoredImg.type === 'image');
+    assert.equal(restoredImg.fitMode, 'contain');
+    assert.equal(restoredImg.letterboxMode, 'solid');
+    assert.equal(restoredImg.letterboxColor, '#1E293B');
+  });
 });
+
 
 
 

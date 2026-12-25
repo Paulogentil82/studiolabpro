@@ -1023,6 +1023,105 @@ export const FotosGradesTab: React.FC = () => {
                   Centralizar
                 </button>
               </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayer(
+                      selectedLayer.id,
+                      (l) => (l.type === 'image' ? { ...l, fitMode: 'cover', cropZoom: 1, cropX: 0, cropY: 0 } : l),
+                      true
+                    )
+                  }
+                  className={`py-1.5 rounded-lg text-[11px] font-bold transition ${
+                    (selectedLayer.fitMode || 'cover') === 'cover'
+                      ? 'bg-[#845EF7] text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Preencher
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateLayer(
+                      selectedLayer.id,
+                      (l) =>
+                        l.type === 'image'
+                          ? {
+                              ...l,
+                              fitMode: 'contain',
+                              letterboxMode: l.letterboxMode || 'blur',
+                              cropZoom: 1,
+                              cropX: 0,
+                              cropY: 0,
+                            }
+                          : l,
+                      true
+                    )
+                  }
+                  className={`py-1.5 rounded-lg text-[11px] font-bold transition ${
+                    selectedLayer.fitMode === 'contain'
+                      ? 'bg-[#845EF7] text-white'
+                      : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  Foto inteira
+                </button>
+              </div>
+              {selectedLayer.fitMode === 'contain' && (
+                <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                  <div className="grid grid-cols-2 gap-1 flex-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateLayer(
+                          selectedLayer.id,
+                          (l) => (l.type === 'image' ? { ...l, letterboxMode: 'blur' } : l),
+                          true
+                        )
+                      }
+                      className={`py-1 rounded-lg text-[10.5px] font-semibold transition ${
+                        (selectedLayer.letterboxMode || 'blur') === 'blur'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      Desfocado
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateLayer(
+                          selectedLayer.id,
+                          (l) => (l.type === 'image' ? { ...l, letterboxMode: 'solid' } : l),
+                          true
+                        )
+                      }
+                      className={`py-1 rounded-lg text-[10.5px] font-semibold transition ${
+                        selectedLayer.letterboxMode === 'solid'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      Cor sólida
+                    </button>
+                  </div>
+                  {selectedLayer.letterboxMode === 'solid' && (
+                    <input
+                      type="color"
+                      value={selectedLayer.letterboxColor || '#0F172A'}
+                      onChange={(e) =>
+                        updateLayer(selectedLayer.id, (l) =>
+                          l.type === 'image' ? { ...l, letterboxColor: e.target.value } : l
+                        )
+                      }
+                      onBlur={commitHistory}
+                      className="w-7 h-7 rounded bg-transparent border border-white/20 cursor-pointer shrink-0"
+                    />
+                  )}
+                </div>
+              )}
               <div>
                 <div className="flex justify-between text-slate-400 mb-0.5 text-[11px]">
                   <span>Zoom na Moldura</span>

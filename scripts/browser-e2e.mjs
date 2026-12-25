@@ -259,7 +259,7 @@ async function waitForAppBoot(page) {
   );
 }
 
-describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)', { timeout: 300000 }, () => {
+describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)', { timeout: 360000 }, () => {
   let server;
   let baseUrl;
   let browser;
@@ -2788,7 +2788,216 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await ctxMobile.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B24 — Horizontal photo in vertical Story: Preencher vs Foto inteira, borders preserved, solid & blur backdrop, PNG match, reload & undo
+  // -------------------------------------------------------------------------
+  it('B24 — Foto horizontal em Story vertical: alternar Preencher/Foto inteira preserva bordas, aplica fundo sólido/desfocado no PNG, salva e desfaz', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-fitmode-'));
+    tmpDirs.push(tmpDir);
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      // 600x300 horizontal diagnostic photo: 60px bright GREEN stripes on left/right edges, pure BLUE center
+      const horizBase64 = await page.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 600;
+        c.height = 300;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#0000FF';
+        ctx.fillRect(0, 0, 600, 300);
+        ctx.fillStyle = '#00FF00';
+        ctx.fillRect(0, 0, 60, 300);
+        ctx.fillRect(540, 0, 60, 300);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const horizPath = path.join(tmpDir, 'horiz-600x300.png');
+      fs.writeFileSync(horizPath, Buffer.from(horizBase64, 'base64'));
+
+      // Start from Quick Create -> Foto com título with horizontal photo in Foto inteira + Cor sólida (#090D18)
+      await page.locator('button[title="Criar Story no Modo Rápido"]').click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.locator('input[aria-label="Escolher foto do dispositivo"]').setInputFiles(horizPath);
+      await page.waitForTimeout(500);
+      await qc.getByRole('button', { name: 'Foto inteira', exact: true }).click();
+      await qc.getByRole('button', { name: 'Cor sólida', exact: true }).click();
+      await qc.getByLabel('Frase principal do Story').fill('Foto Horizontal Completa');
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      // Export PNG HD in Foto inteira + Cor sólida -> verify left/right GREEN borders are preserved & top letterbox is dark solid!
+      const [dlSolid] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: /Exportar HD/ }).click(),
+      ]);
+      const solidPngPath = path.join(tmpDir, `solid-${dlSolid.suggestedFilename()}`);
+      await dlSolid.saveAs(solidPngPath);
+      const solidPixels = await page.evaluate(async (src) => {
+        const img = new Image();
+        await new Promise((res, rej) => {
+          img.onload = res;
+          img.onerror = rej;
+          img.src = src;
+        });
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const sample = (x, y) => {
+          const d = ctx.getImageData(x, y, 1, 1).data;
+          return { r: d[0], g: d[1], b: d[2] };
+        };
+        return {
+          leftEdge: sample(30, 960),
+          rightEdge: sample(1050, 960),
+          center: sample(540, 960),
+          topLetterbox: sample(540, 140),
+        };
+      }, `data:image/png;base64,${fs.readFileSync(solidPngPath).toString('base64')}`);
+
+      assert.ok(solidPixels.leftEdge.g > 160 && solidPixels.leftEdge.g > solidPixels.leftEdge.b + 60, `Borda esquerda verde deve estar preservada em Foto inteira (${JSON.stringify(solidPixels.leftEdge)})`);
+      assert.ok(solidPixels.rightEdge.g > 160 && solidPixels.rightEdge.g > solidPixels.rightEdge.b + 60, `Borda direita verde deve estar preservada em Foto inteira (${JSON.stringify(solidPixels.rightEdge)})`);
+      assert.ok(solidPixels.center.b > 160, `Centro azul deve estar nítido (${JSON.stringify(solidPixels.center)})`);
+      assert.ok(solidPixels.topLetterbox.b < 70 && solidPixels.topLetterbox.r < 40, `Área livre superior deve usar cor sólida escura (${JSON.stringify(solidPixels.topLetterbox)})`);
+
+      // Switch to Fundo desfocado inside Ajustar enquadramento modal -> verify top letterbox now gets blurred blue from photo
+      await page.locator('aside').first().getByText('Foto Principal', { exact: false }).first().click();
+      await page.getByRole('button', { name: 'Ajustar enquadramento' }).click();
+      const qm = page.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+      await qm.getByRole('button', { name: 'Desfocado', exact: true }).click();
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      const [dlBlur] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: /Exportar HD/ }).click(),
+      ]);
+      const blurPngPath = path.join(tmpDir, `blur-${dlBlur.suggestedFilename()}`);
+      await dlBlur.saveAs(blurPngPath);
+      const blurTop = await page.evaluate(async (src) => {
+        const img = new Image();
+        await new Promise((res, rej) => {
+          img.onload = res;
+          img.onerror = rej;
+          img.src = src;
+        });
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const d = ctx.getImageData(540, 140, 1, 1).data;
+        return { r: d[0], g: d[1], b: d[2] };
+      }, `data:image/png;base64,${fs.readFileSync(blurPngPath).toString('base64')}`);
+      assert.ok(blurTop.b > 80, `Área livre superior com fundo desfocado deve refletir o azul desfocado da própria foto (${JSON.stringify(blurTop)})`);
+
+      // Reload -> verify fitMode='contain' & letterboxMode='blur' persisted in IndexedDB
+      await page.reload({ waitUntil: 'load' });
+      await waitForAppBoot(page);
+      await page.waitForTimeout(500);
+      const reloaded = await readAllRawIDBStores(page);
+      const active = reloaded.workspace[0].stories.find((s) => s.id === reloaded.workspace[0].currentStoryId);
+      const imgLayer = active.layers.find((l) => l.type === 'image');
+      assert.equal(imgLayer.fitMode, 'contain');
+      assert.equal(imgLayer.letterboxMode, 'blur');
+
+      // Toggle 1-tap floating button back to Preencher -> Ctrl+Z Undo restores Foto inteira
+      await page.locator('aside').first().getByText('Foto Principal', { exact: false }).first().click();
+      await page.getByRole('button', { name: 'Foto inteira', exact: true }).click();
+      await page.waitForTimeout(1000);
+      const coverStores = await readAllRawIDBStores(page);
+      const coverImg = coverStores.workspace[0].stories
+        .find((s) => s.id === coverStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === imgLayer.id);
+      assert.equal(coverImg.fitMode, 'cover');
+
+      await page.keyboard.press('Control+z');
+      await page.waitForTimeout(1000);
+      const undoneStores = await readAllRawIDBStores(page);
+      const undoneImg = undoneStores.workspace[0].stories
+        .find((s) => s.id === undoneStores.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === imgLayer.id);
+      assert.equal(undoneImg.fitMode, 'contain', 'Desfazer deve restaurar modo Foto inteira');
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B25 — Mobile (390×844): Vertical photo in Square 1:1 post + Quick Create Foto inteira
+  // -------------------------------------------------------------------------
+  it('B25 — Celular (390×844): alternar Preencher/Foto inteira na Criação Rápida e em post quadrado 1:1', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-mobile-fit-'));
+    tmpDirs.push(tmpDir);
+
+    const ctxMobile = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const mpage = await ctxMobile.newPage();
+    try {
+      await mpage.goto(baseUrl, { waitUntil: 'load' });
+      await mpage.waitForSelector('header', { timeout: 15000 });
+      await mpage.waitForSelector('canvas', { timeout: 15000 });
+      await mpage.waitForTimeout(600);
+
+      // Vertical 300x600 photo
+      const vertBase64 = await mpage.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 300;
+        c.height = 600;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#0000FF';
+        ctx.fillRect(0, 0, 300, 600);
+        ctx.fillStyle = '#00FF00';
+        ctx.fillRect(0, 0, 300, 60);
+        ctx.fillRect(0, 540, 300, 60);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const vertPath = path.join(tmpDir, 'vert-300x600.png');
+      fs.writeFileSync(vertPath, Buffer.from(vertBase64, 'base64'));
+
+      // Open Quick Create on mobile -> choose vertical photo -> Foto inteira -> Abrir no Editor Completo
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Rápido' }).click();
+      const qc = mpage.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.locator('input[aria-label="Escolher foto do dispositivo"]').setInputFiles(vertPath);
+      await mpage.waitForTimeout(500);
+      await qc.getByRole('button', { name: 'Foto inteira', exact: true }).click();
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(800);
+
+      const stores = await readAllRawIDBStores(mpage);
+      const active = stores.workspace[0].stories.find((s) => s.id === stores.workspace[0].currentStoryId);
+      const img = active.layers.find((l) => l.type === 'image');
+      assert.equal(img.fitMode, 'contain', 'Criação Rápida no celular deve salvar Foto inteira');
+      assert.equal(img.letterboxMode, 'blur');
+
+      // Select photo layer on mobile -> verify 1-tap toggle works on mobile floating bar
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Camadas' }).click();
+      await mpage.getByText('Foto Principal', { exact: false }).first().click();
+      await mpage.locator('button[aria-label="Fechar painel de camadas"]').click();
+      await mpage.getByRole('button', { name: 'Foto inteira', exact: true }).click();
+      await mpage.waitForTimeout(700);
+
+      const toggled = await readAllRawIDBStores(mpage);
+      const toggledImg = toggled.workspace[0].stories
+        .find((s) => s.id === toggled.workspace[0].currentStoryId)
+        .layers.find((l) => l.id === img.id);
+      assert.equal(toggledImg.fitMode, 'cover', 'Botão 1-toque no celular deve alternar para Preencher');
+    } finally {
+      await ctxMobile.close();
+    }
+  });
 });
+
 
 
 

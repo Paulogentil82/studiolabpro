@@ -252,6 +252,9 @@ export interface BaseLayer {
   animation?: LayerAnimationConfig;
 }
 
+export type PhotoFitMode = 'cover' | 'contain';
+export type PhotoLetterboxMode = 'blur' | 'solid';
+
 export interface ImageLayer extends BaseLayer {
   type: 'image';
   assetId: string;
@@ -260,7 +263,10 @@ export interface ImageLayer extends BaseLayer {
   caption?: string;
   flipX?: boolean;
   flipY?: boolean;
-  cropZoom?: number; // 1.0 to 2.5
+  fitMode?: PhotoFitMode; // default 'cover' (Preencher) | 'contain' (Foto inteira)
+  letterboxMode?: PhotoLetterboxMode; // default 'blur' | 'solid'
+  letterboxColor?: string; // solid backdrop color in contain mode
+  cropZoom?: number; // 1.0 to 3.0
   cropX?: number; // -1 to 1
   cropY?: number; // -1 to 1
   borderWidth?: number; // 0 to 28
@@ -280,9 +286,15 @@ export interface BeforeAfterLayer extends BaseLayer {
   radius: number;
   dividerColor: string;
   animateSweep?: boolean;
+  beforeFitMode?: PhotoFitMode;
+  beforeLetterboxMode?: PhotoLetterboxMode;
+  beforeLetterboxColor?: string;
   beforeCropZoom?: number; // 1.0 to 3.0
   beforeCropX?: number; // -1 to 1
   beforeCropY?: number; // -1 to 1
+  afterFitMode?: PhotoFitMode;
+  afterLetterboxMode?: PhotoLetterboxMode;
+  afterLetterboxColor?: string;
   afterCropZoom?: number; // 1.0 to 3.0
   afterCropX?: number; // -1 to 1
   afterCropY?: number; // -1 to 1
@@ -294,6 +306,9 @@ export interface GridCell {
   zoom: number; // 1 to 3
   offsetX: number; // -1 to 1
   offsetY: number; // -1 to 1
+  fitMode?: PhotoFitMode;
+  letterboxMode?: PhotoLetterboxMode;
+  letterboxColor?: string;
 }
 
 export interface GridLayer extends BaseLayer {
