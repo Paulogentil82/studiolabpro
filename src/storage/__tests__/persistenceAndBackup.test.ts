@@ -2160,7 +2160,94 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(restoredGrid.cells[2].zoom, 1);
     assert.equal(restoredGrid.cells[3].zoom, 1);
   });
+
+  it('P7.4 — Compatibilidade visual com projetos anteriores (b845924): Foto, Antes & Depois e Grades (2/3/4 células) preservam exatamente o retângulo de desenho', () => {
+    const photoSizes: Array<[number, number, string]> = [
+      [1600, 900, 'horizontal'],
+      [900, 1600, 'vertical'],
+      [1000, 1000, 'quadrada'],
+    ];
+
+    // 1. Foto individual em moldura (sem e com zoom/deslocamento/flip já registrados)
+    const imageCases = [
+      { w: 940, h: 860, cropZoom: undefined, cropX: undefined, cropY: undefined, flipX: false, flipY: false },
+      { w: 940, h: 860, cropZoom: 1.75, cropX: -0.4, cropY: 0.6, flipX: false, flipY: false },
+      { w: 800, h: 1200, cropZoom: 2.2, cropX: 0.5, cropY: -0.35, flipX: true, flipY: false },
+      { w: 900, h: 900, cropZoom: 1.4, cropX: -0.8, cropY: -0.2, flipX: false, flipY: true },
+    ];
+    for (const [imgW, imgH, tag] of photoSizes) {
+      for (const c of imageCases) {
+        // Fórmula exata do commit b845924 em drawImageLayer
+        const baseScale = Math.max(c.w / imgW, c.h / imgH);
+        const cz = Math.max(1, Math.min(3, c.cropZoom ?? 1));
+        const dw = imgW * baseScale * cz;
+        const dh = imgH * baseScale * cz;
+        const maxPanX = Math.max(0, (dw - c.w) / 2);
+        const maxPanY = Math.max(0, (dh - c.h) / 2);
+        const panX = Math.max(-1, Math.min(1, c.cropX ?? 0)) * maxPanX;
+        const panY = Math.max(-1, Math.min(1, c.cropY ?? 0)) * maxPanY;
+        const legacyX = -dw / 2 + (c.flipX ? -panX : panX);
+        const legacyY = -dh / 2 + (c.flipY ? -panY : panY);
+
+        const next = computeCoverDrawRect(c.w, c.h, imgW, imgH, c.cropZoom, c.cropX, c.cropY, {
+          flipX: c.flipX,
+          flipY: c.flipY,
+        });
+        assert.ok(Math.abs(next.drawX - legacyX) < 1e-6, `Image ${tag} drawX divergiu`);
+        assert.ok(Math.abs(next.drawY - legacyY) < 1e-6, `Image ${tag} drawY divergiu`);
+        assert.ok(Math.abs(next.drawW - dw) < 1e-6, `Image ${tag} drawW divergiu`);
+        assert.ok(Math.abs(next.drawH - dh) < 1e-6, `Image ${tag} drawH divergiu`);
+      }
+    }
+
+    // 2. Comparativo Antes & Depois legado (sem campos beforeCrop*/afterCrop*)
+    for (const [imgW, imgH, tag] of photoSizes) {
+      const w = 920;
+      const h = 1020;
+      const sc = Math.max(w / imgW, h / imgH);
+      const dw = imgW * sc;
+      const dh = imgH * sc;
+      const next = computeCoverDrawRect(w, h, imgW, imgH, undefined, undefined, undefined);
+      assert.ok(Math.abs(next.drawX - -dw / 2) < 1e-6, `BeforeAfter ${tag} drawX divergiu`);
+      assert.ok(Math.abs(next.drawY - -dh / 2) < 1e-6, `BeforeAfter ${tag} drawY divergiu`);
+      assert.ok(Math.abs(next.drawW - dw) < 1e-6, `BeforeAfter ${tag} drawW divergiu`);
+      assert.ok(Math.abs(next.drawH - dh) < 1e-6, `BeforeAfter ${tag} drawH divergiu`);
+    }
+
+    // 3. Grades e colagens (2, 3 e 4 células) com células legadas (zoom=1 e zoom/offset pré-existentes)
+    const gridCellRectsSample = [
+      { label: '2-split-v', rw: 448, rh: 1200 },
+      { label: '3-editorial-top', rw: 920, rh: 588 },
+      { label: '3-editorial-bottom', rw: 448, rh: 588 },
+      { label: '4-quad', rw: 448, rh: 588 },
+    ];
+    const gridCellStates = [
+      { zoom: 1, offsetX: 0, offsetY: 0 },
+      { zoom: 1.65, offsetX: -0.5, offsetY: 0.35 },
+      { zoom: 2.4, offsetX: 0.85, offsetY: -0.75 },
+    ];
+    for (const [imgW, imgH, tag] of photoSizes) {
+      for (const rect of gridCellRectsSample) {
+        for (const cell of gridCellStates) {
+          const baseScale = Math.max(rect.rw / imgW, rect.rh / imgH);
+          const dw = imgW * baseScale * cell.zoom;
+          const dh = imgH * baseScale * cell.zoom;
+          const maxPanX = Math.max(0, (dw - rect.rw) / 2);
+          const maxPanY = Math.max(0, (dh - rect.rh) / 2);
+          const legacyDrawX = -dw / 2 + cell.offsetX * maxPanX;
+          const legacyDrawY = -dh / 2 + cell.offsetY * maxPanY;
+
+          const next = computeCoverDrawRect(rect.rw, rect.rh, imgW, imgH, cell.zoom, cell.offsetX, cell.offsetY);
+          assert.ok(Math.abs(next.drawX - legacyDrawX) < 1e-6, `Grid ${rect.label} ${tag} drawX divergiu`);
+          assert.ok(Math.abs(next.drawY - legacyDrawY) < 1e-6, `Grid ${rect.label} ${tag} drawY divergiu`);
+          assert.ok(Math.abs(next.drawW - dw) < 1e-6, `Grid ${rect.label} ${tag} drawW divergiu`);
+          assert.ok(Math.abs(next.drawH - dh) < 1e-6, `Grid ${rect.label} ${tag} drawH divergiu`);
+        }
+      }
+    }
+  });
 });
+
 
 
 

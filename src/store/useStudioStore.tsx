@@ -2503,9 +2503,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const a = document.createElement('a');
     a.href = url;
     a.download = `storylab-pack-multiformato-${list.length}-slides.zip`;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
     a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-    showToast(`Pack Multi-Formato (Stories 9:16 + Feed 4:5 · ${list.length * 2} arquivos) baixado!`);
+    window.setTimeout(() => {
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 10000);
+    showToast(`Pack Multi-Formato (Stories 9:16 + Feed 4:5 · ${list.length * 2} arquivos) — Download solicitado`);
   }, [renderCleanOffscreen, showToast]);
 
   const copyCurrentStoryPng = useCallback(async () => {
@@ -2574,9 +2580,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const a = document.createElement('a');
       a.href = url;
       a.download = `figurinha-${layer.name.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`;
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
       a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-      showToast(`PNG transparente "${layer.name}" baixado (${trimmed.width}×${trimmed.height}px)`);
+      window.setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }, 10000);
+      showToast(`Download solicitado — PNG "${layer.name}" (${trimmed.width}×${trimmed.height}px)`);
     },
     [showToast]
   );
@@ -2768,13 +2780,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? `storylab-sequencia-${curList.length}-${spec.id}`
             : curList[0].name.replace(/[^a-zA-Z0-9_-]/g, '_');
         a.download = `${baseName}-animado.${result.ext}`;
+        a.rel = 'noopener';
+        a.style.display = 'none';
+        document.body.appendChild(a);
         a.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+        window.setTimeout(() => {
+          a.remove();
+          URL.revokeObjectURL(url);
+        }, 10000);
         const audioTag = audio && audio.enabled ? ' com áudio' : '';
         showToast(
           scope === 'all' && curList.length > 1
-            ? `Sequência animada (${curList.length} slides${audioTag}) exportada em .${result.ext}!`
-            : `Vídeo ${spec.width}×${spec.height}${audioTag} exportado em .${result.ext}!`
+            ? `Download solicitado — sequência (${curList.length} slides${audioTag}) em .${result.ext}`
+            : `Download solicitado — vídeo ${spec.width}×${spec.height}${audioTag} em .${result.ext}`
         );
       } catch {
         showToast('Não foi possível exportar o vídeo neste navegador.');
@@ -3268,8 +3286,14 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const a = document.createElement('a');
     a.href = url;
     a.download = fileName;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
     a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    window.setTimeout(() => {
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 10000);
   }, []);
 
   const saveNow = useCallback(async () => {

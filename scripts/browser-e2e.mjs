@@ -2474,7 +2474,322 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await ctxMobile.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B21 — Real App UI: Continuous Carousel Strip PNG with framed Grid cell (2 slides = 2160×1920)
+  // -------------------------------------------------------------------------
+  it('B21 — Carrossel Contínuo (PNG): exporta faixa panorâmica de 2 slides (2160×1920) respeitando enquadramento da célula da grade', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-carousel-strip-'));
+    tmpDirs.push(tmpDir);
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      const splitPngBase64 = await page.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 400;
+        c.height = 200;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#FF0000';
+        ctx.fillRect(0, 0, 200, 200);
+        ctx.fillStyle = '#0000FF';
+        ctx.fillRect(200, 0, 200, 200);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const splitPhotoPath = path.join(tmpDir, 'strip-split-400x200.png');
+      fs.writeFileSync(splitPhotoPath, Buffer.from(splitPngBase64, 'base64'));
+
+      // Create slide 2 with Mural 2x2 Semana -> now sequence has 2 slides
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
+      await lib.locator('button[data-template-id="mural-4"]').click();
+      await lib.getByRole('button', { name: /Criar nova página/ }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      const stores = await readAllRawIDBStores(page);
+      const stories = stores.workspace[0].stories;
+      assert.equal(stories.length, 2, 'Sequência deve conter 2 slides');
+      const gridSlide = stories[1];
+      const origGrid = gridSlide.layers.find((l) => l.type === 'grid');
+      assert.ok(origGrid && origGrid.cells.length === 4);
+
+      // Edit Cell 2: swap to split RED/BLUE photo + zoom + pan RED into center
+      await page.locator('aside').first().getByText(origGrid.name, { exact: false }).first().click();
+      await page.getByRole('button', { name: /Ajustar célula 1/ }).click();
+      const qm = page.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+      await qm.getByRole('button', { name: 'Célula 2', exact: true }).click();
+      await qm.locator('label:has-text("Trocar foto da célula 2") input[type="file"]').setInputFiles(splitPhotoPath);
+      await page.waitForTimeout(500);
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      const xSlider = qm.getByLabel('Posição horizontal da foto');
+      await xSlider.fill('1');
+      await xSlider.dispatchEvent('change');
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      // Export Continuous Carousel Strip PNG via Revisar & Lote menu
+      await page.locator('button[title="Checklist de contraste, revisão pré-exportação e pacotes de exportação"]').click();
+      const [dl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: /Carrossel Contínuo \(PNG\)/ }).click(),
+      ]);
+      await page.getByText('Download solicitado').waitFor({ state: 'visible', timeout: 5000 });
+      assert.match(dl.suggestedFilename(), /carrossel-continuo-2-slides-2160x1920\.png$/i);
+
+      const stripPath = path.join(tmpDir, dl.suggestedFilename());
+      await dl.saveAs(stripPath);
+      const stripBytes = fs.readFileSync(stripPath);
+      assert.ok(stripBytes.length > 50_000, 'PNG do carrossel contínuo deve ser substancial');
+
+      const cell2X = 1080 + Math.round(origGrid.x + origGrid.w / 4);
+      const cell2Y = Math.round(origGrid.y - origGrid.h / 4);
+      const cell1X = 1080 + Math.round(origGrid.x - origGrid.w / 4);
+
+      const stripMetrics = await page.evaluate(
+        async ({ src, c2x, c2y, c1x }) => {
+          const img = new Image();
+          await new Promise((res, rej) => {
+            img.onload = res;
+            img.onerror = rej;
+            img.src = src;
+          });
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          const p2 = ctx.getImageData(c2x, c2y, 1, 1).data;
+          const p1 = ctx.getImageData(c1x, c2y, 1, 1).data;
+          return {
+            w: img.naturalWidth,
+            h: img.naturalHeight,
+            cell2: { r: p2[0], g: p2[1], b: p2[2] },
+            cell1: { r: p1[0], g: p1[1], b: p1[2] },
+          };
+        },
+        {
+          src: `data:image/png;base64,${stripBytes.toString('base64')}`,
+          c2x: cell2X,
+          c2y: cell2Y,
+          c1x: cell1X,
+        }
+      );
+
+      assert.equal(stripMetrics.w, 2160, 'Faixa de 2 slides deve ter 2160px de largura');
+      assert.equal(stripMetrics.h, 1920, 'Faixa deve ter 1920px de altura');
+      assert.ok(
+        stripMetrics.cell2.r > stripMetrics.cell2.b + 80,
+        `Célula 2 no slide 2 da faixa deve refletir enquadramento vermelho (rgb=${JSON.stringify(stripMetrics.cell2)})`
+      );
+      assert.ok(
+        !(stripMetrics.cell1.r > 230 && stripMetrics.cell1.g < 25 && stripMetrics.cell1.b < 25),
+        'Célula 1 não deve ter sido alterada pela edição da célula 2'
+      );
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B22 — Real App UI: Video Export with framed photo + real video decode & frame extraction
+  // -------------------------------------------------------------------------
+  it('B22 — Exportação de Vídeo: grava arquivo decodificável (1080×1920) e quadro extraído reflete o enquadramento da foto', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-video-'));
+    tmpDirs.push(tmpDir);
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await context.newPage();
+    try {
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await waitForAppBoot(page);
+
+      const splitPngBase64 = await page.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 400;
+        c.height = 200;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#FF0000';
+        ctx.fillRect(0, 0, 200, 200);
+        ctx.fillStyle = '#0000FF';
+        ctx.fillRect(200, 0, 200, 200);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const splitPhotoPath = path.join(tmpDir, 'video-split-400x200.png');
+      fs.writeFileSync(splitPhotoPath, Buffer.from(splitPngBase64, 'base64'));
+
+      // Replace slide 1 with PH · Treino do Dia (keeps 1 slide for fast deterministic video recording)
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: 'PH Personal (6)', exact: true }).click();
+      await lib.locator('button[data-template-id="ph-treino-dia"]').click();
+      await lib.getByRole('button', { name: /Substituir página atual/ }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      const stores = await readAllRawIDBStores(page);
+      const imgLayer = stores.workspace[0].stories[0].layers.find((l) => l.type === 'image');
+      assert.ok(imgLayer);
+
+      // Swap photo to two-tone RED/BLUE and frame RED into center (540, 690)
+      await page.locator('aside').first().getByText(imgLayer.name, { exact: false }).first().click();
+      await page.locator('label[title*="Trocar foto desta camada"] input[type="file"]').setInputFiles(splitPhotoPath);
+      await page.waitForTimeout(700);
+      await page.getByRole('button', { name: 'Ajustar enquadramento' }).click();
+      const qm = page.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      const xSlider = qm.getByLabel('Posição horizontal da foto');
+      await xSlider.fill('1');
+      await xSlider.dispatchEvent('change');
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(500);
+
+      // Trigger real video export via CanvasStage toolbar
+      const [dl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 35000 }),
+        page.locator('button[title*="Exportar Story animado como vídeo"]').click(),
+      ]);
+      const filename = dl.suggestedFilename();
+      assert.match(filename, /\.(webm|mp4)$/i, `Vídeo exportado deve ser .webm ou .mp4 (obtido ${filename})`);
+
+      const videoPath = path.join(tmpDir, filename);
+      await dl.saveAs(videoPath);
+      const videoBytes = fs.readFileSync(videoPath);
+      assert.ok(videoBytes.length > 10_000, `Arquivo de vídeo deve ser não vazio (obtido ${videoBytes.length} bytes)`);
+
+      const mimeType = filename.toLowerCase().endsWith('.mp4') ? 'video/mp4' : 'video/webm';
+      const videoInfo = await page.evaluate(
+        async ({ b64, mime }) => {
+          const bin = atob(b64);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          const blob = new Blob([arr], { type: mime });
+          const url = URL.createObjectURL(blob);
+          try {
+            const video = document.createElement('video');
+            video.muted = true;
+            video.playsInline = true;
+            video.preload = 'auto';
+            video.src = url;
+            await new Promise((resolve, reject) => {
+              video.onloadeddata = resolve;
+              video.onerror = () => reject(new Error('Falha ao decodificar vídeo exportado'));
+            });
+            // Seek slightly forward to guarantee a rendered frame
+            if (video.currentTime < 0.15) {
+              await new Promise((resolve) => {
+                const done = () => resolve();
+                video.onseeked = done;
+                video.currentTime = 0.2;
+                setTimeout(done, 1500);
+              });
+            }
+            const c = document.createElement('canvas');
+            c.width = video.videoWidth;
+            c.height = video.videoHeight;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(video, 0, 0);
+            const px = ctx.getImageData(540, 690, 1, 1).data;
+            return {
+              videoWidth: video.videoWidth,
+              videoHeight: video.videoHeight,
+              duration: Number.isFinite(video.duration) ? Number(video.duration.toFixed(2)) : -1,
+              readyState: video.readyState,
+              rgb: { r: px[0], g: px[1], b: px[2] },
+            };
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        },
+        { b64: videoBytes.toString('base64'), mime: mimeType }
+      );
+
+      assert.equal(videoInfo.videoWidth, 1080, 'Largura do vídeo deve ser 1080');
+      assert.equal(videoInfo.videoHeight, 1920, 'Altura do vídeo deve ser 1920');
+      assert.ok(videoInfo.readyState >= 2, 'Vídeo deve decodificar pelo menos um quadro');
+      assert.ok(
+        videoInfo.rgb.r > videoInfo.rgb.b + 60,
+        `Quadro extraído do vídeo deve refletir o enquadramento vermelho (info=${JSON.stringify(videoInfo)})`
+      );
+      console.log(
+        `[B22 Vídeo validado] arquivo=${filename} bytes=${videoBytes.length} dim=${videoInfo.videoWidth}x${videoInfo.videoHeight} dur=${videoInfo.duration}s rgb=${JSON.stringify(videoInfo.rgb)}`
+      );
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B23 — Mobile reduced viewport (simulated virtual keyboard 390×460) & multi-cell switch preservation
+  // -------------------------------------------------------------------------
+  it('B23 — Celular com altura reduzida (390×460 simulando teclado): rolagem do modal e alternância entre células preservam edições', async () => {
+    const ctxMobile = await browser.newContext({ viewport: { width: 390, height: 460 } });
+    const mpage = await ctxMobile.newPage();
+    try {
+      await mpage.goto(baseUrl, { waitUntil: 'load' });
+      await mpage.waitForSelector('header', { timeout: 15000 });
+      await mpage.waitForSelector('canvas', { timeout: 15000 });
+      await mpage.waitForTimeout(600);
+
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Modelos' }).click();
+      const lib = mpage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^Colagens \(\d+\)$/ }).click();
+      await lib.locator('button[data-template-id="mural-4"]').click();
+      await lib.getByRole('button', { name: /Criar nova página/ }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(700);
+
+      // Select grid via Camadas drawer and open QuickEditModal
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Camadas' }).click();
+      await mpage.getByText('Grade', { exact: false }).first().click();
+      await mpage.locator('button[aria-label="Fechar painel de camadas"]').click();
+      await mpage.getByRole('button', { name: /Ajustar célula/ }).click();
+      const qm = mpage.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+
+      // Edit Cell 1 -> switch to Cell 2 -> edit Cell 2 -> switch back to Cell 1 -> close modal
+      await qm.getByRole('button', { name: 'Célula 1', exact: true }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Célula 2', exact: true }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Aumentar zoom interno' }).click();
+      await qm.getByRole('button', { name: 'Célula 1', exact: true }).click();
+
+      // Scroll inside modal to reach Concluir Edição button on 390x460 viewport
+      const doneBtn = qm.getByRole('button', { name: 'Concluir Edição' });
+      await doneBtn.scrollIntoViewIfNeeded();
+      assert.equal(await doneBtn.isVisible(), true, 'Botão Concluir Edição deve ser alcançável por rolagem em 390×460');
+      await doneBtn.click();
+      await qm.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(800);
+
+      const stores = await readAllRawIDBStores(mpage);
+      const grid = stores.workspace[0].stories
+        .find((s) => s.id === stores.workspace[0].currentStoryId)
+        .layers.find((l) => l.type === 'grid');
+      assert.ok(grid.cells[0].zoom > 1.1 && grid.cells[0].zoom < 1.25, 'Edição da Célula 1 deve ser preservada após alternar');
+      assert.ok(grid.cells[1].zoom > 1.25, 'Edição da Célula 2 deve ser preservada após alternar');
+      assert.equal(grid.cells[2].zoom, 1);
+      assert.equal(grid.cells[3].zoom, 1);
+    } finally {
+      await ctxMobile.close();
+    }
+  });
 });
+
 
 
 
