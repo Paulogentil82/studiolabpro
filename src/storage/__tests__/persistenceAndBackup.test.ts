@@ -55,8 +55,10 @@ import {
 } from '../../types/studio';
 import {
   BUILTIN_TEMPLATES,
+  buildSequencePack,
   buildTemplateStory,
   createDefaultStory,
+  SEQUENCE_PACKS,
   storyHasContent,
   TEMPLATE_CATEGORY_ORDER,
 } from '../../canvasEngine/templates';
@@ -2584,6 +2586,164 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
         }
       }
     }
+  });
+
+  it('P10.1 — Sequências PH Personal (5 novas): quantidade de slides, logo opcional, empates manuais, zero dados inventados e backup/adaptação', async () => {
+    const { adaptStoryToFormat } = await import('../../canvasEngine/magicResize');
+    const demos = [
+      { assetId: 'demo_1', name: 'D1', dataUrl: 'data:image/png;base64,QQ==' },
+      { assetId: 'demo_2', name: 'D2', dataUrl: 'data:image/png;base64,Qg==' },
+      { assetId: 'demo_3', name: 'D3', dataUrl: 'data:image/png;base64,Qw==' },
+      { assetId: 'demo_4', name: 'D4', dataUrl: 'data:image/png;base64,RA==' },
+    ];
+    const brandWithLogo: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+      logoAssetId: 'logo_ph_oficial',
+      logoName: 'PH.png',
+    };
+    const brandWithoutLogo: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+
+    const phPackIds = [
+      'ph-seq-exercicio',
+      'ph-seq-educativo',
+      'ph-seq-evolucao',
+      'ph-seq-consultoria',
+      'ph-seq-ranking',
+    ] as const;
+
+    for (const packId of phPackIds) {
+      const meta = SEQUENCE_PACKS.find((p) => p.id === packId);
+      assert.ok(meta, `Meta de ${packId} deve existir em SEQUENCE_PACKS`);
+      assert.equal(meta.isPhPersonal, true);
+
+      const { stories: slidesNoLogo } = buildSequencePack(packId, demos, brandWithoutLogo, { includeBrandLogo: false });
+      assert.equal(slidesNoLogo.length, meta.slideCount, `${packId} deve gerar ${meta.slideCount} slides`);
+
+      const allTextNoLogo = slidesNoLogo
+        .flatMap((s) => s.layers)
+        .filter((l) => l.type === 'sticker')
+        .map((l) => l.text)
+        .join(' | ');
+      assert.ok(allTextNoLogo.includes('SEU LOGO AQUI'), `${packId} sem logo deve exibir espaço "SEU LOGO AQUI"`);
+      assert.ok(!/08:00|14:00|18:30|3 vagas|5 vagas|João|Maria/i.test(allTextNoLogo), `${packId} não pode conter horários, vagas ou nomes fictícios`);
+
+      const { stories: slidesWithLogo } = buildSequencePack(packId, demos, brandWithLogo, { includeBrandLogo: true });
+      const hasBrandLogoLayer = slidesWithLogo.some((s) =>
+        s.layers.some((l) => l.type === 'image' && l.assetId === 'logo_ph_oficial')
+      );
+      assert.equal(hasBrandLogoLayer, true, `${packId} com logo autorizado deve aplicar logo_ph_oficial`);
+
+      // Ranking deve suportar empates manuais e Antes e Depois deve ter fotos independentes
+      if (packId === 'ph-seq-ranking') {
+        assert.ok(allTextNoLogo.includes('empate'), 'Ranking semanal deve deixar explícito o suporte a empate manual');
+      }
+      if (packId === 'ph-seq-evolucao') {
+        const hasBA = slidesWithLogo.some((s) => s.layers.some((l) => l.type === 'before-after'));
+        assert.equal(hasBA, true, 'Sequência de evolução deve conter camada Antes e Depois independente');
+      }
+
+      // Adaptação entre formatos (9:16 ↔ 4:5 ↔ 1:1)
+      const targetFmt = meta.recommendedFormat === 'story-9-16' ? 'post-1-1' : 'story-9-16';
+      for (const slide of slidesWithLogo) {
+        const adapted = adaptStoryToFormat(slide, meta.recommendedFormat, targetFmt);
+        assert.equal(adapted.layers.length, slide.layers.length);
+      }
+
+      // Backup e validação preservam todos os slides
+      const proj: ProjectRecord = {
+        id: `proj_${packId}`,
+        name: meta.title,
+        createdAt: 1700000000000,
+        updatedAt: 1700000000000,
+        canvasFormat: meta.recommendedFormat,
+        stories: slidesWithLogo,
+        currentStoryId: slidesWithLogo[0].id,
+        brand: brandWithLogo,
+      };
+      const payload = buildSingleProjectExportPayload(proj, {});
+      const val = validateBackupJson(JSON.stringify(payload), { expectedKind: 'single-project' });
+      assert.equal(val.valid, true, `Backup da sequência ${packId} deve ser válido: ${val.errors.join('; ')}`);
+      assert.equal(val.normalized!.projects[0].stories.length, meta.slideCount);
+    }
+  });
+
+  it('P10.2 — Acabamentos Rápidos (sombra, contorno de leitura, faixa/transparência e filtro Academia) sobrevivem a backup e restauração', () => {
+    const story = createDefaultStory('Acabamentos');
+    story.filter = {
+      ...story.filter,
+      preset: 'gym-natural',
+      intensity: 75,
+    };
+    story.layers.push({
+      id: 'txt_quick_finish',
+      type: 'sticker',
+      name: 'Texto Destaque',
+      x: 120,
+      y: 300,
+      w: 800,
+      h: 140,
+      scale: 100,
+      rotation: 0,
+      opacity: 88,
+      blend: 'source-over',
+      shadowPreset: 'dir-right',
+      shadowBlur: 24,
+      visible: true,
+      locked: false,
+      text: 'TREINO CONCLUÍDO',
+      fontFamily: 'Oswald',
+      fontSize: 64,
+      fontWeight: 800,
+      align: 'center',
+      letterSpacing: 1,
+      lineHeight: 1.1,
+      color: '#FFFFFF',
+      color2: '#845EF7',
+      effect: 'pill',
+      curveRadius: 0,
+      maxWidth: 800,
+      outlineColor: '#090D18',
+      outlineWidth: 7,
+    });
+
+    const proj: ProjectRecord = {
+      id: 'proj_quick_finish',
+      name: 'Acabamentos Rápidos',
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      canvasFormat: 'story-9-16',
+      stories: [story],
+      currentStoryId: story.id,
+      brand: {
+        handle: '@phpersonalmg',
+        colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+        primaryFont: 'Oswald',
+        secondaryFont: 'Plus Jakarta Sans',
+      },
+    };
+
+    const payload = buildSingleProjectExportPayload(proj, {});
+    const val = validateBackupJson(JSON.stringify(payload), { expectedKind: 'single-project' });
+    assert.equal(val.valid, true);
+    const restored = val.normalized!.projects[0].stories[0];
+    assert.equal(restored.filter.preset, 'gym-natural');
+    assert.equal(restored.filter.intensity, 75);
+    const restoredTxt = restored.layers.find((l) => l.id === 'txt_quick_finish');
+    assert.ok(restoredTxt && restoredTxt.type === 'sticker');
+    assert.equal(restoredTxt.shadowPreset, 'dir-right');
+    assert.equal(restoredTxt.shadowBlur, 24);
+    assert.equal(restoredTxt.outlineWidth, 7);
+    assert.equal(restoredTxt.outlineColor, '#090D18');
+    assert.equal(restoredTxt.effect, 'pill');
+    assert.equal(restoredTxt.opacity, 88);
   });
 });
 

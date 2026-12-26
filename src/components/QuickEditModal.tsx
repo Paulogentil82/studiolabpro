@@ -1,11 +1,31 @@
 import React, { useState } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, Check, Plus, Trash2, Upload, X } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, Check, Plus, Redo2, RotateCcw, Sparkles, Trash2, Undo2, Upload, X } from 'lucide-react';
 import { hasCustomFraming } from '../canvasEngine/imageFraming';
-import { getGridCellRects } from '../canvasEngine/renderer';
+import { FILTER_PRESETS, getGridCellRects } from '../canvasEngine/renderer';
 import { assetStore } from '../storage/indexedDB';
 import { useStudio } from '../store/useStudioStore';
-import { WidgetTheme } from '../types/studio';
+import { ShadowPreset, WidgetTheme } from '../types/studio';
 import { PhotoFramingControl } from './PhotoFramingControl';
+
+const QUICK_GYM_FILTER_IDS = [
+  'original',
+  'gym-natural',
+  'gym-premium',
+  'gym-luz-roxa',
+  'gym-pele-natural',
+  'gym-pb',
+  'gym-antes-depois',
+  'gym-foto-limpa',
+];
+
+const QUICK_SHADOW_OPTIONS: { id: ShadowPreset; label: string; defaultBlur: number }[] = [
+  { id: 'none', label: 'Sem', defaultBlur: 0 },
+  { id: 'soft', label: 'Suave', defaultBlur: 18 },
+  { id: 'strong', label: 'Forte', defaultBlur: 30 },
+  { id: 'float', label: 'Flutuante', defaultBlur: 36 },
+  { id: 'dir-right', label: 'Direcional', defaultBlur: 22 },
+  { id: 'rim-light', label: 'Brilho', defaultBlur: 20 },
+];
 
 export const QuickEditModal: React.FC = () => {
   const {
@@ -20,7 +40,19 @@ export const QuickEditModal: React.FC = () => {
     reportStorageError,
     showToast,
     brand,
+    updateCurrentStory,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
   } = useStudio();
+
+  const setFilter = (
+    patch: Partial<{ preset: string; intensity: number }>,
+    commit = false
+  ) => {
+    updateCurrentStory((s) => ({ ...s, filter: { ...s.filter, ...patch } }), commit);
+  };
 
   const [uploadingSlot, setUploadingSlot] = useState<'before' | 'after' | 'image' | 'grid' | null>(null);
   const [baFramingTab, setBaFramingTab] = useState<'before' | 'after'>('before');
@@ -106,13 +138,13 @@ export const QuickEditModal: React.FC = () => {
       role="dialog"
       aria-modal="true"
       aria-label="Edição Rápida"
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md studio-panel rounded-2xl p-4 space-y-3.5 shadow-2xl border border-white/15 max-h-[90vh] overflow-y-auto"
+        className="w-full max-w-md studio-panel rounded-2xl shadow-2xl border border-white/15 max-h-[92dvh] flex flex-col overflow-hidden"
       >
-        <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+        <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5 shrink-0">
           <h3 className="text-sm font-bold text-white truncate pr-2">
             {layer.type === 'image'
               ? `Enquadramento · ${layer.name}`
@@ -129,6 +161,8 @@ export const QuickEditModal: React.FC = () => {
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        <div className="flex-1 overflow-y-auto min-h-0 px-4 py-3 space-y-3.5">
 
         {/* Grid / Collage Individual Cell Editor */}
         {layer.type === 'grid' && (() => {
@@ -877,13 +911,343 @@ export const QuickEditModal: React.FC = () => {
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={close}
-          className="w-full py-2.5 rounded-xl accent-grad text-white text-xs font-bold shadow-lg"
-        >
-          Concluir Edição
-        </button>
+        {/* Acabamentos Rápidos compatíveis com a camada */}
+        {layer.type !== 'brush' && (
+          <div
+            data-testid="quick-edit-acabamentos"
+            className="rounded-xl bg-[#0B1020]/90 border border-white/10 p-3 space-y-2.5 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-slate-100 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                Acabamentos Rápidos
+              </span>
+              <button
+                type="button"
+                data-testid="quick-edit-restore-effects"
+                onClick={() => {
+                  updateLayer(
+                    layer.id,
+                    (l) => {
+                      if (l.type === 'sticker') {
+                        return { ...l, shadowPreset: 'none', shadowBlur: 0, outlineWidth: 0, opacity: 100 };
+                      }
+                      if (l.type === 'shape') {
+                        return { ...l, shadowPreset: 'none', shadowBlur: 0, opacity: 100 };
+                      }
+                      return { ...l, shadowPreset: 'none', shadowBlur: 0 };
+                    },
+                    true
+                  );
+                  if (layer.type === 'image') {
+                    setFilter({ preset: 'original', intensity: 100 }, true);
+                  }
+                  showToast('Acabamentos restaurados para o padrão');
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-200 transition"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Restaurar efeito
+              </button>
+            </div>
+
+            {/* Sombra e intensidade */}
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-semibold text-slate-300 block">Sombra e Luz</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {QUICK_SHADOW_OPTIONS.map((opt) => {
+                  const active = (layer.shadowPreset || 'none') === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`quick-shadow-${opt.id}`}
+                      onClick={() =>
+                        updateLayer(
+                          layer.id,
+                          (l) => ({
+                            ...l,
+                            shadowPreset: opt.id,
+                            shadowBlur: opt.id === 'none' ? 0 : l.shadowBlur > 0 ? l.shadowBlur : opt.defaultBlur,
+                          }),
+                          true
+                        )
+                      }
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition min-h-[32px] ${
+                        active ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-300 pt-0.5">
+                <span>Intensidade da sombra</span>
+                <span className="font-mono text-slate-200">{Math.round(layer.shadowBlur || 0)}px</span>
+              </div>
+              <input
+                type="range"
+                aria-label="Intensidade da sombra"
+                min={0}
+                max={60}
+                value={layer.shadowBlur || 0}
+                onChange={(e) => {
+                  const val = Number(e.target.value);
+                  updateLayer(layer.id, (l) => ({
+                    ...l,
+                    shadowPreset: val === 0 ? 'none' : l.shadowPreset === 'none' ? 'soft' : l.shadowPreset,
+                    shadowBlur: val,
+                  }));
+                }}
+                onMouseUp={() => commitHistory()}
+                onTouchEnd={() => commitHistory()}
+                className="w-full accent-[#845EF7]"
+              />
+            </div>
+
+            {/* Contorno de leitura + Fundo/faixa (apenas para texto/sticker) */}
+            {layer.type === 'sticker' && (
+              <div className="space-y-2 border-t border-white/10 pt-2">
+                <span className="text-[11px] font-semibold text-slate-300 block">Contorno de leitura</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { id: 'none', label: 'Sem contorno', width: 0, color: layer.outlineColor },
+                    { id: 'dark', label: 'Escuro', width: Math.max(5, layer.outlineWidth || 6), color: '#090D18' },
+                    { id: 'light', label: 'Claro', width: Math.max(5, layer.outlineWidth || 6), color: '#FFFFFF' },
+                  ].map((o) => {
+                    const active =
+                      o.id === 'none'
+                        ? (layer.outlineWidth || 0) === 0
+                        : (layer.outlineWidth || 0) > 0 && layer.outlineColor.toUpperCase() === o.color;
+                    return (
+                      <button
+                        key={o.id}
+                        type="button"
+                        data-testid={`quick-outline-${o.id}`}
+                        onClick={() =>
+                          updateLayer(
+                            layer.id,
+                            (l) => (l.type === 'sticker' ? { ...l, outlineWidth: o.width, outlineColor: o.color } : l),
+                            true
+                          )
+                        }
+                        className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold transition min-h-[32px] ${
+                          active ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {o.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span>Espessura do contorno</span>
+                  <span className="font-mono text-slate-200">{Math.round(layer.outlineWidth || 0)}px</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Espessura do contorno"
+                  min={0}
+                  max={14}
+                  value={layer.outlineWidth || 0}
+                  onChange={(e) =>
+                    updateLayer(layer.id, (l) => (l.type === 'sticker' ? { ...l, outlineWidth: Number(e.target.value) } : l))
+                  }
+                  onMouseUp={() => commitHistory()}
+                  onTouchEnd={() => commitHistory()}
+                  className="w-full accent-[#845EF7]"
+                />
+
+                {/* Cor e transparência da faixa de leitura */}
+                <div className="space-y-1.5 border-t border-white/10 pt-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-slate-300">Faixa / Fundo do texto</span>
+                    <div className="flex gap-1">
+                      {[
+                        { id: 'clean' as const, label: 'Sem faixa' },
+                        { id: 'highlight' as const, label: 'Faixa' },
+                        { id: 'pill' as const, label: 'Pílula' },
+                      ].map((fx) => (
+                        <button
+                          key={fx.id}
+                          type="button"
+                          onClick={() =>
+                            updateLayer(
+                              layer.id,
+                              (l) => (l.type === 'sticker' ? { ...l, effect: fx.id } : l),
+                              true
+                            )
+                          }
+                          className={`px-2 py-1 rounded-md text-[10px] font-semibold transition ${
+                            layer.effect === fx.id ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {fx.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {(layer.effect === 'highlight' || layer.effect === 'pill') && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        brand.colors[0],
+                        brand.colors[1],
+                        '#090D18',
+                        '#FFFFFF',
+                        '#FF4D8D',
+                        '#F59E0B',
+                        '#22C55E',
+                      ]
+                        .filter((c, i, arr) => Boolean(c) && arr.indexOf(c) === i)
+                        .map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() =>
+                              updateLayer(layer.id, (l) => (l.type === 'sticker' ? { ...l, color2: c } : l), true)
+                            }
+                            aria-label={`Cor da faixa ${c}`}
+                            className={`w-6 h-6 rounded-full border-2 ${
+                              layer.color2 === c ? 'border-white scale-110' : 'border-white/25'
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between text-[11px] text-slate-300">
+                    <span>Transparência</span>
+                    <span className="font-mono text-slate-200">{Math.round(layer.opacity)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Transparência do texto"
+                    min={15}
+                    max={100}
+                    value={layer.opacity}
+                    onChange={(e) =>
+                      updateLayer(layer.id, (l) => (l.type === 'sticker' ? { ...l, opacity: Number(e.target.value) } : l))
+                    }
+                    onMouseUp={() => commitHistory()}
+                    onTouchEnd={() => commitHistory()}
+                    className="w-full accent-[#845EF7]"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Transparência de fundo/forma */}
+            {layer.type === 'shape' && (
+              <div className="space-y-1 border-t border-white/10 pt-2">
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span>Transparência do fundo</span>
+                  <span className="font-mono text-slate-200">{Math.round(layer.opacity)}%</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Transparência do fundo"
+                  min={10}
+                  max={100}
+                  value={layer.opacity}
+                  onChange={(e) =>
+                    updateLayer(layer.id, (l) => (l.type === 'shape' ? { ...l, opacity: Number(e.target.value) } : l))
+                  }
+                  onMouseUp={() => commitHistory()}
+                  onTouchEnd={() => commitHistory()}
+                  className="w-full accent-[#845EF7]"
+                />
+              </div>
+            )}
+
+            {/* Filtros de foto e intensidade (apenas para camadas de imagem) */}
+            {layer.type === 'image' && currentStory && (
+              <div className="space-y-1.5 border-t border-white/10 pt-2">
+                <span className="text-[11px] font-semibold text-slate-300 block">
+                  Filtro da Foto (Academia)
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_GYM_FILTER_IDS.map((fid) => {
+                    const preset = FILTER_PRESETS.find((p) => p.id === fid);
+                    if (!preset) return null;
+                    const active = currentStory.filter.preset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`quick-filter-${preset.id}`}
+                        onClick={() => setFilter({ preset: preset.id }, true)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition min-h-[32px] ${
+                          active ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
+                          style={{ backgroundColor: preset.dot }}
+                        />
+                        {preset.name}
+                      </button>
+                    );
+                  })}
+                </div>
+                {currentStory.filter.preset !== 'original' && (
+                  <>
+                    <div className="flex items-center justify-between text-[11px] text-slate-300 pt-0.5">
+                      <span>Intensidade do filtro</span>
+                      <span className="font-mono text-slate-200">{Math.round(currentStory.filter.intensity)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Intensidade do filtro"
+                      min={0}
+                      max={100}
+                      value={currentStory.filter.intensity}
+                      onChange={(e) => setFilter({ intensity: Number(e.target.value) })}
+                      onMouseUp={() => commitHistory()}
+                      onTouchEnd={() => commitHistory()}
+                      className="w-full accent-[#845EF7]"
+                    />
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        </div>
+
+        <div className="border-t border-white/10 px-4 py-2.5 shrink-0 flex items-center gap-2 bg-[#0B1020]/90">
+          <button
+            type="button"
+            onClick={undo}
+            disabled={!canUndo}
+            aria-label="Desfazer"
+            data-testid="quick-edit-undo"
+            className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-semibold inline-flex items-center gap-1 shrink-0 min-h-[38px]"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Desfazer</span>
+          </button>
+          <button
+            type="button"
+            onClick={redo}
+            disabled={!canRedo}
+            aria-label="Refazer"
+            data-testid="quick-edit-redo"
+            className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 text-xs font-semibold inline-flex items-center gap-1 shrink-0 min-h-[38px]"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Refazer</span>
+          </button>
+          <button
+            type="button"
+            onClick={close}
+            data-testid="quick-edit-done"
+            className="flex-1 py-2 rounded-xl accent-grad text-white text-xs font-bold shadow-lg min-h-[38px]"
+          >
+            Concluir Edição
+          </button>
+        </div>
       </div>
     </div>
   );

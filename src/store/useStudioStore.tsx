@@ -283,7 +283,10 @@ interface StudioContextValue {
   createBlankStory: (mode?: 'replace' | 'new-story') => void;
   applyQuickCreateStory: (story: StoryDoc, mode?: 'replace' | 'new-story') => void;
   replaceImageLayerPhoto: (layerId: string, file: File) => Promise<boolean>;
-  applySequencePack: (packId: SequencePackId) => void;
+  applySequencePack: (
+    packId: SequencePackId,
+    opts?: { mode?: 'replace' | 'add-pages'; includeBrandLogo?: boolean }
+  ) => void;
   applyCarouselAutoBadges: (mode: 'both' | 'numbers' | 'arrows' | 'clear') => void;
   saveCurrentAsTemplate: (name: string) => Promise<void>;
   applyUserTemplate: (tpl: UserTemplate) => void;
@@ -2066,9 +2069,37 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const applySequencePack = useCallback(
-    (packId: SequencePackId) => {
-      const built = buildSequencePack(packId, demoPhotos, stateRef.current.brand);
+    (
+      packId: SequencePackId,
+      opts?: { mode?: 'replace' | 'add-pages'; includeBrandLogo?: boolean }
+    ) => {
+      const mode = opts?.mode || 'replace';
+      const built = buildSequencePack(packId, demoPhotos, stateRef.current.brand, {
+        includeBrandLogo: opts?.includeBrandLogo,
+      });
       if (!built.stories.length) return;
+
+      if (mode === 'add-pages') {
+        const curFmt = stateRef.current.canvasFormat;
+        const adaptedStories = built.stories.map((st) =>
+          curFmt === built.format ? st : adaptStoryToFormat(st, built.format, curFmt)
+        );
+        const firstNewId = adaptedStories[0].id;
+        setStories((prev) => {
+          const next = [...prev, ...adaptedStories];
+          pushSnapshot(next, firstNewId, null);
+          return next;
+        });
+        setCurrentStoryId(firstNewId);
+        setSelectionIds([]);
+        setActiveGridCellIdx(null);
+        const spec = getCanvasFormatSpec(curFmt);
+        showToast(
+          `${adaptedStories.length} páginas adicionadas ao projeto (${spec.shortLabel}) — páginas anteriores preservadas!`
+        );
+        return;
+      }
+
       setCanvasFormat(built.format);
       setStories(built.stories);
       setCurrentStoryId(built.stories[0].id);
@@ -2076,7 +2107,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveGridCellIdx(null);
       pushSnapshot(built.stories, built.stories[0].id, null);
       const spec = getCanvasFormatSpec(built.format);
-      showToast(`Sequência completa aplicada (${built.stories.length} slides · ${spec.shortLabel})!`);
+      showToast(`Sequência aplicada (${built.stories.length} slides · ${spec.shortLabel})!`);
     },
     [demoPhotos, pushSnapshot, setSelectionIds, showToast]
   );

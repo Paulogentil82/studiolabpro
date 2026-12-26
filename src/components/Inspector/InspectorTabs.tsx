@@ -55,6 +55,8 @@ import { CURATED_PALETTES } from '../../canvasEngine/stickerCatalog';
 import {
   BUILTIN_TEMPLATES,
   SEQUENCE_PACKS,
+  SequencePackMeta,
+  storyHasContent,
   TEMPLATE_CATEGORY_ORDER,
   TemplateCategory,
 } from '../../canvasEngine/templates';
@@ -105,7 +107,10 @@ export const ModelosTab: React.FC = () => {
 
   const [tplName, setTplName] = useState('');
   const [tplCategory, setTplCategory] = useState<'Todos' | TemplateCategory>('Todos');
+  const [pendingSeq, setPendingSeq] = useState<SequencePackMeta | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const projectHasContent = stories.length > 1 || storyHasContent(currentStory);
 
   const visibleTemplates =
     tplCategory === 'Todos'
@@ -227,12 +232,62 @@ export const ModelosTab: React.FC = () => {
           <span className="text-[10px] text-purple-300 font-semibold">Carrossel & Stories</span>
         </div>
 
+        {pendingSeq && (
+          <div
+            role="alertdialog"
+            aria-label="Confirmar aplicação de sequência"
+            className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 space-y-2 text-[11px] text-amber-100"
+          >
+            <div>
+              <strong>{pendingSeq.title} ({pendingSeq.slideCount} páginas)</strong>
+              <span className="block text-amber-200/90 mt-0.5">
+                O projeto atual possui conteúdo. Como deseja aplicar esta sequência?
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  applySequencePack(pendingSeq.id, { mode: 'add-pages' });
+                  setPendingSeq(null);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold transition"
+              >
+                Adicionar {pendingSeq.slideCount} páginas
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  applySequencePack(pendingSeq.id, { mode: 'replace' });
+                  setPendingSeq(null);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/50 text-amber-100 font-bold transition"
+              >
+                Substituir projeto
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingSeq(null)}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold transition"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-2">
           {SEQUENCE_PACKS.map((pack) => (
             <button
               key={pack.id}
               type="button"
-              onClick={() => applySequencePack(pack.id)}
+              onClick={() => {
+                if (!projectHasContent) {
+                  applySequencePack(pack.id, { mode: 'replace' });
+                } else {
+                  setPendingSeq(pack);
+                }
+              }}
               className="p-2.5 rounded-xl bg-[#0B1020] hover:bg-slate-800/90 border border-white/10 text-left flex items-center gap-2.5 transition group"
             >
               <div

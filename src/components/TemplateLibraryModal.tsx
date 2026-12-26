@@ -5,6 +5,7 @@ import {
   Clock,
   Eye,
   FilePlus2,
+  Layers,
   LayoutTemplate,
   Search,
   Sparkles,
@@ -20,6 +21,8 @@ import {
   BuiltInTemplateMeta,
   buildTemplateStory,
   createDefaultStory,
+  SEQUENCE_PACKS,
+  SequencePackMeta,
   storyHasContent,
   TEMPLATE_CATEGORY_ORDER,
   TemplateCategory,
@@ -235,11 +238,12 @@ const TemplatePreviewCanvas: React.FC<{
 
 TemplatePreviewCanvas.displayName = 'TemplatePreviewCanvas';
 
-type LibraryCollectionFilter = 'Todos' | 'Favoritos' | 'Recentes' | TemplateCategory;
+type LibraryCollectionFilter = 'Todos' | 'Sequências' | 'Favoritos' | 'Recentes' | TemplateCategory;
 type FormatFilter = 'all' | 'story-9-16' | 'feed-4-5' | 'post-1-1';
 
 type PendingAction =
   | { kind: 'template'; tpl: BuiltInTemplateMeta }
+  | { kind: 'sequence'; pack: SequencePackMeta }
   | { kind: 'blank' };
 
 const FORMAT_FILTERS: Array<{ id: FormatFilter; label: string }> = [
@@ -255,12 +259,14 @@ export const TemplateLibraryModal: React.FC = () => {
     setTemplateLibraryOpen,
     setQuickCreateOpen,
     setActiveTab,
+    stories,
     currentStory,
     canvasFormat,
     demoPhotos,
     brand,
     assetRevision,
     applyBuiltInTemplate,
+    applySequencePack,
     createBlankStory,
   } = useStudio();
 
@@ -338,9 +344,26 @@ export const TemplateLibraryModal: React.FC = () => {
     });
   }, [category, formatFilter, searchQuery, favoriteSet, prefs.recentTemplates]);
 
+  const visibleSequences = useMemo(() => {
+    let base = SEQUENCE_PACKS;
+    if (formatFilter !== 'all') {
+      base = base.filter((p) => {
+        if (formatFilter === 'feed-4-5') {
+          return p.recommendedFormat === 'feed-4-5' || p.recommendedFormat === 'carousel-4-5';
+        }
+        return p.recommendedFormat === formatFilter;
+      });
+    }
+    const q = normalizeSearch(searchQuery.trim());
+    if (!q) return base;
+    return base.filter((p) =>
+      normalizeSearch(`${p.title} ${p.subtitle} ${p.slideCount} slides`).includes(q)
+    );
+  }, [formatFilter, searchQuery]);
+
   if (!templateLibraryOpen) return null;
 
-  const currentHasContent = storyHasContent(currentStory);
+  const currentHasContent = stories.length > 1 || storyHasContent(currentStory);
   const formatSpec = getCanvasFormatSpec(canvasFormat);
 
   const applyAndTrack = (tpl: BuiltInTemplateMeta, mode: 'new-story' | 'replace') => {
@@ -361,6 +384,16 @@ export const TemplateLibraryModal: React.FC = () => {
     setPendingAction({ kind: 'template', tpl });
   };
 
+  const handleSelectSequence = (pack: SequencePackMeta) => {
+    if (!currentHasContent) {
+      applySequencePack(pack.id, { mode: 'replace', includeBrandLogo });
+      setTemplateLibraryOpen(false);
+      return;
+    }
+    setPreviewTpl(null);
+    setPendingAction({ kind: 'sequence', pack });
+  };
+
   const handleSelectBlank = () => {
     if (!currentHasContent) {
       createBlankStory('replace');
@@ -375,6 +408,13 @@ export const TemplateLibraryModal: React.FC = () => {
     if (!pendingAction) return;
     if (pendingAction.kind === 'template') {
       applyAndTrack(pendingAction.tpl, mode);
+    } else if (pendingAction.kind === 'sequence') {
+      applySequencePack(pendingAction.pack.id, {
+        mode: mode === 'new-story' ? 'add-pages' : 'replace',
+        includeBrandLogo,
+      });
+      setPendingAction(null);
+      setTemplateLibraryOpen(false);
     } else {
       createBlankStory(mode);
       setPendingAction(null);
@@ -476,6 +516,18 @@ export const TemplateLibraryModal: React.FC = () => {
               }`}
             >
               Todos ({BUILTIN_TEMPLATES.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setCategory('Sequências')}
+              className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1 transition ${
+                category === 'Sequências'
+                  ? 'bg-emerald-500 text-slate-950 shadow'
+                  : 'bg-[#090D18] text-emerald-200 hover:text-white hover:bg-slate-800 border border-emerald-400/25'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Sequências ({SEQUENCE_PACKS.length})</span>
             </button>
             <button
               type="button"
@@ -650,16 +702,25 @@ export const TemplateLibraryModal: React.FC = () => {
           >
             <div className="text-xs text-amber-100">
               <strong className="font-extrabold block sm:inline">
-                A página atual já possui conteúdo.
+                {pendingAction.kind === 'sequence'
+                  ? 'O projeto atual já possui conteúdo.'
+                  : 'A página atual já possui conteúdo.'}
               </strong>{' '}
               <span>
                 {pendingAction.kind === 'template'
                   ? `Como deseja aplicar "${pendingAction.tpl.title}"?`
+                  : pendingAction.kind === 'sequence'
+                  ? `Como deseja aplicar "${pendingAction.pack.title}" (${pendingAction.pack.slideCount} páginas)?`
                   : 'Como deseja abrir uma tela em branco?'}
               </span>
               {pendingAction.kind === 'template' && pendingAction.tpl.format !== canvasFormat && (
                 <span className="block text-[11px] text-sky-200 mt-0.5">
                   Formato ideal {getCanvasFormatSpec(pendingAction.tpl.format).shortLabel} — adaptado automaticamente para o formato atual do projeto ({formatSpec.label}).
+                </span>
+              )}
+              {pendingAction.kind === 'sequence' && (
+                <span className="block text-[11px] text-sky-200 mt-0.5">
+                  Formato recomendado: {getCanvasFormatSpec(pendingAction.pack.recommendedFormat).label}. “Adicionar {pendingAction.pack.slideCount} páginas” preserva suas páginas atuais.
                 </span>
               )}
             </div>
@@ -670,14 +731,18 @@ export const TemplateLibraryModal: React.FC = () => {
                 className="min-h-[38px] px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-extrabold text-slate-950 flex items-center gap-1.5 transition"
               >
                 <FilePlus2 className="w-3.5 h-3.5" />
-                <span>Criar nova página</span>
+                <span>
+                  {pendingAction.kind === 'sequence'
+                    ? `Adicionar ${pendingAction.pack.slideCount} páginas`
+                    : 'Criar nova página'}
+                </span>
               </button>
               <button
                 type="button"
                 onClick={() => confirmPending('replace')}
                 className="min-h-[38px] px-3.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/50 text-xs font-bold text-amber-100 transition"
               >
-                Substituir página atual
+                {pendingAction.kind === 'sequence' ? 'Substituir projeto' : 'Substituir página atual'}
               </button>
               <button
                 type="button"
@@ -690,9 +755,68 @@ export const TemplateLibraryModal: React.FC = () => {
           </div>
         )}
 
-        {/* Template Grid */}
+        {/* Template / Sequence Grid */}
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-5">
-          {visibleTemplates.length === 0 ? (
+          {category === 'Sequências' ? (
+            visibleSequences.length === 0 ? (
+              <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
+                <p className="text-sm font-semibold text-slate-300">
+                  Nenhuma sequência encontrada nos filtros atuais.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setFormatFilter('all');
+                  }}
+                  className="min-h-[40px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white transition"
+                >
+                  Mostrar todas as sequências
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                {visibleSequences.map((pack) => {
+                  const recSpec = getCanvasFormatSpec(pack.recommendedFormat);
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      data-sequence-id={pack.id}
+                      onClick={() => handleSelectSequence(pack)}
+                      className="rounded-2xl bg-[#0B1020] hover:bg-slate-800/80 border border-white/10 hover:border-emerald-400/60 p-4 text-left flex items-start gap-3.5 transition group"
+                    >
+                      <div
+                        className="w-16 h-20 rounded-xl border border-white/15 flex flex-col items-center justify-center text-white font-extrabold shrink-0 shadow-lg"
+                        style={{
+                          background: `linear-gradient(135deg, ${pack.accentFrom}, ${pack.accentTo})`,
+                        }}
+                      >
+                        <span className="text-lg leading-none">{pack.slideCount}×</span>
+                        <span className="text-[10px] opacity-90 mt-1">{recSpec.shortLabel}</span>
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                            {pack.isPhPersonal ? 'PH Personal MG' : 'Sequência'}
+                          </span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-slate-300">
+                            {pack.slideCount} páginas
+                          </span>
+                        </div>
+                        <div className="text-sm font-extrabold text-white group-hover:text-emerald-200 transition">
+                          {pack.title}
+                        </div>
+                        <p className="text-[11px] text-slate-400 leading-snug">
+                          {pack.subtitle}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          ) : visibleTemplates.length === 0 ? (
             <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
               <p className="text-sm font-semibold text-slate-300">
                 {category === 'Favoritos' && !searchQuery

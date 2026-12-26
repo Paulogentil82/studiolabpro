@@ -8,6 +8,7 @@ import {
   ShapeLayer,
   StickerTextLayer,
   StoryDoc,
+  StudioLayer,
   TextEffectStyle,
   WidgetLayer,
 } from '../types/studio';
@@ -1997,6 +1998,11 @@ export function renderTextStickerToPng(
 
 // ==================== MULTI-SLIDE SEQUENCE PACKS (4–5 SLIDES) ====================
 export type SequencePackId =
+  | 'ph-seq-exercicio'
+  | 'ph-seq-educativo'
+  | 'ph-seq-evolucao'
+  | 'ph-seq-consultoria'
+  | 'ph-seq-ranking'
   | 'carrossel-educativo'
   | 'lancamento-5'
   | 'bastidores-4'
@@ -2010,9 +2016,60 @@ export interface SequencePackMeta {
   recommendedFormat: CanvasFormatId;
   accentFrom: string;
   accentTo: string;
+  isPhPersonal?: boolean;
 }
 
 export const SEQUENCE_PACKS: SequencePackMeta[] = [
+  {
+    id: 'ph-seq-exercicio',
+    title: 'PH · Exercício em Destaque',
+    subtitle: '5 slides: Capa, apresentação, execução, pontos de atenção e encerramento',
+    slideCount: 5,
+    recommendedFormat: 'carousel-4-5',
+    accentFrom: '#22C55E',
+    accentTo: '#091510',
+    isPhPersonal: true,
+  },
+  {
+    id: 'ph-seq-educativo',
+    title: 'PH · Conteúdo Educativo',
+    subtitle: '5 slides: Capa, explicação dividida em 3 slides e conclusão prática',
+    slideCount: 5,
+    recommendedFormat: 'carousel-4-5',
+    accentFrom: '#6366F1',
+    accentTo: '#090D18',
+    isPhPersonal: true,
+  },
+  {
+    id: 'ph-seq-evolucao',
+    title: 'PH · Evolução / Antes e Depois',
+    subtitle: '4 slides: Capa, comparativo com fotos independentes, contexto e encerramento',
+    slideCount: 4,
+    recommendedFormat: 'carousel-4-5',
+    accentFrom: '#14B8A6',
+    accentTo: '#09151B',
+    isPhPersonal: true,
+  },
+  {
+    id: 'ph-seq-consultoria',
+    title: 'PH · Guia da Consultoria',
+    subtitle: '5 slides: Apresentação, como funciona, acompanhamento, dúvidas e contato',
+    slideCount: 5,
+    recommendedFormat: 'story-9-16',
+    accentFrom: '#845EF7',
+    accentTo: '#120E24',
+    isPhPersonal: true,
+  },
+  {
+    id: 'ph-seq-ranking',
+    title: 'PH · Ranking Semanal',
+    subtitle: '4 slides: Capa, frequência, tonelagem e encerramento (100% manual com empates)',
+    slideCount: 4,
+    recommendedFormat: 'story-9-16',
+    accentFrom: '#F59E0B',
+    accentTo: '#111827',
+    isPhPersonal: true,
+  },
   {
     id: 'carrossel-educativo',
     title: 'Carrossel Educativo',
@@ -2054,7 +2111,8 @@ export const SEQUENCE_PACKS: SequencePackMeta[] = [
 export function buildSequencePack(
   packId: SequencePackId,
   demos: DemoPhotoItem[],
-  brand: BrandKit
+  brand: BrandKit,
+  options?: { includeBrandLogo?: boolean }
 ): { format: CanvasFormatId; stories: StoryDoc[] } {
   const uid = () => `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const primary = brand.colors[0] || '#845EF7';
@@ -2064,7 +2122,30 @@ export function buildSequencePack(
   const dark = brand.colors[4] || '#0F172A';
   const p0 = demos[0]?.assetId || 'demo_cafe_manha';
   const p1 = demos[1]?.assetId || 'demo_golden_hour';
+  const p2 = demos[2]?.assetId || 'demo_nordic';
   const p3 = demos[3]?.assetId || 'demo_dark_studio';
+  const shouldIncludeLogo = options?.includeBrandLogo ?? Boolean(brand.logoAssetId);
+
+  const makeImg = (partial: Partial<ImageLayer> & { assetId: string; name: string }): ImageLayer => ({
+    id: `img_${uid()}`,
+    type: 'image',
+    x: 540,
+    y: 675,
+    w: 880,
+    h: 620,
+    scale: 100,
+    rotation: 0,
+    opacity: 100,
+    blend: 'source-over',
+    shadowPreset: 'soft',
+    shadowBlur: 22,
+    visible: true,
+    locked: false,
+    shape: 'none',
+    radius: 28,
+    fitMode: 'cover',
+    ...partial,
+  });
 
   const makeShape = (partial: Partial<ShapeLayer> & { shapeKind: ShapeLayer['shapeKind']; name: string }): ShapeLayer => ({
     id: `shp_${uid()}`,
@@ -2116,11 +2197,424 @@ export function buildSequencePack(
     color2: primary,
     effect: 'clean',
     curveRadius: 250,
-    maxWidth: 820,
+    maxWidth: partial.maxWidth ?? (typeof partial.w === 'number' && partial.w < 820 ? partial.w : 820),
     outlineColor: '#FFFFFF',
     outlineWidth: 0,
     ...partial,
   });
+
+  const makeSeqLogoLayers = (x: number, y: number, w = 240, h = 76): StudioLayer[] => {
+    if (shouldIncludeLogo && brand.logoAssetId) {
+      return [
+        makeImg({
+          assetId: brand.logoAssetId,
+          name: brand.logoName ? `Logo · ${brand.logoName}` : 'Logo da Marca',
+          x,
+          y,
+          w,
+          h,
+          shape: 'none',
+          radius: 0,
+          fitMode: 'contain',
+          shadowPreset: 'none',
+          shadowBlur: 0,
+        }),
+      ];
+    }
+    return [
+      makeShape({
+        shapeKind: 'pill',
+        name: 'Espaço do Logo (editável)',
+        fillMode: 'outline',
+        fillColor: 'transparent',
+        strokeColor: 'rgba(255,255,255,0.36)',
+        strokeWidth: 2,
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        x,
+        y,
+        w,
+        h,
+      }),
+      makeTxt({
+        text: 'SEU LOGO AQUI',
+        name: 'Indicação de Logo',
+        fontFamily: 'Plus Jakarta Sans',
+        fontSize: 20,
+        fontWeight: 700,
+        align: 'center',
+        letterSpacing: 3,
+        color: 'rgba(255,255,255,0.72)',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        x,
+        y,
+        w: w - 20,
+        maxWidth: w - 20,
+        h: 44,
+      }),
+    ];
+  };
+
+  if (packId === 'ph-seq-exercicio') {
+    const stories: StoryDoc[] = [
+      // Slide 1: Capa
+      (() => {
+        const s = createDefaultStory('01 · Capa Exercício');
+        s.bg = '#071310';
+        s.transition = 'slide-left';
+        s.bgConfig = { mode: 'gradient', color1: '#0A2218', color2: '#070B12', angle: 165, pattern: 'grid', patternColor: '#22C55E', patternOpacity: 10, patternScale: 100 };
+        s.layers = [
+          ...makeSeqLogoLayers(540, 145),
+          makeShape({ shapeKind: 'pill', name: 'Tag Série', x: 540, y: 270, w: 460, h: 64, fillColor: '#22C55E', radius: 32 }),
+          makeTxt({ text: 'EXERCÍCIO EM DESTAQUE', fontFamily: 'Plus Jakarta Sans', fontSize: 26, fontWeight: 800, align: 'center', letterSpacing: 3, color: '#052E16', shadowPreset: 'none', shadowBlur: 0, x: 540, y: 270, w: 420, h: 46 }),
+          makeTxt({ text: 'INFORME O NOME\nDO EXERCÍCIO', fontFamily: 'Oswald', fontSize: 82, align: 'center', lineHeight: 1.1, x: 540, y: 475, w: 900, maxWidth: 900, h: 220 }),
+          makeImg({ assetId: p3, name: 'Foto Principal do Movimento', x: 540, y: 860, w: 900, h: 480, fitMode: 'contain', letterboxMode: 'blur', borderWidth: 3, borderColor: 'rgba(34,197,94,0.45)' }),
+          makeTxt({ text: 'Arraste para ver execução e ajustes →', fontFamily: 'Plus Jakarta Sans', fontSize: 28, align: 'center', color: '#86EFAC', x: 540, y: 1200, w: 840, h: 52 }),
+        ];
+        return s;
+      })(),
+      // Slide 2: Apresentação do movimento
+      (() => {
+        const s = createDefaultStory('02 · Apresentação');
+        s.bg = '#071310';
+        s.transition = 'slide-left';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 120),
+          makeTxt({ text: 'PARA QUE SERVE', fontFamily: 'Oswald', fontSize: 64, align: 'center', color: '#4ADE80', x: 540, y: 235, w: 860, h: 84 }),
+          makeImg({ assetId: p2, name: 'Foto do Movimento (Foto inteira)', x: 540, y: 585, w: 900, h: 500, fitMode: 'contain', letterboxMode: 'blur', borderWidth: 2, borderColor: 'rgba(255,255,255,0.2)' }),
+          makeShape({ shapeKind: 'rect', name: 'Card Objetivo', x: 540, y: 1030, w: 900, h: 290, fillColor: '#0D1D18', strokeColor: '#22C55E', strokeWidth: 2, radius: 28 }),
+          makeTxt({ text: 'GRUPAMENTO PRINCIPAL: Informe os músculos\nOBJETIVO: Descreva o papel no treino\nNÍVEL / ADAPTAÇÃO: Informe se aplicável', fontFamily: 'Plus Jakarta Sans', fontSize: 31, fontWeight: 600, align: 'left', lineHeight: 1.5, color: '#ECFDF5', x: 540, y: 1030, w: 820, maxWidth: 820, h: 220 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 24, align: 'center', color: '#86EFAC', x: 540, y: 1245, w: 720, h: 48 }),
+        ];
+        return s;
+      })(),
+      // Slide 3: Execução
+      (() => {
+        const s = createDefaultStory('03 · Execução');
+        s.bg = '#071310';
+        s.transition = 'slide-left';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 120),
+          makeTxt({ text: 'EXECUÇÃO PASSO A PASSO', fontFamily: 'Oswald', fontSize: 62, align: 'center', color: '#FFFFFF', x: 540, y: 235, w: 900, h: 84 }),
+          makeShape({ shapeKind: 'rect', name: 'Passo 1', x: 540, y: 450, w: 900, h: 210, fillColor: '#0E1F1A', strokeColor: 'rgba(34,197,94,0.45)', strokeWidth: 2, radius: 24 }),
+          makeTxt({ text: '01 · POSIÇÃO INICIAL\nInforme apoio dos pés, pegada e alinhamento.', fontFamily: 'Plus Jakarta Sans', fontSize: 31, fontWeight: 600, align: 'left', lineHeight: 1.4, x: 540, y: 450, w: 820, maxWidth: 820, h: 145 }),
+          makeShape({ shapeKind: 'rect', name: 'Passo 2', x: 540, y: 710, w: 900, h: 210, fillColor: '#0E1F1A', strokeColor: 'rgba(34,197,94,0.45)', strokeWidth: 2, radius: 24 }),
+          makeTxt({ text: '02 · FASE DE MOVIMENTO\nInforme direção, controle e respiração.', fontFamily: 'Plus Jakarta Sans', fontSize: 31, fontWeight: 600, align: 'left', lineHeight: 1.4, x: 540, y: 710, w: 820, maxWidth: 820, h: 145 }),
+          makeShape({ shapeKind: 'rect', name: 'Passo 3', x: 540, y: 970, w: 900, h: 210, fillColor: '#0E1F1A', strokeColor: '#22C55E', strokeWidth: 2, radius: 24 }),
+          makeTxt({ text: '03 · RETORNO CONTROLADO\nInforme cadência e amplitude segura.', fontFamily: 'Plus Jakarta Sans', fontSize: 31, fontWeight: 600, align: 'left', lineHeight: 1.4, x: 540, y: 970, w: 820, maxWidth: 820, h: 145 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 24, align: 'center', color: '#86EFAC', x: 540, y: 1245, w: 720, h: 48 }),
+        ];
+        return s;
+      })(),
+      // Slide 4: Pontos de atenção
+      (() => {
+        const s = createDefaultStory('04 · Pontos de Atenção');
+        s.bg = '#071310';
+        s.transition = 'slide-left';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 120),
+          makeTxt({ text: 'PONTOS DE ATENÇÃO', fontFamily: 'Oswald', fontSize: 64, align: 'center', color: '#FFFFFF', x: 540, y: 235, w: 900, h: 84 }),
+          makeShape({ shapeKind: 'rect', name: 'Card Evite', x: 540, y: 500, w: 900, h: 310, fillColor: '#201118', strokeColor: '#F43F5E', strokeWidth: 3, radius: 26 }),
+          makeTxt({ text: 'EVITE', fontFamily: 'Oswald', fontSize: 42, align: 'left', color: '#FB7185', x: 540, y: 400, w: 820, maxWidth: 820, h: 56 }),
+          makeTxt({ text: 'Informe os erros mais comuns que reduzem eficiência ou aumentam desconforto.', fontFamily: 'Plus Jakarta Sans', fontSize: 31, fontWeight: 600, align: 'left', lineHeight: 1.4, color: '#FFE4E6', x: 540, y: 530, w: 820, maxWidth: 820, h: 170 }),
+          makeShape({ shapeKind: 'rect', name: 'Card Ajuste', x: 540, y: 885, w: 900, h: 310, fillColor: '#0D211B', strokeColor: '#10B981', strokeWidth: 3, radius: 26 }),
+          makeTxt({ text: 'AJUSTE RECOMENDADO', fontFamily: 'Oswald', fontSize: 42, align: 'left', color: '#34D399', x: 540, y: 785, w: 820, maxWidth: 820, h: 56 }),
+          makeTxt({ text: 'Informe o ajuste técnico simples para melhorar estabilidade e controle.', fontFamily: 'Plus Jakarta Sans', fontSize: 31, fontWeight: 600, align: 'left', lineHeight: 1.4, color: '#D1FAE5', x: 540, y: 915, w: 820, maxWidth: 820, h: 170 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 24, align: 'center', color: '#86EFAC', x: 540, y: 1245, w: 720, h: 48 }),
+        ];
+        return s;
+      })(),
+      // Slide 5: Encerramento
+      (() => {
+        const s = createDefaultStory('05 · Encerramento');
+        s.bg = '#071310';
+        s.transition = 'slide-left';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 175),
+          makeTxt({ text: 'SALVE PARA O\nPRÓXIMO TREINO', fontFamily: 'Oswald', fontSize: 78, align: 'center', lineHeight: 1.12, color: '#FFFFFF', x: 540, y: 465, w: 880, maxWidth: 880, h: 220 }),
+          makeTxt({ text: 'Quer ajuste personalizado na execução e na divisão do seu treino? Envie uma mensagem.', fontFamily: 'Plus Jakarta Sans', fontSize: 34, fontWeight: 500, align: 'center', lineHeight: 1.4, color: '#CBD5E1', x: 540, y: 745, w: 820, maxWidth: 820, h: 170 }),
+          makeShape({ shapeKind: 'pill', name: 'Botão CTA', x: 540, y: 1005, w: 680, h: 96, fillColor: '#22C55E', radius: 48 }),
+          makeTxt({ text: 'SALVAR · ENVIAR MENSAGEM', fontFamily: 'Plus Jakarta Sans', fontSize: 30, fontWeight: 800, align: 'center', color: '#052E16', shadowPreset: 'none', shadowBlur: 0, x: 540, y: 1005, w: 620, h: 52 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, align: 'center', color: '#86EFAC', x: 540, y: 1210, w: 720, h: 52 }),
+        ];
+        return s;
+      })(),
+    ];
+    return { format: 'carousel-4-5', stories };
+  }
+
+  if (packId === 'ph-seq-educativo') {
+    const slides = [
+      { name: '01 · Capa Educativa', tag: 'GUIA PRÁTICO', title: 'TÍTULO DO SEU\nCARROSSEL\nEDUCATIVO', body: 'Subtítulo curto explicando o tema principal desta sequência.' },
+      { name: '02 · Parte 01', tag: 'PONTO 01', title: 'INFORME O\nPRIMEIRO PONTO', body: 'Explique o primeiro conceito de forma direta, sem jargões desnecessários.' },
+      { name: '03 · Parte 02', tag: 'PONTO 02', title: 'INFORME O\nSEGUNDO PONTO', body: 'Apresente um exemplo prático de como aplicar no dia a dia da academia.' },
+      { name: '04 · Parte 03', tag: 'PONTO 03', title: 'INFORME O\nTERCEIRO PONTO', body: 'Destaque um erro comum a evitar ou um detalhe de progressão.' },
+      { name: '05 · Conclusão', tag: 'RESUMO & CTA', title: 'COLOQUE EM\nPRÁTICA HOJE', body: 'Salve este conteúdo para consultar depois e chame no direct se tiver dúvidas.' },
+    ];
+    const stories = slides.map((sl, idx) => {
+      const s = createDefaultStory(sl.name);
+      s.bg = '#070B16';
+      s.transition = 'slide-left';
+      s.bgConfig = { mode: 'gradient', color1: '#1E1B4B', color2: '#070A13', angle: 145, pattern: 'grid', patternColor: '#818CF8', patternOpacity: 10, patternScale: 100 };
+      s.layers = [
+        ...makeSeqLogoLayers(540, 130),
+        makeShape({ shapeKind: 'pill', name: 'Selo Slide', x: 540, y: 270, w: 380, h: 62, fillColor: '#6366F1', radius: 32 }),
+        makeTxt({ text: `${sl.tag} · 0${idx + 1}/05`, fontFamily: 'Plus Jakarta Sans', fontSize: 24, fontWeight: 800, align: 'center', letterSpacing: 2, color: '#FFFFFF', shadowPreset: 'none', shadowBlur: 0, x: 540, y: 270, w: 350, h: 44 }),
+        makeTxt({ text: sl.title, fontFamily: 'Oswald', fontSize: idx === 0 ? 82 : 72, align: 'center', lineHeight: 1.1, color: '#FFFFFF', x: 540, y: 545, w: 880, maxWidth: 880, h: 310 }),
+        makeShape({ shapeKind: 'line', name: 'Divisor', x: 540, y: 765, w: 220, h: 8, fillColor: '#818CF8', shadowPreset: 'none', shadowBlur: 0, radius: 4 }),
+        makeTxt({ text: sl.body, fontFamily: 'Plus Jakarta Sans', fontSize: 35, fontWeight: 500, align: 'center', lineHeight: 1.45, color: '#CBD5E1', x: 540, y: 955, w: 820, maxWidth: 820, h: 240 }),
+        makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 26, align: 'center', color: '#A5B4FC', x: 540, y: 1225, w: 720, h: 48 }),
+      ];
+      return s;
+    });
+    return { format: 'carousel-4-5', stories };
+  }
+
+  if (packId === 'ph-seq-evolucao') {
+    const baLayer: BeforeAfterLayer = {
+      id: `ba_${uid()}`,
+      type: 'before-after',
+      name: 'Comparativo Antes & Depois',
+      beforeAssetId: p0,
+      afterAssetId: p2,
+      splitPercent: 50,
+      orientation: 'vertical',
+      beforeLabel: 'ANTES',
+      afterLabel: 'DEPOIS',
+      radius: 28,
+      dividerColor: '#14B8A6',
+      x: 540,
+      y: 660,
+      w: 900,
+      h: 760,
+      scale: 100,
+      rotation: 0,
+      opacity: 100,
+      blend: 'source-over',
+      shadowPreset: 'soft',
+      shadowBlur: 22,
+      visible: true,
+      locked: false,
+    };
+    const stories: StoryDoc[] = [
+      (() => {
+        const s = createDefaultStory('01 · Capa Evolução');
+        s.bg = '#071318';
+        s.transition = 'slide-left';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 145),
+          makeShape({ shapeKind: 'pill', name: 'Tag Evolução', x: 540, y: 295, w: 460, h: 64, fillColor: '#14B8A6', radius: 32 }),
+          makeTxt({ text: 'EVOLUÇÃO & CONSTÂNCIA', fontFamily: 'Plus Jakarta Sans', fontSize: 25, fontWeight: 800, align: 'center', letterSpacing: 2, color: '#042F2E', shadowPreset: 'none', shadowBlur: 0, x: 540, y: 295, w: 420, h: 44 }),
+          makeTxt({ text: 'INFORME O TÍTULO\nDA EVOLUÇÃO', fontFamily: 'Oswald', fontSize: 82, align: 'center', lineHeight: 1.1, color: '#FFFFFF', x: 540, y: 550, w: 880, maxWidth: 880, h: 250 }),
+          makeTxt({ text: 'Arraste para conferir o comparativo (2 fotos independentes) e o contexto completo.', fontFamily: 'Plus Jakarta Sans', fontSize: 34, fontWeight: 500, align: 'center', lineHeight: 1.45, color: '#CCFBF1', x: 540, y: 860, w: 820, maxWidth: 820, h: 170 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 26, align: 'center', color: '#5EEAD4', x: 540, y: 1215, w: 720, h: 50 }),
+        ];
+        return s;
+      })(),
+      (() => {
+        const s = createDefaultStory('02 · Comparativo');
+        s.bg = '#071318';
+        s.transition = 'slide-left';
+        s.filter.preset = 'gym-antes-depois';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 105),
+          makeTxt({ text: 'ANTES × DEPOIS', fontFamily: 'Oswald', fontSize: 56, align: 'center', color: '#FFFFFF', x: 540, y: 215, w: 860, h: 72 }),
+          baLayer,
+          makeTxt({ text: 'Toque para trocar Foto Antes e Foto Depois individualmente', fontFamily: 'Plus Jakarta Sans', fontSize: 26, align: 'center', color: '#99F6E4', x: 540, y: 1130, w: 860, h: 52 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 24, align: 'center', color: '#5EEAD4', x: 540, y: 1245, w: 720, h: 48 }),
+        ];
+        return s;
+      })(),
+      (() => {
+        const s = createDefaultStory('03 · Contexto');
+        s.bg = '#071318';
+        s.transition = 'slide-left';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 120),
+          makeTxt({ text: 'CONTEXTO DO PROCESSO', fontFamily: 'Oswald', fontSize: 64, align: 'center', color: '#FFFFFF', x: 540, y: 245, w: 880, h: 84 }),
+          makeShape({ shapeKind: 'rect', name: 'Card Período', x: 540, y: 505, w: 900, h: 250, fillColor: '#0D2126', strokeColor: '#14B8A6', strokeWidth: 2, radius: 26 }),
+          makeTxt({ text: 'PERÍODO & FREQUÊNCIA\nInforme o período real e a rotina semanal seguida.', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'left', lineHeight: 1.45, color: '#ECFDF5', x: 540, y: 505, w: 820, maxWidth: 820, h: 170 }),
+          makeShape({ shapeKind: 'rect', name: 'Card Foco', x: 540, y: 830, w: 900, h: 280, fillColor: '#0D2126', strokeColor: 'rgba(20,184,166,0.45)', strokeWidth: 2, radius: 26 }),
+          makeTxt({ text: 'PRINCIPAIS AJUSTES\nInforme o que foi priorizado no treino, técnica e constância.', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'left', lineHeight: 1.45, color: '#CCFBF1', x: 540, y: 830, w: 820, maxWidth: 820, h: 190 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 24, align: 'center', color: '#5EEAD4', x: 540, y: 1235, w: 720, h: 48 }),
+        ];
+        return s;
+      })(),
+      (() => {
+        const s = createDefaultStory('04 · Encerramento');
+        s.bg = '#071318';
+        s.transition = 'slide-left';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 175),
+          makeTxt({ text: 'CADA PROCESSO É ÚNICO', fontFamily: 'Oswald', fontSize: 74, align: 'center', color: '#FFFFFF', x: 540, y: 455, w: 880, maxWidth: 880, h: 110 }),
+          makeTxt({ text: 'Quer iniciar seu planejamento com acompanhamento técnico e realista? Chame no direct.', fontFamily: 'Plus Jakarta Sans', fontSize: 34, fontWeight: 500, align: 'center', lineHeight: 1.45, color: '#CCFBF1', x: 540, y: 690, w: 820, maxWidth: 820, h: 180 }),
+          makeShape({ shapeKind: 'pill', name: 'CTA Evolução', x: 540, y: 975, w: 660, h: 96, fillColor: '#14B8A6', radius: 48 }),
+          makeTxt({ text: 'FALAR COM A CONSULTORIA', fontFamily: 'Plus Jakarta Sans', fontSize: 30, fontWeight: 800, align: 'center', color: '#042F2E', shadowPreset: 'none', shadowBlur: 0, x: 540, y: 975, w: 620, h: 52 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, align: 'center', color: '#5EEAD4', x: 540, y: 1210, w: 720, h: 52 }),
+        ];
+        return s;
+      })(),
+    ];
+    return { format: 'carousel-4-5', stories };
+  }
+
+  if (packId === 'ph-seq-consultoria') {
+    const stories: StoryDoc[] = [
+      // 1. Apresentação
+      (() => {
+        const s = createDefaultStory('01 · Apresentação');
+        s.bg = '#0B091A';
+        s.transition = 'fade';
+        s.bgConfig = { mode: 'gradient', color1: '#1E1142', color2: '#080B14', angle: 165, pattern: 'mesh', patternColor: '#845EF7', patternOpacity: 12, patternScale: 100 };
+        s.layers = [
+          ...makeSeqLogoLayers(540, 180, 260, 82),
+          makeImg({ assetId: p1, name: 'Foto do Profissional', x: 540, y: 580, w: 520, h: 520, shape: 'circle', radius: 260, borderWidth: 6, borderColor: '#845EF7', shadowPreset: 'glow', shadowBlur: 28, shadowColor: '#845EF7' }),
+          makeTxt({ text: 'CONSULTORIA PH PERSONAL', fontFamily: 'Oswald', fontSize: 72, align: 'center', color: '#FFFFFF', x: 540, y: 980, w: 920, maxWidth: 920, h: 100 }),
+          makeTxt({ text: 'Informe sua formação, especialidade ou cidade', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'center', color: '#C4B5FD', x: 540, y: 1125, w: 860, maxWidth: 860, h: 90 }),
+          makeTxt({ text: 'Deslize para entender como funciona →', fontFamily: 'Plus Jakarta Sans', fontSize: 30, align: 'center', color: '#E2E8F0', x: 540, y: 1520, w: 840, h: 60 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, align: 'center', color: '#DDD6FE', x: 540, y: 1715, w: 720, h: 52 }),
+        ];
+        return s;
+      })(),
+      // 2. Como funciona
+      (() => {
+        const s = createDefaultStory('02 · Como Funciona');
+        s.bg = '#0B091A';
+        s.transition = 'slide-left';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 180, 260, 82),
+          makeTxt({ text: 'COMO FUNCIONA', fontFamily: 'Oswald', fontSize: 80, align: 'center', color: '#FFFFFF', x: 540, y: 345, w: 900, h: 100 }),
+          makeShape({ shapeKind: 'rect', name: 'Etapa 1', x: 540, y: 630, w: 900, h: 250, fillColor: '#131A2E', strokeColor: '#845EF7', strokeWidth: 2, radius: 28 }),
+          makeTxt({ text: '1. ANAMNESE & OBJETIVOS\nInforme como o aluno envia rotina, histórico e metas.', fontFamily: 'Plus Jakarta Sans', fontSize: 33, fontWeight: 600, align: 'left', lineHeight: 1.45, x: 540, y: 630, w: 820, maxWidth: 820, h: 170 }),
+          makeShape({ shapeKind: 'rect', name: 'Etapa 2', x: 540, y: 945, w: 900, h: 250, fillColor: '#131A2E', strokeColor: 'rgba(132,94,247,0.45)', strokeWidth: 2, radius: 28 }),
+          makeTxt({ text: '2. PRESCRIÇÃO INDIVIDUAL\nInforme a plataforma ou formato de entrega do treino.', fontFamily: 'Plus Jakarta Sans', fontSize: 33, fontWeight: 600, align: 'left', lineHeight: 1.45, x: 540, y: 945, w: 820, maxWidth: 820, h: 170 }),
+          makeShape({ shapeKind: 'rect', name: 'Etapa 3', x: 540, y: 1260, w: 900, h: 250, fillColor: '#131A2E', strokeColor: 'rgba(132,94,247,0.45)', strokeWidth: 2, radius: 28 }),
+          makeTxt({ text: '3. AJUSTES & REVISÕES\nInforme a periodicidade das trocas e revisões.', fontFamily: 'Plus Jakarta Sans', fontSize: 33, fontWeight: 600, align: 'left', lineHeight: 1.45, x: 540, y: 1260, w: 820, maxWidth: 820, h: 170 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, align: 'center', color: '#C4B5FD', x: 540, y: 1715, w: 720, h: 52 }),
+        ];
+        return s;
+      })(),
+      // 3. Acompanhamento
+      (() => {
+        const s = createDefaultStory('03 · Acompanhamento');
+        s.bg = '#0B091A';
+        s.transition = 'slide-left';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 180, 260, 82),
+          makeTxt({ text: 'ACOMPANHAMENTO', fontFamily: 'Oswald', fontSize: 78, align: 'center', color: '#FFFFFF', x: 540, y: 345, w: 920, h: 100 }),
+          makeImg({ assetId: p3, name: 'Foto de Acompanhamento', x: 540, y: 740, w: 900, h: 560, fitMode: 'cover' }),
+          makeShape({ shapeKind: 'rect', name: 'Card Suporte', x: 540, y: 1300, w: 900, h: 420, fillColor: '#131A2E', strokeColor: '#845EF7', strokeWidth: 3, radius: 30 }),
+          makeTxt({ text: '✓ Análise de vídeos de execução (quando aplicável)\n✓ Ajustes conforme sua rotina semanal\n✓ Canal direto para dúvidas técnicas', fontFamily: 'Plus Jakarta Sans', fontSize: 33, fontWeight: 600, align: 'left', lineHeight: 1.55, x: 540, y: 1300, w: 820, maxWidth: 820, h: 310 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, align: 'center', color: '#C4B5FD', x: 540, y: 1715, w: 720, h: 52 }),
+        ];
+        return s;
+      })(),
+      // 4. Dúvidas
+      (() => {
+        const s = createDefaultStory('04 · Dúvidas');
+        s.bg = '#0B091A';
+        s.transition = 'slide-left';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 180, 260, 82),
+          makeTxt({ text: 'DÚVIDAS FREQUENTES', fontFamily: 'Oswald', fontSize: 78, align: 'center', color: '#FFFFFF', x: 540, y: 345, w: 920, h: 100 }),
+          makeShape({ shapeKind: 'rect', name: 'Dúvida 1', x: 540, y: 660, w: 900, h: 270, fillColor: '#131A2E', strokeColor: 'rgba(132,94,247,0.45)', strokeWidth: 2, radius: 26 }),
+          makeTxt({ text: 'P: Serve para quem está começando?\nR: Informe aqui como adapta para cada nível.', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'left', lineHeight: 1.45, x: 540, y: 660, w: 820, maxWidth: 820, h: 190 }),
+          makeShape({ shapeKind: 'rect', name: 'Dúvida 2', x: 540, y: 990, w: 900, h: 270, fillColor: '#131A2E', strokeColor: 'rgba(132,94,247,0.45)', strokeWidth: 2, radius: 26 }),
+          makeTxt({ text: 'P: Como funcionam os horários/vagas?\nR: Informe a disponibilidade atual ou modalidade.', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'left', lineHeight: 1.45, x: 540, y: 990, w: 820, maxWidth: 820, h: 190 }),
+          makeShape({ shapeKind: 'rect', name: 'Dúvida 3', x: 540, y: 1320, w: 900, h: 270, fillColor: '#131A2E', strokeColor: 'rgba(132,94,247,0.45)', strokeWidth: 2, radius: 26 }),
+          makeTxt({ text: 'P: Treino em casa ou academia?\nR: Informe os ambientes e equipamentos atendidos.', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 600, align: 'left', lineHeight: 1.45, x: 540, y: 1320, w: 820, maxWidth: 820, h: 190 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, align: 'center', color: '#C4B5FD', x: 540, y: 1715, w: 720, h: 52 }),
+        ];
+        return s;
+      })(),
+      // 5. Contato
+      (() => {
+        const s = createDefaultStory('05 · Contato');
+        s.bg = '#0B091A';
+        s.transition = 'fade';
+        s.layers = [
+          ...makeSeqLogoLayers(540, 210, 280, 86),
+          makeTxt({ text: 'VAMOS COMEÇAR?', fontFamily: 'Oswald', fontSize: 88, align: 'center', color: '#FFFFFF', x: 540, y: 560, w: 900, h: 120 }),
+          makeTxt({ text: 'Informe aqui os canais de atendimento, horários disponíveis e como enviar mensagem.', fontFamily: 'Plus Jakarta Sans', fontSize: 36, fontWeight: 500, align: 'center', lineHeight: 1.45, color: '#CBD5E1', x: 540, y: 810, w: 840, maxWidth: 840, h: 200 }),
+          makeShape({ shapeKind: 'pill', name: 'CTA Contato', x: 540, y: 1185, w: 760, h: 112, fillColor: '#845EF7', radius: 56 }),
+          makeTxt({ text: 'CHAME NO DIRECT OU WHATSAPP', fontFamily: 'Plus Jakarta Sans', fontSize: 32, fontWeight: 800, align: 'center', color: '#FFFFFF', shadowPreset: 'none', shadowBlur: 0, x: 540, y: 1185, w: 700, h: 58 }),
+          makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 30, align: 'center', color: '#DDD6FE', x: 540, y: 1680, w: 720, h: 56 }),
+        ];
+        return s;
+      })(),
+    ];
+    return { format: 'story-9-16', stories };
+  }
+
+  if (packId === 'ph-seq-ranking') {
+    const makeRankingSlide = (title: string, subtitle: string, unitPlaceholder: string, accentHex: string, slideName: string): StoryDoc => {
+      const s = createDefaultStory(slideName);
+      s.bg = '#0B0F1A';
+      s.transition = 'slide-left';
+      s.layers = [
+        ...makeSeqLogoLayers(540, 175, 260, 80),
+        makeTxt({ text: title, fontFamily: 'Oswald', fontSize: 78, align: 'center', color: '#FFFFFF', x: 540, y: 315, w: 940, maxWidth: 940, h: 100 }),
+        makeTxt({ text: subtitle, fontFamily: 'Plus Jakarta Sans', fontSize: 27, fontWeight: 700, align: 'center', letterSpacing: 2, color: accentHex, x: 540, y: 410, w: 900, maxWidth: 900, h: 52 }),
+        makeShape({ shapeKind: 'rect', name: 'Posição 1', x: 540, y: 635, w: 900, h: 190, fillColor: '#1E2433', strokeColor: '#FACC15', strokeWidth: 4, radius: 26 }),
+        makeTxt({ text: '1º', fontFamily: 'Oswald', fontSize: 64, align: 'left', color: '#FACC15', x: 180, y: 635, w: 120, h: 86 }),
+        makeTxt({ text: 'Nome 1 / Nome 2 (empate)', fontFamily: 'Plus Jakarta Sans', fontSize: 36, fontWeight: 700, align: 'left', color: '#FFFFFF', x: 495, y: 635, w: 470, maxWidth: 470, h: 72 }),
+        makeTxt({ text: unitPlaceholder, fontFamily: 'JetBrains Mono', fontSize: 27, fontWeight: 600, align: 'right', color: '#FDE047', x: 845, y: 635, w: 235, h: 60 }),
+        makeShape({ shapeKind: 'rect', name: 'Posição 2', x: 540, y: 865, w: 900, h: 180, fillColor: '#141B2B', strokeColor: '#94A3B8', strokeWidth: 3, radius: 26 }),
+        makeTxt({ text: '2º', fontFamily: 'Oswald', fontSize: 60, align: 'left', color: '#CBD5E1', x: 180, y: 865, w: 120, h: 82 }),
+        makeTxt({ text: 'Informe o nome', fontFamily: 'Plus Jakarta Sans', fontSize: 36, fontWeight: 700, align: 'left', color: '#F8FAFC', x: 495, y: 865, w: 470, maxWidth: 470, h: 70 }),
+        makeTxt({ text: unitPlaceholder, fontFamily: 'JetBrains Mono', fontSize: 27, fontWeight: 600, align: 'right', color: '#CBD5E1', x: 845, y: 865, w: 235, h: 60 }),
+        makeShape({ shapeKind: 'rect', name: 'Posição 3', x: 540, y: 1085, w: 900, h: 180, fillColor: '#141B2B', strokeColor: accentHex, strokeWidth: 3, radius: 26 }),
+        makeTxt({ text: '3º', fontFamily: 'Oswald', fontSize: 60, align: 'left', color: accentHex, x: 180, y: 1085, w: 120, h: 82 }),
+        makeTxt({ text: 'Nome 3 / Nome 4 (empate)', fontFamily: 'Plus Jakarta Sans', fontSize: 36, fontWeight: 700, align: 'left', color: '#F8FAFC', x: 495, y: 1085, w: 470, maxWidth: 470, h: 70 }),
+        makeTxt({ text: unitPlaceholder, fontFamily: 'JetBrains Mono', fontSize: 27, fontWeight: 600, align: 'right', color: accentHex, x: 845, y: 1085, w: 235, h: 60 }),
+        makeShape({ shapeKind: 'rect', name: 'Posição 4', x: 540, y: 1305, w: 900, h: 165, fillColor: '#111827', strokeColor: 'rgba(255,255,255,0.16)', strokeWidth: 2, radius: 24 }),
+        makeTxt({ text: '4º', fontFamily: 'Oswald', fontSize: 52, align: 'left', color: '#94A3B8', x: 180, y: 1305, w: 120, h: 74 }),
+        makeTxt({ text: 'Informe o nome (opcional)', fontFamily: 'Plus Jakarta Sans', fontSize: 33, fontWeight: 600, align: 'left', color: '#E2E8F0', x: 495, y: 1305, w: 470, maxWidth: 470, h: 64 }),
+        makeTxt({ text: unitPlaceholder, fontFamily: 'JetBrains Mono', fontSize: 26, fontWeight: 600, align: 'right', color: '#94A3B8', x: 845, y: 1305, w: 235, h: 58 }),
+        makeTxt({ text: 'Posições, nomes (inclusive empates) e valores 100% manuais', fontFamily: 'Plus Jakarta Sans', fontSize: 25, align: 'center', color: '#94A3B8', x: 540, y: 1555, w: 880, h: 56 }),
+        makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, align: 'center', color: '#FDE68A', x: 540, y: 1715, w: 720, h: 52 }),
+      ];
+      return s;
+    };
+
+    const capa = (() => {
+      const s = createDefaultStory('01 · Capa Ranking');
+      s.bg = '#0B0F1A';
+      s.transition = 'fade';
+      s.bgConfig = { mode: 'gradient', color1: '#231A0E', color2: '#080B14', angle: 160, pattern: 'grid', patternColor: '#F59E0B', patternOpacity: 10, patternScale: 100 };
+      s.layers = [
+        ...makeSeqLogoLayers(540, 200, 280, 86),
+        makeShape({ shapeKind: 'pill', name: 'Selo Semana', x: 540, y: 420, w: 500, h: 72, fillColor: '#F59E0B', radius: 36 }),
+        makeTxt({ text: 'INFORME A SEMANA / PERÍODO', fontFamily: 'Plus Jakarta Sans', fontSize: 26, fontWeight: 800, align: 'center', letterSpacing: 2, color: '#111827', shadowPreset: 'none', shadowBlur: 0, x: 540, y: 420, w: 460, h: 48 }),
+        makeTxt({ text: 'RANKING SEMANAL\nPH PERSONAL', fontFamily: 'Oswald', fontSize: 94, align: 'center', lineHeight: 1.08, color: '#FFFFFF', x: 540, y: 740, w: 920, maxWidth: 920, h: 280 }),
+        makeTxt({ text: 'Confira a seguir os destaques manuais de frequência e tonelagem.', fontFamily: 'Plus Jakarta Sans', fontSize: 36, fontWeight: 500, align: 'center', lineHeight: 1.45, color: '#E2E8F0', x: 540, y: 1120, w: 840, maxWidth: 840, h: 170 }),
+        makeTxt({ text: 'Arraste para ver as tabelas →', fontFamily: 'Plus Jakarta Sans', fontSize: 30, align: 'center', color: '#FACC15', x: 540, y: 1470, w: 840, h: 56 }),
+        makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, align: 'center', color: '#FDE68A', x: 540, y: 1715, w: 720, h: 52 }),
+      ];
+      return s;
+    })();
+
+    const freq = makeRankingSlide('RANKING DE FREQUÊNCIA', 'INFORME A SEMANA · EDIÇÃO MANUAL', 'Informe treinos', '#F59E0B', '02 · Frequência');
+    const ton = makeRankingSlide('RANKING DE TONELAGEM', 'INFORME A SEMANA · VOLUME MANUAL', 'Informe kg', '#EF4444', '03 · Tonelagem');
+
+    const fechamento = (() => {
+      const s = createDefaultStory('04 · Encerramento');
+      s.bg = '#0B0F1A';
+      s.transition = 'fade';
+      s.layers = [
+        ...makeSeqLogoLayers(540, 200, 280, 86),
+        makeTxt({ text: 'CONSTÂNCIA CONSTRÓI\nRESULTADO', fontFamily: 'Oswald', fontSize: 82, align: 'center', lineHeight: 1.12, color: '#FFFFFF', x: 540, y: 575, w: 900, maxWidth: 900, h: 240 }),
+        makeTxt({ text: 'Escreva aqui sua mensagem de parabenização aos alunos da semana.', fontFamily: 'Plus Jakarta Sans', fontSize: 36, fontWeight: 500, align: 'center', lineHeight: 1.45, color: '#CBD5E1', x: 540, y: 895, w: 840, maxWidth: 840, h: 190 }),
+        makeShape({ shapeKind: 'pill', name: 'CTA Ranking', x: 540, y: 1230, w: 660, h: 98, fillColor: '#F59E0B', radius: 50 }),
+        makeTxt({ text: 'INFORME O PRÓXIMO DESAFIO', fontFamily: 'Plus Jakarta Sans', fontSize: 30, fontWeight: 800, align: 'center', color: '#111827', shadowPreset: 'none', shadowBlur: 0, x: 540, y: 1230, w: 620, h: 52 }),
+        makeTxt({ text: brand.handle || '@phpersonalmg', fontFamily: 'JetBrains Mono', fontSize: 28, align: 'center', color: '#FDE68A', x: 540, y: 1715, w: 720, h: 52 }),
+      ];
+      return s;
+    })();
+
+    return { format: 'story-9-16', stories: [capa, freq, ton, fechamento] };
+  }
 
   if (packId === 'carrossel-educativo') {
     const slideConfigs = [

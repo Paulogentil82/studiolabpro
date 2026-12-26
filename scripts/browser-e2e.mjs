@@ -3319,6 +3319,175 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('B29 — Sequências PH Personal (5 novas): adicionar páginas preservando projeto, empate manual, reload e backup', async () => {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true });
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studiolab-b29-'));
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // Criar conteúdo prévio na página 1 (aplicar filtro) para validar preservação
+      await page.locator('aside nav').getByRole('button', { name: 'Filtros Pro' }).click();
+      await page.locator('aside').getByRole('button', { name: 'Academia', exact: true }).click();
+      await page.locator('aside').getByRole('button', { name: 'Academia Natural', exact: true }).click();
+      await page.waitForTimeout(400);
+
+      // Abrir Biblioteca -> aba Sequências
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^Sequências \(\d+\)$/ }).click();
+      await lib.locator('[data-sequence-id="ph-seq-ranking"]').click();
+
+      // Confirmar que a proteção oferece "Adicionar 4 páginas" preservando o projeto atual
+      const addPagesBtn = lib.getByRole('button', { name: /Adicionar 4 páginas/i });
+      await addPagesBtn.waitFor({ state: 'visible' });
+      await addPagesBtn.click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      let st = await readAllRawIDBStores(page);
+      assert.equal(st.workspace[0].stories.length, 5, 'Adicionar 4 páginas após página 1 com conteúdo deve resultar em 5 páginas');
+
+      // Abrir página 3 (Ranking de Frequência) e editar manualmente com empate
+      const slide3 = st.workspace[0].stories[2];
+      const rankSticker = slide3.layers.find((l) => l.type === 'sticker' && l.text.includes('1º'));
+      assert.ok(rankSticker, 'Slide de frequência deve ter camada de texto de ranking');
+
+      // Selecionar slide 3 na barra de páginas do TopBar
+      await page.getByText(slide3.name, { exact: false }).first().click();
+      await page.waitForTimeout(400);
+
+      // Selecionar a camada de ranking via painel Camadas (aside esquerdo) e editar via Edição Rápida
+      await page.locator('aside').first().getByText(rankSticker.name, { exact: false }).first().click();
+      await page.waitForTimeout(250);
+      await page.getByRole('button', { name: 'Editar', exact: true }).click();
+      const qm = page.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+      const textarea = qm.locator('textarea').first();
+      await textarea.fill('1º (empate) Aluno A · Informe\n1º (empate) Aluno B · Informe');
+      await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      // Recarregar página e verificar persistência
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+      st = await readAllRawIDBStores(page);
+      assert.equal(st.workspace[0].stories.length, 5);
+      const reloadedTxt = st.workspace[0].stories[2].layers.find((l) => l.id === rankSticker.id);
+      assert.ok(reloadedTxt && reloadedTxt.text.includes('1º (empate) Aluno B'), 'Edição manual com empate deve persistir após reload');
+
+      // Exportar backup do projeto e verificar 5 páginas preservadas
+      await page.locator('aside nav').getByRole('button', { name: 'Marca', exact: true }).click();
+      await page.waitForTimeout(250);
+      const [dl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.locator('aside').getByRole('button', { name: /Exportar \.json/ }).click(),
+      ]);
+      const backupPath = path.join(tmpDir, `b29-seq-${Date.now()}.json`);
+      await dl.saveAs(backupPath);
+      const json = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
+      assert.equal(json.projects[0].stories.length, 5, 'Backup deve preservar todas as 5 páginas');
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('B30 — Acabamentos Rápidos no Celular (390×844 e 390×460): sombra, contorno, filtro Academia, Desfazer/Refazer e botão Concluir acessível', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const mpage = await context.newPage();
+      await mpage.goto(baseUrl, { waitUntil: 'networkidle' });
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').waitFor({ state: 'visible', timeout: 15000 });
+      await mpage.waitForFunction(() => document.querySelector('canvas') !== null, null, { timeout: 15000 });
+      await mpage.waitForTimeout(600);
+
+      // Abrir modelo PH com foto + texto (PH · Exercício em Destaque)
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Modelos' }).click();
+      const lib = mpage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^Sequências \(\d+\)$/ }).click();
+      await lib.locator('[data-sequence-id="ph-seq-exercicio"]').click();
+      await lib.getByRole('button', { name: /Substituir projeto|Criar nova página/i }).first().click();
+      await lib.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(800);
+
+      const initSt = await readAllRawIDBStores(mpage);
+      const initStory = initSt.workspace[0].stories.find((s) => s.id === initSt.workspace[0].currentStoryId);
+      const stickerLayer = initStory.layers.find((l) => l.type === 'sticker');
+      const imgLayer = initStory.layers.find((l) => l.type === 'image');
+      assert.ok(stickerLayer && imgLayer, 'Sequência ph-seq-exercicio deve conter camada de texto e imagem');
+
+      // 1. Selecionar camada de texto via Camadas e abrir Edição Rápida
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Camadas' }).click();
+      const drawer = mpage.locator('aside').first();
+      await drawer.waitFor({ state: 'visible' });
+      await drawer.getByText(stickerLayer.name, { exact: false }).first().click();
+      await mpage.locator('button[aria-label="Fechar painel de camadas"]').click();
+      await mpage.getByRole('button', { name: 'Editar', exact: true }).click();
+      const qm = mpage.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+
+      // Verificar controles compatíveis com texto (sombra + contorno) e ausência de filtro de foto
+      await qm.getByTestId('quick-edit-acabamentos').waitFor({ state: 'visible' });
+      assert.equal(await qm.getByTestId('quick-filter-gym-natural').count(), 0, 'Camada de texto não deve exibir filtros de foto');
+
+      await qm.getByTestId('quick-shadow-dir-right').click();
+      await qm.getByTestId('quick-outline-dark').click();
+      await mpage.waitForTimeout(300);
+
+      // Testar Desfazer e Refazer dentro do modal
+      await qm.getByTestId('quick-edit-undo').click();
+      await mpage.waitForTimeout(200);
+      await qm.getByTestId('quick-edit-redo').click();
+      await mpage.waitForTimeout(200);
+
+      // Simular altura reduzida (390x460 = teclado aberto) e confirmar que Concluir Edição segue visível e clicável
+      await mpage.setViewportSize({ width: 390, height: 460 });
+      await mpage.waitForTimeout(250);
+      const doneBtn = qm.getByTestId('quick-edit-done');
+      const doneBox = await doneBtn.boundingBox();
+      assert.ok(doneBox && doneBox.y + doneBox.height <= 460 && doneBox.height >= 36, `Botão Concluir Edição deve estar acessível em 390x460: ${JSON.stringify(doneBox)}`);
+
+      // Testar Restaurar efeito e fechar
+      await qm.getByTestId('quick-edit-restore-effects').click();
+      await mpage.waitForTimeout(200);
+      await doneBtn.click();
+      await qm.waitFor({ state: 'hidden' });
+
+      // 2. Restaurar viewport 390x844, selecionar camada de foto e aplicar filtro Academia Natural
+      await mpage.setViewportSize({ width: 390, height: 844 });
+      await mpage.waitForTimeout(250);
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Camadas' }).click();
+      await drawer.waitFor({ state: 'visible' });
+      await mpage.waitForTimeout(350);
+      await drawer.getByText(imgLayer.name, { exact: false }).first().evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+      });
+      await mpage.waitForTimeout(200);
+      await mpage.locator('button[aria-label="Fechar painel de camadas"]').click();
+      await mpage.waitForTimeout(200);
+      await mpage.getByRole('button', { name: 'Ajustar enquadramento' }).click();
+      await qm.waitFor({ state: 'visible' });
+
+      await qm.getByTestId('quick-filter-gym-natural').click();
+      await qm.getByTestId('quick-shadow-soft').click();
+      await qm.getByTestId('quick-edit-done').click();
+      await qm.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(800);
+
+      const st = await readAllRawIDBStores(mpage);
+      const active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
+      assert.equal(active.filter.preset, 'gym-natural', 'Filtro Academia Natural aplicado no QuickEditModal deve persistir');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 
