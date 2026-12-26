@@ -131,6 +131,8 @@ export type PhotoFilmPreset =
   | 'warm-vintage';
 
 export interface PhotoGradingConfig {
+  filterPreset?: string; // Per-photo preset ID (from FILTER_PRESETS), independent of story.filter
+  filterIntensity?: number; // 0 to 100
   filmPreset?: PhotoFilmPreset;
   brightness?: number; // 50 to 150
   contrast?: number; // 50 to 150

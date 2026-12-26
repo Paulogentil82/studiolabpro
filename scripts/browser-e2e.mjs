@@ -3483,9 +3483,192 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
 
       const st = await readAllRawIDBStores(mpage);
       const active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
-      assert.equal(active.filter.preset, 'gym-natural', 'Filtro Academia Natural aplicado no QuickEditModal deve persistir');
+      assert.equal(active.filter.preset, 'original', 'Filtro geral da página deve permanecer original');
+      const updatedImg = active.layers.find((l) => l.id === imgLayer.id);
+      assert.equal(
+        updatedImg?.grading?.filterPreset,
+        'gym-natural',
+        'Filtro Academia Natural aplicado no QuickEditModal deve persistir apenas na camada da foto'
+      );
     } finally {
       await context.close();
+    }
+  });
+
+  it('B31 — Filtro independente por foto nos Acabamentos Rápidos: duas fotos com cores distintas, prévia/PNG, Restaurar efeito, Undo/Redo, reload e backup', async () => {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true });
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studiolab-b31-'));
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // Gerar duas fotos com cores distintas (vermelha e azul)
+      const [photoRed, photoBlue] = await page.evaluate(() => {
+        const makePng = (fill) => {
+          const c = document.createElement('canvas');
+          c.width = 400;
+          c.height = 400;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = fill;
+          ctx.fillRect(0, 0, 400, 400);
+          return c.toDataURL('image/png').split(',')[1];
+        };
+        return [makePng('#FF1E1E'), makePng('#1E3CFF')];
+      });
+      const redPath = path.join(tmpDir, 'foto-vermelha.png');
+      const bluePath = path.join(tmpDir, 'foto-azul.png');
+      fs.writeFileSync(redPath, Buffer.from(photoRed, 'base64'));
+      fs.writeFileSync(bluePath, Buffer.from(photoBlue, 'base64'));
+
+      // 1. Adicionar Foto A (vermelha) e movê-la para a metade superior do Story
+      const rightAside = page.locator('aside').last();
+      await rightAside.locator('nav').getByRole('button', { name: 'Fotos & Grades', exact: true }).click();
+      await page.waitForTimeout(250);
+      await rightAside.locator('input[type="file"][accept="image/*"]').first().setInputFiles(redPath);
+      await page.waitForTimeout(600);
+
+      const canvasBox = await page.locator('canvas').first().boundingBox();
+      assert.ok(canvasBox && canvasBox.width > 100 && canvasBox.height > 100);
+      const cx = canvasBox.x + canvasBox.width / 2;
+      const cy = canvasBox.y + canvasBox.height / 2;
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx, canvasBox.y + canvasBox.height * 0.24, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForTimeout(300);
+
+      // 2. Adicionar Foto B (azul) e movê-la para a metade inferior do Story
+      await rightAside.locator('input[type="file"][accept="image/*"]').first().setInputFiles(bluePath);
+      await page.waitForTimeout(600);
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx, canvasBox.y + canvasBox.height * 0.76, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForTimeout(300);
+
+      // 3. Aplicar um filtro geral discreto na página ("Academia Natural") para garantir que ele é preservado
+      await rightAside.locator('nav').getByRole('button', { name: 'Filtros Pro', exact: true }).click();
+      await rightAside.getByRole('button', { name: 'Academia', exact: true }).click();
+      await rightAside.getByRole('button', { name: 'Academia Natural', exact: true }).click();
+      await page.waitForTimeout(1000);
+
+      let st = await readAllRawIDBStores(page);
+      let active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
+      const imgLayers = active.layers.filter((l) => l.type === 'image');
+      assert.ok(imgLayers.length >= 2, `Página deve conter pelo menos 2 camadas de imagem (atual=${imgLayers.length})`);
+      const uploadedTwo = imgLayers.slice(-2).sort((a, b) => a.y - b.y);
+      const photoA = uploadedTwo[0];
+      const photoB = uploadedTwo[1];
+
+      // 4. Selecionar Foto A via Camadas e aplicar Preto e Branco apenas nela via QuickEditModal
+      await page.locator('aside').first().getByText(photoA.name, { exact: false }).first().evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+      });
+      await page.waitForTimeout(250);
+      await page.getByRole('button', { name: 'Ajustar enquadramento' }).click();
+      const qm = page.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      await qm.waitFor({ state: 'visible' });
+      await qm.getByTestId('quick-filter-gym-pb').click();
+      await qm.getByTestId('quick-edit-done').click();
+      await qm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      st = await readAllRawIDBStores(page);
+      active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
+      const savedA = active.layers.find((l) => l.id === photoA.id);
+      const savedB = active.layers.find((l) => l.id === photoB.id);
+      assert.equal(savedA.grading?.filterPreset, 'gym-pb', 'Foto A deve receber gym-pb');
+      assert.equal(savedB.grading?.filterPreset, undefined, 'Foto B não deve ser alterada ao filtrar Foto A');
+      assert.equal(active.filter.preset, 'gym-natural', 'Filtro geral da página deve permanecer preservado');
+
+      // 5. Exportar PNG HD e confirmar pixel monocromático na Foto A e azul preservado na Foto B
+      const [dl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar HD' }).click(),
+      ]);
+      const pngPath = path.join(tmpDir, `b31-two-photos-${Date.now()}.png`);
+      await dl.saveAs(pngPath);
+      const pngCheck = await page.evaluate(
+        async ({ b64, ax, ay, bx, by }) => {
+          const img = new Image();
+          img.src = `data:image/png;base64,${b64}`;
+          await new Promise((res, rej) => {
+            img.onload = res;
+            img.onerror = rej;
+          });
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          const pa = ctx.getImageData(Math.round(ax), Math.round(ay), 1, 1).data;
+          const pb = ctx.getImageData(Math.round(bx), Math.round(by), 1, 1).data;
+          return {
+            w: c.width,
+            h: c.height,
+            a: { r: pa[0], g: pa[1], b: pa[2] },
+            b: { r: pb[0], g: pb[1], b: pb[2] },
+          };
+        },
+        {
+          b64: fs.readFileSync(pngPath).toString('base64'),
+          ax: savedA.x,
+          ay: savedA.y,
+          bx: savedB.x,
+          by: savedB.y,
+        }
+      );
+      assert.equal(pngCheck.w, 1080);
+      assert.equal(pngCheck.h, 1920);
+      assert.ok(
+        Math.abs(pngCheck.a.r - pngCheck.a.g) <= 12 && Math.abs(pngCheck.a.g - pngCheck.a.b) <= 12,
+        `Foto A no PNG exportado deve estar em Preto e Branco: ${JSON.stringify(pngCheck.a)}`
+      );
+      assert.ok(
+        pngCheck.b.b > pngCheck.b.r + 100,
+        `Foto B no PNG exportado deve permanecer azul sem filtro P&B: ${JSON.stringify(pngCheck.b)}`
+      );
+
+      // 6. Recarregar e confirmar persistência após reload
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+      st = await readAllRawIDBStores(page);
+      active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
+      assert.equal(active.layers.find((l) => l.id === photoA.id).grading?.filterPreset, 'gym-pb');
+      assert.equal(active.layers.find((l) => l.id === photoB.id).grading?.filterPreset, undefined);
+      assert.equal(active.filter.preset, 'gym-natural');
+
+      // 7. Usar "Restaurar efeito" na Foto A -> limpa só Foto A, sem alterar story.filter nem Foto B, e validar Undo/Redo
+      await page.locator('aside').first().getByText(photoA.name, { exact: false }).first().evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+      });
+      await page.waitForTimeout(250);
+      await page.getByRole('button', { name: 'Ajustar enquadramento' }).click();
+      await qm.waitFor({ state: 'visible' });
+      await qm.getByTestId('quick-edit-restore-effects').click();
+      await page.waitForTimeout(900);
+
+      st = await readAllRawIDBStores(page);
+      active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
+      assert.equal(active.layers.find((l) => l.id === photoA.id).grading?.filterPreset, undefined, 'Restaurar efeito deve limpar filtro apenas da Foto A');
+      assert.equal(active.filter.preset, 'gym-natural', 'Restaurar efeito na Foto A não deve alterar o filtro geral da página');
+
+      await qm.getByTestId('quick-edit-undo').click();
+      await page.waitForTimeout(900);
+      st = await readAllRawIDBStores(page);
+      active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
+      assert.equal(active.layers.find((l) => l.id === photoA.id).grading?.filterPreset, 'gym-pb', 'Desfazer deve restaurar gym-pb na Foto A');
+
+      await qm.getByTestId('quick-edit-redo').click();
+      await page.waitForTimeout(300);
+      await qm.getByTestId('quick-edit-done').click();
+      await qm.waitFor({ state: 'hidden' });
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

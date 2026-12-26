@@ -148,7 +148,8 @@ export const DUOTONE_PALETTES: DuotonePaletteDef[] = [
 export function hasActivePhotoGrading(g?: PhotoGradingConfig): boolean {
   if (!g) return false;
   return Boolean(
-    (g.filmPreset && g.filmPreset !== 'none') ||
+    (g.filterPreset && g.filterPreset !== 'original' && (g.filterIntensity ?? 100) > 0) ||
+      (g.filmPreset && g.filmPreset !== 'none') ||
       (g.brightness !== undefined && g.brightness !== 100) ||
       (g.contrast !== undefined && g.contrast !== 100) ||
       (g.saturation !== undefined && g.saturation !== 100) ||

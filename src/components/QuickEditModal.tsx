@@ -40,19 +40,11 @@ export const QuickEditModal: React.FC = () => {
     reportStorageError,
     showToast,
     brand,
-    updateCurrentStory,
     canUndo,
     canRedo,
     undo,
     redo,
   } = useStudio();
-
-  const setFilter = (
-    patch: Partial<{ preset: string; intensity: number }>,
-    commit = false
-  ) => {
-    updateCurrentStory((s) => ({ ...s, filter: { ...s.filter, ...patch } }), commit);
-  };
 
   const [uploadingSlot, setUploadingSlot] = useState<'before' | 'after' | 'image' | 'grid' | null>(null);
   const [baFramingTab, setBaFramingTab] = useState<'before' | 'after'>('before');
@@ -935,14 +927,17 @@ export const QuickEditModal: React.FC = () => {
                       if (l.type === 'shape') {
                         return { ...l, shadowPreset: 'none', shadowBlur: 0, opacity: 100 };
                       }
+                      if (l.type === 'image') {
+                        const nextGrading = l.grading
+                          ? { ...l.grading, filterPreset: undefined, filterIntensity: undefined }
+                          : undefined;
+                        return { ...l, shadowPreset: 'none', shadowBlur: 0, grading: nextGrading };
+                      }
                       return { ...l, shadowPreset: 'none', shadowBlur: 0 };
                     },
                     true
                   );
-                  if (layer.type === 'image') {
-                    setFilter({ preset: 'original', intensity: 100 }, true);
-                  }
-                  showToast('Acabamentos restaurados para o padrão');
+                  showToast('Acabamentos da camada restaurados para o padrão');
                 }}
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-200 transition"
               >
@@ -1160,57 +1155,90 @@ export const QuickEditModal: React.FC = () => {
               </div>
             )}
 
-            {/* Filtros de foto e intensidade (apenas para camadas de imagem) */}
-            {layer.type === 'image' && currentStory && (
-              <div className="space-y-1.5 border-t border-white/10 pt-2">
-                <span className="text-[11px] font-semibold text-slate-300 block">
-                  Filtro da Foto (Academia)
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_GYM_FILTER_IDS.map((fid) => {
-                    const preset = FILTER_PRESETS.find((p) => p.id === fid);
-                    if (!preset) return null;
-                    const active = currentStory.filter.preset === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        data-testid={`quick-filter-${preset.id}`}
-                        onClick={() => setFilter({ preset: preset.id }, true)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition min-h-[32px] ${
-                          active ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
-                          style={{ backgroundColor: preset.dot }}
-                        />
-                        {preset.name}
-                      </button>
-                    );
-                  })}
+            {/* Filtros de foto e intensidade (apenas para esta camada de imagem) */}
+            {layer.type === 'image' && (() => {
+              const activeLayerPreset = layer.grading?.filterPreset || 'original';
+              const activeLayerIntensity = layer.grading?.filterIntensity ?? 100;
+              return (
+                <div className="space-y-1.5 border-t border-white/10 pt-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-300 block">
+                      Filtro da Foto (Academia)
+                    </span>
+                    <span className="text-[10px] text-slate-400">Só esta foto</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_GYM_FILTER_IDS.map((fid) => {
+                      const preset = FILTER_PRESETS.find((p) => p.id === fid);
+                      if (!preset) return null;
+                      const active = activeLayerPreset === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          data-testid={`quick-filter-${preset.id}`}
+                          onClick={() =>
+                            updateLayer(
+                              layer.id,
+                              (l) =>
+                                l.type === 'image'
+                                  ? {
+                                      ...l,
+                                      grading: {
+                                        ...(l.grading || {}),
+                                        filterPreset: preset.id === 'original' ? undefined : preset.id,
+                                        filterIntensity:
+                                          preset.id === 'original'
+                                            ? undefined
+                                            : l.grading?.filterIntensity ?? 100,
+                                      },
+                                    }
+                                  : l,
+                              true
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition min-h-[32px] ${
+                            active ? 'bg-[#845EF7] text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                          }`}
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0"
+                            style={{ backgroundColor: preset.dot }}
+                          />
+                          {preset.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {activeLayerPreset !== 'original' && (
+                    <>
+                      <div className="flex items-center justify-between text-[11px] text-slate-300 pt-0.5">
+                        <span>Intensidade do filtro</span>
+                        <span className="font-mono text-slate-200">{Math.round(activeLayerIntensity)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Intensidade do filtro"
+                        min={0}
+                        max={100}
+                        value={activeLayerIntensity}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          updateLayer(layer.id, (l) =>
+                            l.type === 'image'
+                              ? { ...l, grading: { ...(l.grading || {}), filterIntensity: val } }
+                              : l
+                          );
+                        }}
+                        onMouseUp={() => commitHistory()}
+                        onTouchEnd={() => commitHistory()}
+                        className="w-full accent-[#845EF7]"
+                      />
+                    </>
+                  )}
                 </div>
-                {currentStory.filter.preset !== 'original' && (
-                  <>
-                    <div className="flex items-center justify-between text-[11px] text-slate-300 pt-0.5">
-                      <span>Intensidade do filtro</span>
-                      <span className="font-mono text-slate-200">{Math.round(currentStory.filter.intensity)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      aria-label="Intensidade do filtro"
-                      min={0}
-                      max={100}
-                      value={currentStory.filter.intensity}
-                      onChange={(e) => setFilter({ intensity: Number(e.target.value) })}
-                      onMouseUp={() => commitHistory()}
-                      onTouchEnd={() => commitHistory()}
-                      className="w-full accent-[#845EF7]"
-                    />
-                  </>
-                )}
-              </div>
-            )}
+              );
+            })()}
           </div>
         )}
 

@@ -867,6 +867,31 @@ function drawFilteredImageIntoRect(
     bCtx.restore();
   }
 
+  // 2b. Per-photo independent Filter Preset (only affects this ImageLayer, not story.filter or other layers)
+  const layerPreset = pg.filterPreset
+    ? FILTER_PRESETS.find((p) => p.id === pg.filterPreset)
+    : undefined;
+  const layerPresetIntensity = pg.filterIntensity ?? 100;
+  if (layerPreset && layerPreset.id !== 'original' && layerPresetIntensity > 0) {
+    fCtx.save();
+    fCtx.clearRect(0, 0, bw, bh);
+    fCtx.filter = `brightness(${layerPreset.b}%) contrast(${layerPreset.c}%) saturate(${layerPreset.s}%) sepia(${layerPreset.sepia}%) hue-rotate(${layerPreset.hue}deg)`;
+    fCtx.drawImage(bufBase, 0, 0, bw, bh);
+    fCtx.filter = 'none';
+    if (layerPreset.tint && layerPreset.tintAlpha) {
+      fCtx.globalCompositeOperation = layerPreset.tintBlend || 'soft-light';
+      fCtx.globalAlpha = layerPreset.tintAlpha;
+      fCtx.fillStyle = layerPreset.tint;
+      fCtx.fillRect(0, 0, bw, bh);
+    }
+    fCtx.restore();
+
+    bCtx.save();
+    bCtx.globalAlpha = Math.max(0, Math.min(1, layerPresetIntensity / 100));
+    bCtx.drawImage(bufFiltered, 0, 0, bw, bh);
+    bCtx.restore();
+  }
+
   // 3. Matte Fade (lifted blacks film look: story + per-photo + film preset)
   const totalFade = Math.min(100, fade + (pg.fade ?? 0) + (hasPhotoFilm ? photoFilm.fade : 0));
   if (totalFade > 0) {

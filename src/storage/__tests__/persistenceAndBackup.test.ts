@@ -2745,6 +2745,85 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(restoredTxt.effect, 'pill');
     assert.equal(restoredTxt.opacity, 88);
   });
+
+  it('P10.3 — Filtro independente por foto (grading.filterPreset) não altera outras fotos nem story.filter e preserva projetos antigos', () => {
+    const story = createDefaultStory('Duas Fotos');
+    story.filter = { ...story.filter, preset: 'gym-natural', intensity: 80 };
+    story.layers.push(
+      {
+        id: 'img_a',
+        type: 'image',
+        name: 'Foto A',
+        assetId: 'asset_a',
+        x: 300,
+        y: 600,
+        w: 400,
+        h: 400,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        shape: 'none',
+        radius: 0,
+        grading: { filterPreset: 'gym-pb', filterIntensity: 90 },
+      },
+      {
+        id: 'img_b',
+        type: 'image',
+        name: 'Foto B (legada sem filterPreset)',
+        assetId: 'asset_b',
+        x: 780,
+        y: 600,
+        w: 400,
+        h: 400,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        shape: 'none',
+        radius: 0,
+      }
+    );
+
+    const proj: ProjectRecord = {
+      id: 'proj_two_photos',
+      name: 'Duas Fotos Filtro Independente',
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      canvasFormat: 'story-9-16',
+      stories: [story],
+      currentStoryId: story.id,
+      brand: {
+        handle: '@phpersonalmg',
+        colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+        primaryFont: 'Oswald',
+        secondaryFont: 'Plus Jakarta Sans',
+      },
+    };
+
+    const payload = buildSingleProjectExportPayload(proj, {});
+    const val = validateBackupJson(JSON.stringify(payload), { expectedKind: 'single-project' });
+    assert.equal(val.valid, true);
+    const restored = val.normalized!.projects[0].stories[0];
+    assert.equal(restored.filter.preset, 'gym-natural');
+    assert.equal(restored.filter.intensity, 80);
+
+    const imgA = restored.layers.find((l) => l.id === 'img_a');
+    const imgB = restored.layers.find((l) => l.id === 'img_b');
+    assert.ok(imgA && imgA.type === 'image');
+    assert.ok(imgB && imgB.type === 'image');
+    assert.equal(imgA.grading?.filterPreset, 'gym-pb');
+    assert.equal(imgA.grading?.filterIntensity, 90);
+    assert.equal(imgB.grading, undefined, 'Foto legada sem grading não deve sofrer migração silenciosa');
+  });
 });
 
 
