@@ -3026,6 +3026,91 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     const allCards = manyTies.stories.flatMap((s) => s.layers.filter((l) => l.type === 'shape'));
     assert.ok(allCards.every((c) => c.type === 'shape' && c.strokeColor === '#FACC15'), 'Todos os 7 empatados em 1º devem manter destaque Ouro');
   });
+
+  it('P11.3 — Igualdade de altura entre nome curto e longo (mesmo em páginas distintas), 2º antes de 1º após reordenação e posição vazia/personalizada neutra', () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+
+    // 1. Dois 1º (nome curto vs nome longo) em páginas diferentes -> mesma altura final e mesma cor Ouro
+    const crossPageTies = buildQuickCreateStories(
+      {
+        layoutId: 'ranking-semanal',
+        rankingCategory: 'frequencia',
+        rankingStyle: 'podio',
+        rankingFormat: 'feed-4-5',
+        headline: 'EMPATES EM PÁGINAS DISTINTAS',
+        subtext: 'Semana 52',
+        rankingRows: [
+          { position: '1º', names: 'Ana', value: '6 treinos' },
+          { position: '1º', names: 'Bia', value: '6 treinos' },
+          { position: '1º', names: 'Carla', value: '6 treinos' },
+          { position: '1º', names: 'Dani', value: '6 treinos' },
+          { position: '1º', names: 'Mariana Oliveira Santos da Silva Pereira da Costa', value: '6 treinos' },
+        ],
+        accentColor: '#F59E0B',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+      },
+      brand
+    );
+    assert.ok(crossPageTies.stories.length >= 2, 'Com cartão expandido pelo nome longo, deve paginar em >= 2 páginas');
+    const allCrossCards = crossPageTies.stories.flatMap((s) => s.layers.filter((l) => l.type === 'shape'));
+    assert.equal(allCrossCards.length, 5);
+    const firstCardH = allCrossCards[0].h;
+    assert.ok(
+      allCrossCards.every((c) => c.h === firstCardH && c.type === 'shape' && c.strokeColor === '#FACC15'),
+      'Todos os 1º (nome curto na Pág 1 e nome longo na Pág 2) devem ter altura e cor Ouro idênticas'
+    );
+
+    // 2. 2º aparecendo antes de 1º após reordenação manual + posição vazia e personalizada neutra
+    const reorderedAndCustom = buildQuickCreateStories(
+      {
+        layoutId: 'ranking-semanal',
+        rankingCategory: 'personalizado',
+        rankingStyle: 'podio',
+        rankingFormat: 'story-9-16',
+        headline: 'ORDEM MANUAL',
+        subtext: '',
+        rankingRows: [
+          { position: '2º', names: 'Aluno Segundo', value: '5 treinos' },
+          { position: '1º', names: 'Aluno Primeiro', value: '6 treinos' },
+          { position: '', names: 'Sem Posição', value: '4 treinos' },
+          { position: 'Destaque', names: 'Menção Honrosa', value: 'Constância' },
+        ],
+        accentColor: '#845EF7',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+      },
+      brand
+    );
+    assert.equal(reorderedAndCustom.stories.length, 1);
+    const layers = reorderedAndCustom.stories[0].layers;
+    const cardSecond = layers.find((l) => l.name === 'Linha Ranking 1');
+    const cardFirst = layers.find((l) => l.name === 'Linha Ranking 2');
+    const cardEmpty = layers.find((l) => l.name === 'Linha Ranking 3');
+    const cardCustom = layers.find((l) => l.name === 'Linha Ranking 4');
+    assert.ok(
+      cardSecond?.type === 'shape' &&
+        cardFirst?.type === 'shape' &&
+        cardEmpty?.type === 'shape' &&
+        cardCustom?.type === 'shape'
+    );
+    // Ordem preservada: 2º acima de 1º
+    assert.ok(cardSecond.y < cardFirst.y, 'Ordem manual (2º antes de 1º) deve ser preservada');
+    // Cores respeitam a posição informada: 2º = Prata, 1º = Ouro, vazia/personalizada = neutra
+    assert.equal(cardSecond.strokeColor, '#94A3B8', '2º antes de 1º deve manter cor Prata');
+    assert.equal(cardFirst.strokeColor, '#FACC15', '1º após 2º deve manter cor Ouro');
+    assert.equal(cardEmpty.strokeColor, 'rgba(255,255,255,0.22)', 'Posição vazia deve ser neutra');
+    assert.equal(cardCustom.strokeColor, 'rgba(255,255,255,0.22)', 'Posição personalizada deve ser neutra');
+  });
 });
 
 

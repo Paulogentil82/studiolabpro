@@ -743,17 +743,28 @@ function buildQuickCreateRankingStories(
   const periodText = config.subtext.trim();
   const notesText = (config.rankingNotes || '').trim();
 
-  // Assign visual tier by user-entered position string (preserves ties with identical height & color)
-  const tierOrder: string[] = [];
+  // Parse explicit numeric rank for visual highlight without ever reordering or recalculating.
+  // Empty or custom text positions receive neutral highlight (tierIdx = null).
+  const getVisualTierForPosition = (posRaw: string): number | null => {
+    const trimmed = posRaw.trim();
+    if (!trimmed) return null;
+    const match = trimmed.match(/^(\d+)(?:[º°ª.]|\s|$)/i);
+    if (!match) return null;
+    const num = Number(match[1]);
+    if (!Number.isFinite(num) || num < 1) return null;
+    return num - 1;
+  };
+
   type RankedItem = {
     row: QuickCreateRankingRow;
     origIdx: number;
-    tierIdx: number;
+    posKey: string;
+    tierIdx: number | null;
     nameFont: number;
     cardH: number;
   };
 
-  const getTierColors = (tierIdx: number) => {
+  const getTierColors = (tierIdx: number | null) => {
     if (tierIdx === 0) {
       return {
         border: '#FACC15',
@@ -781,25 +792,23 @@ function buildQuickCreateRankingStories(
         strokeWidth: 2,
       };
     }
+    // Neutral highlight for 4º+, empty, or custom-text positions
     return {
       border: 'rgba(255,255,255,0.22)',
-      posColor: accent,
+      posColor: '#CBD5E1',
       valColor: '#CBD5E1',
       bg: '#151E2E',
       strokeWidth: 2,
     };
   };
 
-  const rankedItems: RankedItem[] = effectiveRows.map((row, origIdx) => {
-    const posKey = row.position.trim().toLowerCase() || `__row_${origIdx}`;
-    let tierIdx = tierOrder.indexOf(posKey);
-    if (tierIdx === -1) {
-      tierIdx = tierOrder.length;
-      tierOrder.push(posKey);
-    }
+  const initialItems: RankedItem[] = effectiveRows.map((row, origIdx) => {
+    const posTrimmed = row.position.trim();
+    const posKey = posTrimmed.toLowerCase();
+    const tierIdx = getVisualTierForPosition(posTrimmed);
 
     const names = row.names.trim();
-    const hasPos = Boolean(row.position.trim());
+    const hasPos = Boolean(posTrimmed);
     const hasVal = Boolean(row.value.trim());
     const charsPerLine = hasPos ? (hasVal ? 22 : 32) : (hasVal ? 30 : 40);
     const explicitLines = names ? names.split('\n') : [''];
@@ -808,20 +817,46 @@ function buildQuickCreateRankingStories(
       0
     );
     // Keep names comfortably readable (>= 28px); expand card height for long/multi-line names
-    const nameFont = names.length > 36 || wrappedLines >= 3 ? 28 : names.length > 22 || wrappedLines === 2 ? 32 : isFeed ? 34 : 38;
-    const baseH = tierIdx === 0 && style === 'podio' ? (isFeed ? 156 : 196) : isFeed ? 138 : 168;
+    const nameFont =
+      names.length > 36 || wrappedLines >= 3
+        ? 28
+        : names.length > 22 || wrappedLines === 2
+        ? 32
+        : isFeed
+        ? 34
+        : 38;
+    const baseH =
+      tierIdx === 0 && style === 'podio' ? (isFeed ? 156 : 196) : isFeed ? 138 : 168;
     const extraH = Math.max(0, wrappedLines - 1) * 34;
     const cardH = baseH + extraH;
 
-    return { row, origIdx, tierIdx, nameFont, cardH };
+    return { row, origIdx, posKey, tierIdx, nameFont, cardH };
   });
 
-  // Classic 3-column podium only when there are NO ties in the top 3 and names fit cleanly in columns
+  // Equalize card height across all rows sharing the same non-empty position (even across pages)
+  const maxHeightByPosKey = new Map<string, number>();
+  for (const item of initialItems) {
+    if (!item.posKey) continue;
+    const prev = maxHeightByPosKey.get(item.posKey) ?? 0;
+    if (item.cardH > prev) maxHeightByPosKey.set(item.posKey, item.cardH);
+  }
+  const rankedItems: RankedItem[] = initialItems.map((item) => ({
+    ...item,
+    cardH: item.posKey ? (maxHeightByPosKey.get(item.posKey) ?? item.cardH) : item.cardH,
+  }));
+
+  // Classic 3-column podium only when top 3 are ordered 1º, 2º, 3º without ties and fit in columns
   const top3 = rankedItems.slice(0, 3);
-  const top3Tiers = new Set(top3.map((item) => item.tierIdx));
-  const hasTop3Ties = top3Tiers.size < top3.length;
+  const top3PosKeys = top3.map((item) => item.posKey || `__row_${item.origIdx}`);
+  const hasTop3Ties = new Set(top3PosKeys).size < top3.length;
+  const isNaturalTop3Order = top3.every((item, idx) => item.tierIdx === idx);
   const hasLongTop3Name = top3.some((item) => item.row.names.trim().length > 28);
-  const useClassic3ColPodium = style === 'podio' && top3.length >= 2 && !hasTop3Ties && !hasLongTop3Name;
+  const useClassic3ColPodium =
+    style === 'podio' &&
+    top3.length >= 2 &&
+    !hasTop3Ties &&
+    isNaturalTop3Order &&
+    !hasLongTop3Name;
 
   const hasLogoSlot =
     (config.includeBrandLogo && Boolean(brand.logoAssetId)) ||

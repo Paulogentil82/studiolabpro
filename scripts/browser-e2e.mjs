@@ -3833,6 +3833,129 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  it('B34 — Igualdade de altura (nome curto vs longo em páginas distintas), reordenação 2º antes de 1º, posição vazia/personalizada e PNG 4:5 e 9:16', async () => {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true });
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studiolab-b34-'));
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Feed 4:5: 5 empatados em 1º (Ana curto na Pág 1 vs nome longo na Pág 2) -> mesma altura e cor Ouro em ambas as páginas
+      await page.locator('button[title="Abrir Criador de Rankings PH Personal"]').click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Pódio', exact: true }).click();
+      await qc.getByRole('button', { name: 'Feed 4:5', exact: true }).click();
+
+      await qc.getByLabel('Posição linha 1').fill('1º');
+      await qc.getByLabel('Nomes linha 1').fill('Ana');
+      await qc.getByLabel('Valor linha 1').fill('6 treinos');
+      await qc.getByLabel('Posição linha 2').fill('1º');
+      await qc.getByLabel('Nomes linha 2').fill('Bia');
+      await qc.getByLabel('Valor linha 2').fill('6 treinos');
+      await qc.getByLabel('Posição linha 3').fill('1º');
+      await qc.getByLabel('Nomes linha 3').fill('Carla');
+      await qc.getByLabel('Valor linha 3').fill('6 treinos');
+      await qc.getByRole('button', { name: /Linha$/ }).click();
+      await qc.getByLabel('Posição linha 4').fill('1º');
+      await qc.getByLabel('Nomes linha 4').fill('Dani');
+      await qc.getByLabel('Valor linha 4').fill('6 treinos');
+      await qc.getByRole('button', { name: /Linha$/ }).click();
+      await qc.getByLabel('Posição linha 5').fill('1º');
+      await qc.getByLabel('Nomes linha 5').fill('Mariana Oliveira Santos da Silva Pereira da Costa');
+      await qc.getByLabel('Valor linha 5').fill('6 treinos');
+
+      await qc.getByRole('button', { name: 'Pág 2', exact: true }).waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Substituir atual', exact: true }).click();
+      await qc.getByRole('button', { name: 'Confirmar substituição', exact: true }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      let st = await readAllRawIDBStores(page);
+      assert.equal(st.workspace[0].canvasFormat, 'feed-4-5');
+      assert.ok(st.workspace[0].stories.length >= 2, 'Deve paginar empatados em >= 2 páginas');
+      const allTieCards = st.workspace[0].stories.flatMap((s) => s.layers.filter((l) => l.type === 'shape'));
+      assert.equal(allTieCards.length, 5);
+      const expectedH = allTieCards[0].h;
+      assert.ok(
+        allTieCards.every((c) => c.h === expectedH && c.strokeColor === '#FACC15'),
+        'Todos os 1º (nome curto e nome longo em páginas distintas) devem ter a mesma altura e cor Ouro'
+      );
+
+      const [dl45] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar HD' }).click(),
+      ]);
+      const png45 = path.join(tmpDir, 'b34-45.png');
+      await dl45.saveAs(png45);
+      const dim45 = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+        return { w: img.naturalWidth, h: img.naturalHeight };
+      }, fs.readFileSync(png45).toString('base64'));
+      assert.deepEqual(dim45, { w: 1080, h: 1350 });
+
+      // 2. Story 9:16: reordenar 2º antes de 1º + posição vazia e personalizada neutra
+      await page.locator('button[title="Abrir Criador de Rankings PH Personal"]').click();
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Pódio', exact: true }).click();
+      await qc.getByRole('button', { name: 'Story 9:16', exact: true }).click();
+
+      await qc.getByLabel('Posição linha 1').fill('1º');
+      await qc.getByLabel('Nomes linha 1').fill('Aluno Primeiro');
+      await qc.getByLabel('Valor linha 1').fill('6 treinos');
+      await qc.getByLabel('Posição linha 2').fill('2º');
+      await qc.getByLabel('Nomes linha 2').fill('Aluno Segundo');
+      await qc.getByLabel('Valor linha 2').fill('5 treinos');
+      await qc.getByLabel('Posição linha 3').fill('');
+      await qc.getByLabel('Nomes linha 3').fill('Sem Posição');
+      await qc.getByLabel('Valor linha 3').fill('4 treinos');
+      await qc.getByRole('button', { name: /Linha$/ }).click();
+      await qc.getByLabel('Posição linha 4').fill('Destaque');
+      await qc.getByLabel('Nomes linha 4').fill('Menção Honrosa');
+      await qc.getByLabel('Valor linha 4').fill('Constância');
+
+      // Subir linha 2 (2º) para aparecer antes da linha 1 (1º)
+      await qc.getByLabel('Subir linha 2').click();
+      await qc.getByRole('button', { name: 'Substituir atual', exact: true }).click();
+      await qc.getByRole('button', { name: 'Confirmar substituição', exact: true }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      st = await readAllRawIDBStores(page);
+      assert.equal(st.workspace[0].canvasFormat, 'story-9-16');
+      const layers916 = st.workspace[0].stories[0].layers;
+      const cSecond = layers916.find((l) => l.name === 'Linha Ranking 1');
+      const cFirst = layers916.find((l) => l.name === 'Linha Ranking 2');
+      const cEmpty = layers916.find((l) => l.name === 'Linha Ranking 3');
+      const cCustom = layers916.find((l) => l.name === 'Linha Ranking 4');
+      assert.ok(cSecond.y < cFirst.y, 'Ordem manual (2º antes de 1º) deve ser preservada');
+      assert.equal(cSecond.strokeColor, '#94A3B8', '2º antes de 1º deve manter destaque Prata');
+      assert.equal(cFirst.strokeColor, '#FACC15', '1º após 2º deve manter destaque Ouro');
+      assert.equal(cEmpty.strokeColor, 'rgba(255,255,255,0.22)', 'Posição vazia deve ter destaque neutro');
+      assert.equal(cCustom.strokeColor, 'rgba(255,255,255,0.22)', 'Posição personalizada deve ter destaque neutro');
+
+      const [dl916] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar HD' }).click(),
+      ]);
+      const png916 = path.join(tmpDir, 'b34-916.png');
+      await dl916.saveAs(png916);
+      const dim916 = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+        return { w: img.naturalWidth, h: img.naturalHeight };
+      }, fs.readFileSync(png916).toString('base64'));
+      assert.deepEqual(dim916, { w: 1080, h: 1920 });
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 
