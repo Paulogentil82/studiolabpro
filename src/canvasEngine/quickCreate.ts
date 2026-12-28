@@ -1,12 +1,15 @@
 import {
   BeforeAfterLayer,
   BrandKit,
+  CanvasFormatId,
+  getCanvasFormatSpec,
   ImageLayer,
   PhotoFitMode,
   PhotoLetterboxMode,
   ShapeLayer,
   StickerTextLayer,
   StoryDoc,
+  StudioLayer,
   TextEffectStyle,
 } from '../types/studio';
 import { CANVAS_H, CANVAS_W } from './renderer';
@@ -22,11 +25,59 @@ export type QuickCreateLayoutId =
 
 export type QuickCreateTextStyle = 'clean' | 'pill' | 'shadow' | 'outline';
 
+export type QuickCreateRankingCategory =
+  | 'frequencia'
+  | 'tonelagem-m'
+  | 'tonelagem-f'
+  | 'personalizado';
+
+export type QuickCreateRankingVisualStyle = 'lista' | 'podio';
+export type QuickCreateRankingFormat = 'story-9-16' | 'feed-4-5';
+
 export interface QuickCreateRankingRow {
   position: string;
   names: string;
   value: string;
 }
+
+export interface QuickRankingCategoryMeta {
+  id: QuickCreateRankingCategory;
+  label: string;
+  defaultTitle: string;
+  unitPlaceholder: string;
+  defaultAccent: string;
+}
+
+export const QUICK_RANKING_CATEGORIES: QuickRankingCategoryMeta[] = [
+  {
+    id: 'frequencia',
+    label: 'Frequência',
+    defaultTitle: 'RANKING DE FREQUÊNCIA',
+    unitPlaceholder: 'Ex.: 5 treinos ou 92%',
+    defaultAccent: '#F59E0B',
+  },
+  {
+    id: 'tonelagem-m',
+    label: 'Tonelagem Masc.',
+    defaultTitle: 'TONELAGEM MASCULINA',
+    unitPlaceholder: 'Ex.: 14.500 kg',
+    defaultAccent: '#38BDF8',
+  },
+  {
+    id: 'tonelagem-f',
+    label: 'Tonelagem Fem.',
+    defaultTitle: 'TONELAGEM FEMININA',
+    unitPlaceholder: 'Ex.: 11.200 kg',
+    defaultAccent: '#EC4899',
+  },
+  {
+    id: 'personalizado',
+    label: 'Personalizado',
+    defaultTitle: 'RANKING SEMANAL',
+    unitPlaceholder: 'Ex.: treinos, % ou kg',
+    defaultAccent: '#845EF7',
+  },
+];
 
 export const DEFAULT_QUICK_RANKING_ROWS: QuickCreateRankingRow[] = [
   { position: '1º', names: 'Nome 1 / Nome 2', value: 'Informe valor' },
@@ -111,6 +162,10 @@ export interface QuickCreateConfig {
   photoLetterboxMode?: PhotoLetterboxMode;
   photoLetterboxColor?: string;
   rankingRows?: QuickCreateRankingRow[];
+  rankingCategory?: QuickCreateRankingCategory;
+  rankingStyle?: QuickCreateRankingVisualStyle;
+  rankingFormat?: QuickCreateRankingFormat;
+  rankingNotes?: string;
   headline: string;
   subtext: string;
   accentColor: string;
@@ -118,6 +173,7 @@ export interface QuickCreateConfig {
   fontFamily: string;
   textStyle: QuickCreateTextStyle;
   includeBrandLogo: boolean;
+  includeBrandLogoPlaceholder?: boolean;
 }
 
 function mapQuickTextEffect(style: QuickCreateTextStyle): {
@@ -634,126 +690,7 @@ export function buildQuickCreateStory(
       );
     }
   } else if (config.layoutId === 'ranking-semanal') {
-    const rows = (config.rankingRows && config.rankingRows.length > 0
-      ? config.rankingRows
-      : DEFAULT_QUICK_RANKING_ROWS
-    ).slice(0, 6);
-
-    layers.push(
-      makeText({
-        name: 'Título Ranking',
-        text: headline,
-        fontSize: 78,
-        y: 340,
-        w: 920,
-        h: 110,
-      })
-    );
-    if (subtext) {
-      layers.push(
-        makeText({
-          name: 'Período do Ranking',
-          text: subtext,
-          fontFamily: 'Plus Jakarta Sans',
-          fontSize: 30,
-          fontWeight: 700,
-          effect: 'clean',
-          outlineWidth: 0,
-          color: accent,
-          y: 440,
-          w: 880,
-          h: 58,
-        })
-      );
-    }
-
-    const startY = 610;
-    const rowStep = rows.length <= 4 ? 220 : rows.length === 5 ? 185 : 160;
-    const rowH = rows.length <= 4 ? 175 : rows.length === 5 ? 150 : 132;
-    const strokePalette = ['#FACC15', '#94A3B8', accent, 'rgba(255,255,255,0.22)'];
-
-    rows.forEach((row, idx) => {
-      const y = startY + idx * rowStep;
-      const stroke = strokePalette[Math.min(idx, strokePalette.length - 1)];
-      const posColor = idx === 0 ? '#FACC15' : idx === 1 ? '#CBD5E1' : accent;
-      layers.push(
-        makeShape({
-          name: `Linha Ranking ${idx + 1}`,
-          x: 540,
-          y,
-          w: 900,
-          h: rowH,
-          fillColor: idx === 0 ? '#1F2937' : '#151E2E',
-          strokeColor: stroke,
-          strokeWidth: idx === 0 ? 4 : 2,
-          opacity: 96,
-          radius: 24,
-        }),
-        makeText({
-          name: `Posição ${idx + 1}`,
-          text: row.position.trim() || `${idx + 1}º`,
-          fontFamily: 'Oswald',
-          fontSize: rows.length <= 4 ? 58 : 48,
-          fontWeight: 700,
-          effect: 'clean',
-          outlineWidth: 0,
-          color: posColor,
-          align: 'left',
-          x: 185,
-          y,
-          w: 120,
-          h: 78,
-        }),
-        makeText({
-          name: `Nomes ${idx + 1}`,
-          text: row.names.trim() || 'Informe o nome',
-          fontFamily: 'Plus Jakarta Sans',
-          fontSize: rows.length <= 4 ? 38 : 32,
-          fontWeight: 700,
-          effect: 'clean',
-          outlineWidth: 0,
-          color: textColor,
-          align: 'left',
-          x: 500,
-          y,
-          w: 460,
-          h: 68,
-        }),
-        makeText({
-          name: `Valor ${idx + 1}`,
-          text: row.value.trim() || 'Informe valor',
-          fontFamily: 'JetBrains Mono',
-          fontSize: rows.length <= 4 ? 30 : 26,
-          fontWeight: 600,
-          effect: 'clean',
-          outlineWidth: 0,
-          color: idx === 0 ? '#FDE047' : '#CBD5E1',
-          align: 'right',
-          x: 845,
-          y,
-          w: 230,
-          h: 60,
-        })
-      );
-    });
-
-    if (brand.handle) {
-      layers.push(
-        makeText({
-          name: 'Perfil',
-          text: brand.handle,
-          fontFamily: 'JetBrains Mono',
-          fontSize: 28,
-          effect: 'clean',
-          outlineWidth: 0,
-          color: '#94A3B8',
-          x: 540,
-          y: 1745,
-          w: 720,
-          h: 56,
-        })
-      );
-    }
+    return buildQuickCreateRankingStories(config, brand).stories[0];
   }
 
   // Optional configured brand logo (never invents an alternative logo)
@@ -777,4 +714,475 @@ export function buildQuickCreateStory(
 
   story.layers = layers;
   return story;
+}
+
+function buildQuickCreateRankingStories(
+  config: QuickCreateConfig,
+  brand: BrandKit
+): { format: CanvasFormatId; stories: StoryDoc[] } {
+  const format: CanvasFormatId = config.rankingFormat || 'story-9-16';
+  const spec = getCanvasFormatSpec(format);
+  const H = spec.height;
+  const isFeed = format === 'feed-4-5';
+  const style: QuickCreateRankingVisualStyle = config.rankingStyle || 'lista';
+  const accent = config.accentColor || '#F97316';
+  const textColor = config.textColor || '#FFFFFF';
+  const fontFamily = config.fontFamily || 'Plus Jakarta Sans';
+  const fx = mapQuickTextEffect(config.textStyle || 'clean');
+
+  const rawRows =
+    config.rankingRows && config.rankingRows.length > 0
+      ? config.rankingRows
+      : DEFAULT_QUICK_RANKING_ROWS;
+  const rows = rawRows.filter(
+    (r) => r.position.trim() || r.names.trim() || r.value.trim()
+  );
+  const effectiveRows = rows.length > 0 ? rows : DEFAULT_QUICK_RANKING_ROWS;
+
+  const titleText = config.headline.trim();
+  const periodText = config.subtext.trim();
+  const notesText = (config.rankingNotes || '').trim();
+
+  const perListPage = isFeed ? 4 : 5;
+  type PageChunk = { kind: 'podio' | 'lista'; items: QuickCreateRankingRow[]; startIndex: number };
+  const chunks: PageChunk[] = [];
+
+  if (style === 'podio') {
+    chunks.push({ kind: 'podio', items: effectiveRows.slice(0, 3), startIndex: 0 });
+    for (let i = 3; i < effectiveRows.length; i += perListPage) {
+      chunks.push({ kind: 'lista', items: effectiveRows.slice(i, i + perListPage), startIndex: i });
+    }
+  } else {
+    for (let i = 0; i < effectiveRows.length; i += perListPage) {
+      chunks.push({ kind: 'lista', items: effectiveRows.slice(i, i + perListPage), startIndex: i });
+    }
+  }
+
+  const stories = chunks.map((chunk, pageIdx) => {
+    const uid = () => `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const makeId = (p: string) => `${p}_${uid()}`;
+    const pageLabel =
+      chunks.length > 1 ? `Ranking · Pág ${pageIdx + 1}/${chunks.length}` : 'Ranking PH';
+    const story = createDefaultStory(pageLabel);
+    story.bg = '#090D18';
+
+    const layers: StudioLayer[] = [];
+    const makeShape = (partial: Partial<ShapeLayer> & { name: string }): ShapeLayer => ({
+      id: makeId('shp'),
+      type: 'shape',
+      shapeKind: 'rect',
+      fillMode: 'solid',
+      fillColor: '#0F172A',
+      fillColor2: accent,
+      strokeColor: accent,
+      strokeWidth: 0,
+      radius: 26,
+      x: 540,
+      y: H / 2,
+      w: 900,
+      h: 200,
+      scale: 100,
+      rotation: 0,
+      opacity: 96,
+      blend: 'source-over',
+      shadowPreset: 'none',
+      shadowBlur: 0,
+      visible: true,
+      locked: false,
+      ...partial,
+    });
+
+    const makeText = (partial: Partial<StickerTextLayer> & { text: string; name: string }): StickerTextLayer => ({
+      id: makeId('txt'),
+      type: 'sticker',
+      fontFamily,
+      fontSize: 48,
+      fontWeight: 700,
+      align: 'center',
+      letterSpacing: 0,
+      lineHeight: 1.18,
+      color: textColor,
+      color2: accent,
+      effect: fx.effect,
+      curveRadius: 0,
+      maxWidth: 880,
+      outlineColor: '#090D18',
+      outlineWidth: fx.outlineWidth,
+      x: 540,
+      y: H / 2,
+      w: 880,
+      h: 120,
+      scale: 100,
+      rotation: 0,
+      opacity: 100,
+      blend: 'source-over',
+      shadowPreset: fx.shadowPreset,
+      shadowBlur: fx.shadowBlur,
+      visible: true,
+      locked: false,
+      ...partial,
+    });
+
+    // Logo (configured Brand Kit, editable placeholder, or omitted)
+    const logoY = isFeed ? 112 : 175;
+    if (config.includeBrandLogo && brand.logoAssetId) {
+      layers.push({
+        id: makeId('img'),
+        type: 'image',
+        assetId: brand.logoAssetId,
+        name: brand.logoName ? `Logo · ${brand.logoName}` : 'Logo da Marca',
+        x: 540,
+        y: logoY,
+        w: 240,
+        h: 84,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        shape: 'none',
+        radius: 0,
+        fitMode: 'contain',
+      });
+    } else if (config.includeBrandLogoPlaceholder !== false) {
+      layers.push(
+        makeText({
+          name: 'Espaço Logo',
+          text: 'SEU LOGO AQUI',
+          fontFamily: 'JetBrains Mono',
+          fontSize: 22,
+          fontWeight: 700,
+          effect: 'pill',
+          color: '#CBD5E1',
+          color2: '#1E293B',
+          outlineWidth: 0,
+          shadowPreset: 'none',
+          shadowBlur: 0,
+          x: 540,
+          y: logoY,
+          w: 280,
+          h: 52,
+        })
+      );
+    }
+
+    // Header (Title + Period, omitted cleanly if blank)
+    const hasLogoSlot = (config.includeBrandLogo && Boolean(brand.logoAssetId)) || config.includeBrandLogoPlaceholder !== false;
+    const titleY = isFeed ? (hasLogoSlot ? 215 : 145) : (hasLogoSlot ? 315 : 230);
+    if (titleText) {
+      const titleFontSize = titleText.length > 26 ? 56 : isFeed ? 66 : 74;
+      layers.push(
+        makeText({
+          name: 'Título Ranking',
+          text: titleText,
+          fontSize: titleFontSize,
+          y: titleY,
+          w: 920,
+          h: 105,
+        })
+      );
+    }
+    if (periodText) {
+      const periodY = titleText ? titleY + (isFeed ? 82 : 95) : titleY;
+      layers.push(
+        makeText({
+          name: 'Período do Ranking',
+          text: periodText,
+          fontFamily: 'Plus Jakarta Sans',
+          fontSize: isFeed ? 26 : 30,
+          fontWeight: 700,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: accent,
+          y: periodY,
+          w: 880,
+          h: 54,
+        })
+      );
+    }
+
+    if (chunks.length > 1) {
+      layers.push(
+        makeText({
+          name: 'Indicador de Página',
+          text: `Pág. ${pageIdx + 1} de ${chunks.length}`,
+          fontFamily: 'JetBrains Mono',
+          fontSize: 22,
+          fontWeight: 700,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: '#94A3B8',
+          align: 'right',
+          x: 865,
+          y: isFeed ? 92 : 165,
+          w: 220,
+          h: 40,
+        })
+      );
+    }
+
+    const contentTopY = periodText
+      ? titleY + (titleText ? (isFeed ? 155 : 185) : 75)
+      : titleText
+      ? titleY + (isFeed ? 105 : 125)
+      : isFeed
+      ? 230
+      : 320;
+
+    if (chunk.kind === 'podio') {
+      // Visual 3-column podium: 2nd (left), 1st (center elevated), 3rd (right)
+      const podiumOrder = [
+        { idx: 1, colX: 205, boxH: isFeed ? 390 : 530, baseOffset: isFeed ? 70 : 100, border: '#94A3B8', posColor: '#CBD5E1', bg: '#151E2E' },
+        { idx: 0, colX: 540, boxH: isFeed ? 470 : 650, baseOffset: 0, border: '#FACC15', posColor: '#FACC15', bg: '#1F2937' },
+        { idx: 2, colX: 875, boxH: isFeed ? 360 : 490, baseOffset: isFeed ? 90 : 125, border: accent, posColor: accent, bg: '#151E2E' },
+      ];
+      const podiumTopBase = contentTopY + (isFeed ? 20 : 60);
+
+      podiumOrder.forEach((slot) => {
+        const row = chunk.items[slot.idx];
+        if (!row) return;
+        const boxCenterY = podiumTopBase + slot.baseOffset + slot.boxH / 2;
+        const pos = row.position.trim();
+        const names = row.names.trim();
+        const val = row.value.trim();
+
+        layers.push(
+          makeShape({
+            name: `Pódio Bloco ${slot.idx + 1}`,
+            x: slot.colX,
+            y: boxCenterY,
+            w: 306,
+            h: slot.boxH,
+            fillColor: slot.bg,
+            strokeColor: slot.border,
+            strokeWidth: slot.idx === 0 ? 5 : 3,
+            radius: 26,
+          })
+        );
+
+        if (pos) {
+          layers.push(
+            makeText({
+              name: `Posição ${slot.idx + 1}`,
+              text: pos,
+              fontFamily: 'Oswald',
+              fontSize: slot.idx === 0 ? 64 : 52,
+              fontWeight: 700,
+              effect: 'clean',
+              outlineWidth: 0,
+              color: slot.posColor,
+              x: slot.colX,
+              y: boxCenterY - slot.boxH / 2 + 64,
+              w: 270,
+              h: 76,
+            })
+          );
+        }
+
+        if (names) {
+          const nameFont = names.length > 36 ? 24 : names.length > 22 ? 28 : 32;
+          layers.push(
+            makeText({
+              name: `Nomes ${slot.idx + 1}`,
+              text: names,
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: nameFont,
+              fontWeight: 700,
+              effect: 'clean',
+              outlineWidth: 0,
+              color: textColor,
+              lineHeight: 1.2,
+              x: slot.colX,
+              y: boxCenterY + (val ? -8 : 20),
+              w: 274,
+              maxWidth: 262,
+              h: slot.boxH - 175,
+            })
+          );
+        }
+
+        if (val) {
+          layers.push(
+            makeText({
+              name: `Valor ${slot.idx + 1}`,
+              text: val,
+              fontFamily: 'JetBrains Mono',
+              fontSize: val.length > 16 ? 22 : 26,
+              fontWeight: 700,
+              effect: 'clean',
+              outlineWidth: 0,
+              color: slot.idx === 0 ? '#FDE047' : '#CBD5E1',
+              x: slot.colX,
+              y: boxCenterY + slot.boxH / 2 - 54,
+              w: 274,
+              maxWidth: 264,
+              h: 58,
+            })
+          );
+        }
+      });
+    } else {
+      // Lista layout (fits 5 in 9:16, 4 in 4:5 cleanly without clipping)
+      const count = chunk.items.length;
+      const availBottom = H - (isFeed ? (notesText ? 165 : 110) : (notesText ? 255 : 190));
+      const availH = Math.max(420, availBottom - contentTopY);
+      const rowStep = Math.min(isFeed ? 195 : 225, Math.floor(availH / Math.max(1, count)));
+      const rowH = Math.max(122, rowStep - 26);
+      const strokePalette = ['#FACC15', '#94A3B8', accent, 'rgba(255,255,255,0.22)'];
+
+      chunk.items.forEach((row, localIdx) => {
+        const globalIdx = chunk.startIndex + localIdx;
+        const y = contentTopY + rowH / 2 + localIdx * rowStep;
+        const stroke = strokePalette[Math.min(globalIdx, strokePalette.length - 1)];
+        const posColor = globalIdx === 0 ? '#FACC15' : globalIdx === 1 ? '#CBD5E1' : accent;
+        const pos = row.position.trim();
+        const names = row.names.trim();
+        const val = row.value.trim();
+
+        layers.push(
+          makeShape({
+            name: `Linha Ranking ${globalIdx + 1}`,
+            x: 540,
+            y,
+            w: 916,
+            h: rowH,
+            fillColor: globalIdx === 0 ? '#1F2937' : '#151E2E',
+            strokeColor: stroke,
+            strokeWidth: globalIdx === 0 ? 4 : 2,
+            opacity: 96,
+            radius: 24,
+          })
+        );
+
+        if (pos) {
+          layers.push(
+            makeText({
+              name: `Posição ${globalIdx + 1}`,
+              text: pos,
+              fontFamily: 'Oswald',
+              fontSize: pos.length > 5 ? 36 : count <= 4 ? 54 : 46,
+              fontWeight: 700,
+              effect: 'clean',
+              outlineWidth: 0,
+              color: posColor,
+              align: 'left',
+              x: 185,
+              y,
+              w: 155,
+              maxWidth: 155,
+              h: 76,
+            })
+          );
+        }
+
+        if (names) {
+          const hasPos = Boolean(pos);
+          const hasVal = Boolean(val);
+          const nameX = hasPos ? (hasVal ? 510 : 610) : (hasVal ? 395 : 540);
+          const nameW = hasPos ? (hasVal ? 450 : 670) : (hasVal ? 630 : 840);
+          const nameFont = names.length > 34 ? 26 : names.length > 22 ? 30 : count <= 4 ? 36 : 32;
+          layers.push(
+            makeText({
+              name: `Nomes ${globalIdx + 1}`,
+              text: names,
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: nameFont,
+              fontWeight: 700,
+              effect: 'clean',
+              outlineWidth: 0,
+              color: textColor,
+              align: hasPos ? 'left' : 'center',
+              lineHeight: 1.18,
+              x: nameX,
+              y,
+              w: nameW,
+              maxWidth: nameW - 12,
+              h: rowH - 18,
+            })
+          );
+        }
+
+        if (val) {
+          layers.push(
+            makeText({
+              name: `Valor ${globalIdx + 1}`,
+              text: val,
+              fontFamily: 'JetBrains Mono',
+              fontSize: val.length > 14 ? 24 : count <= 4 ? 28 : 25,
+              fontWeight: 600,
+              effect: 'clean',
+              outlineWidth: 0,
+              color: globalIdx === 0 ? '#FDE047' : '#CBD5E1',
+              align: 'right',
+              x: 848,
+              y,
+              w: 245,
+              maxWidth: 240,
+              h: 60,
+            })
+          );
+        }
+      });
+    }
+
+    // Optional footer notes (only on last page when non-empty)
+    if (notesText && pageIdx === chunks.length - 1) {
+      layers.push(
+        makeText({
+          name: 'Observações',
+          text: notesText,
+          fontFamily: 'Plus Jakarta Sans',
+          fontSize: 24,
+          fontWeight: 500,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: '#CBD5E1',
+          x: 540,
+          y: isFeed ? H - 108 : H - 195,
+          w: 880,
+          maxWidth: 860,
+          h: 66,
+        })
+      );
+    }
+
+    if (brand.handle) {
+      layers.push(
+        makeText({
+          name: 'Perfil',
+          text: brand.handle,
+          fontFamily: 'JetBrains Mono',
+          fontSize: 26,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: '#94A3B8',
+          x: 540,
+          y: isFeed ? H - 56 : H - 125,
+          w: 720,
+          h: 48,
+        })
+      );
+    }
+
+    story.layers = layers;
+    return story;
+  });
+
+  return { format, stories };
+}
+
+export function buildQuickCreateStories(
+  config: QuickCreateConfig,
+  brand: BrandKit
+): { format: CanvasFormatId; stories: StoryDoc[] } {
+  if (config.layoutId === 'ranking-semanal') {
+    return buildQuickCreateRankingStories(config, brand);
+  }
+  return {
+    format: 'story-9-16',
+    stories: [buildQuickCreateStory(config, brand)],
+  };
 }

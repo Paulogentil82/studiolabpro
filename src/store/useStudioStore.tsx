@@ -282,6 +282,11 @@ interface StudioContextValue {
   ) => void;
   createBlankStory: (mode?: 'replace' | 'new-story') => void;
   applyQuickCreateStory: (story: StoryDoc, mode?: 'replace' | 'new-story') => void;
+  applyQuickCreateStories: (
+    rawStories: StoryDoc[],
+    sourceFormat?: CanvasFormatId,
+    mode?: 'replace' | 'new-story'
+  ) => void;
   replaceImageLayerPhoto: (layerId: string, file: File) => Promise<boolean>;
   applySequencePack: (
     packId: SequencePackId,
@@ -2029,6 +2034,50 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setSelectionIds([]);
       setActiveGridCellIdx(null);
       showToast('Story criado no modo rápido aberto no editor completo!');
+    },
+    [pushSnapshot, setSelectionIds, showToast]
+  );
+
+  const applyQuickCreateStories = useCallback(
+    (
+      rawStories: StoryDoc[],
+      sourceFormat: CanvasFormatId = 'story-9-16',
+      mode: 'replace' | 'new-story' = 'new-story'
+    ) => {
+      if (!rawStories.length) return;
+      const fmt = stateRef.current.canvasFormat;
+
+      if (mode === 'replace') {
+        setCanvasFormat(sourceFormat);
+        setStories(rawStories);
+        setCurrentStoryId(rawStories[0].id);
+        setSelectionIds([]);
+        setActiveGridCellIdx(null);
+        pushSnapshot(rawStories, rawStories[0].id, null);
+        showToast(
+          rawStories.length > 1
+            ? `${rawStories.length} páginas criadas no editor completo!`
+            : 'Arte criada no editor completo!'
+        );
+        return;
+      }
+
+      const adapted = rawStories.map((st) =>
+        fmt !== sourceFormat ? adaptStoryToFormat(st, sourceFormat, fmt) : st
+      );
+      setStories((prev) => {
+        const next = [...prev, ...adapted];
+        pushSnapshot(next, adapted[0].id, null);
+        return next;
+      });
+      setCurrentStoryId(adapted[0].id);
+      setSelectionIds([]);
+      setActiveGridCellIdx(null);
+      showToast(
+        adapted.length > 1
+          ? `${adapted.length} páginas adicionadas ao projeto!`
+          : 'Página adicionada ao projeto!'
+      );
     },
     [pushSnapshot, setSelectionIds, showToast]
   );
@@ -4281,6 +4330,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     applyBuiltInTemplate,
     createBlankStory,
     applyQuickCreateStory,
+    applyQuickCreateStories,
     replaceImageLayerPhoto,
     applySequencePack,
     applyCarouselAutoBadges,

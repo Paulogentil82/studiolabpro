@@ -1,24 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Check,
   ImagePlus,
   Palette,
   Plus,
   Trash2,
+  Trophy,
   Type,
   Upload,
   X,
   Zap,
 } from 'lucide-react';
 import {
-  buildQuickCreateStory,
+  buildQuickCreateStories,
   DEFAULT_QUICK_RANKING_ROWS,
   QUICK_CREATE_FONTS,
   QUICK_CREATE_LAYOUTS,
+  QUICK_RANKING_CATEGORIES,
   QuickCreateConfig,
   QuickCreateLayoutId,
+  QuickCreateRankingCategory,
+  QuickCreateRankingFormat,
   QuickCreateRankingRow,
+  QuickCreateRankingVisualStyle,
   QuickCreateTextStyle,
 } from '../canvasEngine/quickCreate';
 import { renderStoryCanvas } from '../canvasEngine/renderer';
@@ -44,11 +51,12 @@ export const QuickCreateModal: React.FC = () => {
     quickCreateOpen,
     setQuickCreateOpen,
     setActiveTab,
+    stories,
     currentStory,
     canvasFormat,
     demoPhotos,
     brand,
-    applyQuickCreateStory,
+    applyQuickCreateStories,
     reportStorageError,
   } = useStudio();
 
@@ -63,6 +71,13 @@ export const QuickCreateModal: React.FC = () => {
   const [rankingRows, setRankingRows] = useState<QuickCreateRankingRow[]>(() =>
     DEFAULT_QUICK_RANKING_ROWS.map((r) => ({ ...r }))
   );
+  const [rankingCategory, setRankingCategory] = useState<QuickCreateRankingCategory>('frequencia');
+  const [rankingStyle, setRankingStyle] = useState<QuickCreateRankingVisualStyle>('lista');
+  const [rankingFormat, setRankingFormat] = useState<QuickCreateRankingFormat>('story-9-16');
+  const [rankingNotes, setRankingNotes] = useState<string>('');
+  const [includeBrandLogoPlaceholder, setIncludeBrandLogoPlaceholder] = useState<boolean>(true);
+  const [previewPageIdx, setPreviewPageIdx] = useState<number>(0);
+  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState<boolean>(false);
   const [headline, setHeadline] = useState<string>(QUICK_CREATE_LAYOUTS[0].defaultHeadline);
   const [subtext, setSubtext] = useState<string>(QUICK_CREATE_LAYOUTS[0].defaultSubtext);
   const [accentColor, setAccentColor] = useState<string>(QUICK_CREATE_LAYOUTS[0].defaultAccent);
@@ -76,12 +91,26 @@ export const QuickCreateModal: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const uploadGeneration = useRef(0);
   const uploadInProgress = useRef(false);
-  const formatSpec = getCanvasFormatSpec(canvasFormat);
+  const pendingInitialLayout = useRef<QuickCreateLayoutId | null>(null);
+
+  useEffect(() => {
+    const onOpenLayout = (e: Event) => {
+      const detail = (e as CustomEvent<{ layout?: QuickCreateLayoutId }>).detail;
+      if (detail?.layout) {
+        pendingInitialLayout.current = detail.layout;
+        setQuickCreateOpen(true);
+      }
+    };
+    window.addEventListener('slp:open-quick-create', onOpenLayout);
+    return () => window.removeEventListener('slp:open-quick-create', onOpenLayout);
+  }, [setQuickCreateOpen]);
 
   useEffect(() => {
     if (quickCreateOpen) {
-      const first = QUICK_CREATE_LAYOUTS[0];
-      setLayoutId(first.id);
+      const targetLayout = pendingInitialLayout.current || QUICK_CREATE_LAYOUTS[0].id;
+      pendingInitialLayout.current = null;
+      const meta = QUICK_CREATE_LAYOUTS.find((l) => l.id === targetLayout) || QUICK_CREATE_LAYOUTS[0];
+      setLayoutId(meta.id);
       setPhotoAssetId(demoPhotos[0]?.assetId);
       setPhotoLabel(demoPhotos[0]?.name ? `Foto demo · ${demoPhotos[0].name}` : '');
       setAfterPhotoAssetId(demoPhotos[2]?.assetId || demoPhotos[1]?.assetId || demoPhotos[0]?.assetId);
@@ -96,15 +125,26 @@ export const QuickCreateModal: React.FC = () => {
       setPhotoLetterboxMode('blur');
       setPhotoLetterboxColor('#0F172A');
       setRankingRows(DEFAULT_QUICK_RANKING_ROWS.map((r) => ({ ...r })));
-      setHeadline(first.defaultHeadline);
-      setSubtext(first.defaultSubtext);
-      setAccentColor(brand.colors[0] || first.defaultAccent);
+      setRankingCategory('frequencia');
+      setRankingStyle('lista');
+      setRankingFormat(canvasFormat === 'feed-4-5' ? 'feed-4-5' : 'story-9-16');
+      setRankingNotes('');
+      setIncludeBrandLogoPlaceholder(true);
+      setPreviewPageIdx(0);
+      setConfirmReplaceOpen(false);
+      setHeadline(
+        meta.id === 'ranking-semanal'
+          ? QUICK_RANKING_CATEGORIES[0].defaultTitle
+          : meta.defaultHeadline
+      );
+      setSubtext(meta.defaultSubtext);
+      setAccentColor(brand.colors[0] || meta.defaultAccent);
       setTextColor('#FFFFFF');
       setFontFamily('Plus Jakarta Sans');
       setTextStyle('clean');
       setIncludeBrandLogo(Boolean(brand.logoAssetId));
     }
-  }, [quickCreateOpen, demoPhotos, brand.colors, brand.logoAssetId]);
+  }, [quickCreateOpen, demoPhotos, brand.colors, brand.logoAssetId, canvasFormat]);
 
   const config: QuickCreateConfig = useMemo(
     () => ({
@@ -115,6 +155,10 @@ export const QuickCreateModal: React.FC = () => {
       photoLetterboxMode,
       photoLetterboxColor,
       rankingRows,
+      rankingCategory,
+      rankingStyle,
+      rankingFormat,
+      rankingNotes,
       headline,
       subtext,
       accentColor,
@@ -122,6 +166,7 @@ export const QuickCreateModal: React.FC = () => {
       fontFamily,
       textStyle,
       includeBrandLogo,
+      includeBrandLogoPlaceholder,
     }),
     [
       layoutId,
@@ -131,6 +176,10 @@ export const QuickCreateModal: React.FC = () => {
       photoLetterboxMode,
       photoLetterboxColor,
       rankingRows,
+      rankingCategory,
+      rankingStyle,
+      rankingFormat,
+      rankingNotes,
       headline,
       subtext,
       accentColor,
@@ -138,10 +187,23 @@ export const QuickCreateModal: React.FC = () => {
       fontFamily,
       textStyle,
       includeBrandLogo,
+      includeBrandLogoPlaceholder,
     ]
   );
 
-  const previewStory = useMemo(() => buildQuickCreateStory(config, brand), [config, brand]);
+  const previewBundle = useMemo(() => buildQuickCreateStories(config, brand), [config, brand]);
+  const previewStories = previewBundle.stories;
+  const activeFormat = layoutId === 'ranking-semanal' ? rankingFormat : canvasFormat;
+  const formatSpec = getCanvasFormatSpec(activeFormat);
+  const safePreviewIdx = Math.max(0, Math.min(previewStories.length - 1, previewPageIdx));
+  const previewStory = previewStories[safePreviewIdx] || previewStories[0];
+  const projectHasContent = stories.length > 1 || storyHasContent(currentStory);
+
+  useEffect(() => {
+    if (previewPageIdx >= previewStories.length) {
+      setPreviewPageIdx(Math.max(0, previewStories.length - 1));
+    }
+  }, [previewStories.length, previewPageIdx]);
 
   useEffect(() => {
     if (!quickCreateOpen) return;
@@ -150,7 +212,7 @@ export const QuickCreateModal: React.FC = () => {
   }, [quickCreateOpen]);
 
   useEffect(() => {
-    if (!quickCreateOpen) return;
+    if (!quickCreateOpen || !previewStory) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -162,16 +224,21 @@ export const QuickCreateModal: React.FC = () => {
     const octx = off.getContext('2d');
     if (!octx) return;
 
-    const adaptedPreview = canvasFormat === 'story-9-16' ? previewStory : adaptStoryToFormat(previewStory, 'story-9-16', canvasFormat);
+    const adaptedPreview =
+      layoutId === 'ranking-semanal'
+        ? previewStory
+        : canvasFormat === 'story-9-16'
+        ? previewStory
+        : adaptStoryToFormat(previewStory, 'story-9-16', canvasFormat);
     renderStoryCanvas(octx, adaptedPreview, {
       isExport: true,
       brand,
-      canvasFormat,
+      canvasFormat: activeFormat,
     });
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
-  }, [quickCreateOpen, previewStory, brand, previewTick, canvasFormat, formatSpec]);
+  }, [quickCreateOpen, previewStory, brand, previewTick, canvasFormat, formatSpec, layoutId, activeFormat]);
 
   if (!quickCreateOpen) return null;
 
@@ -179,15 +246,47 @@ export const QuickCreateModal: React.FC = () => {
     const prevMeta = QUICK_CREATE_LAYOUTS.find((l) => l.id === layoutId);
     const nextMeta = QUICK_CREATE_LAYOUTS.find((l) => l.id === nextId);
     setLayoutId(nextId);
+    setConfirmReplaceOpen(false);
     if (nextMeta) {
       if (!headline.trim() || (prevMeta && headline === prevMeta.defaultHeadline)) {
-        setHeadline(nextMeta.defaultHeadline);
+        setHeadline(
+          nextId === 'ranking-semanal'
+            ? QUICK_RANKING_CATEGORIES.find((c) => c.id === rankingCategory)?.defaultTitle || nextMeta.defaultHeadline
+            : nextMeta.defaultHeadline
+        );
       }
       if (!subtext.trim() || (prevMeta && subtext === prevMeta.defaultSubtext)) {
         setSubtext(nextMeta.defaultSubtext);
       }
       setAccentColor(nextMeta.defaultAccent);
     }
+  };
+
+  const handleRankingCategoryChange = (catId: QuickCreateRankingCategory) => {
+    const prevCat = QUICK_RANKING_CATEGORIES.find((c) => c.id === rankingCategory);
+    const nextCat = QUICK_RANKING_CATEGORIES.find((c) => c.id === catId);
+    setRankingCategory(catId);
+    if (nextCat) {
+      if (
+        !headline.trim() ||
+        headline === 'RANKING SEMANAL' ||
+        (prevCat && headline === prevCat.defaultTitle)
+      ) {
+        setHeadline(nextCat.defaultTitle);
+      }
+      setAccentColor(nextCat.defaultAccent);
+    }
+  };
+
+  const moveRankingRow = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= rankingRows.length) return;
+    setRankingRows((prev) => {
+      const next = [...prev];
+      const [item] = next.splice(idx, 1);
+      next.splice(target, 0, item);
+      return next;
+    });
   };
 
   const handlePhotoUpload = async (
@@ -232,14 +331,16 @@ export const QuickCreateModal: React.FC = () => {
     uploadGeneration.current++;
     uploadInProgress.current = false;
     setUploadingPhoto(false);
+    setConfirmReplaceOpen(false);
     setQuickCreateOpen(false);
   };
 
-  const handleOpenInEditor = () => {
+  const handleOpenInEditor = (forcedMode?: 'replace' | 'new-story') => {
     if (uploadInProgress.current) return;
-    const mode = storyHasContent(currentStory) ? 'new-story' : 'replace';
-    const finalStory = buildQuickCreateStory(config, brand);
-    applyQuickCreateStory(finalStory, mode);
+    const mode = forcedMode || (projectHasContent ? 'new-story' : 'replace');
+    const bundle = buildQuickCreateStories(config, brand);
+    applyQuickCreateStories(bundle.stories, bundle.format, mode);
+    setConfirmReplaceOpen(false);
     setQuickCreateOpen(false);
   };
 
@@ -288,6 +389,24 @@ export const QuickCreateModal: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 grid grid-cols-1 md:grid-cols-12 gap-4">
           {/* Live Preview */}
           <div className="md:col-span-5 flex flex-col items-center justify-start gap-2">
+            {previewStories.length > 1 && (
+              <div className="flex flex-wrap items-center justify-center gap-1">
+                {previewStories.map((st, idx) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setPreviewPageIdx(idx)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                      safePreviewIdx === idx
+                        ? 'bg-[#845EF7] text-white'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    Pág {idx + 1}
+                  </button>
+                ))}
+              </div>
+            )}
             <div style={{ aspectRatio: `${formatSpec.width} / ${formatSpec.height}` }} className="w-[180px] sm:w-[220px] md:w-[250px] rounded-2xl overflow-hidden border border-white/15 bg-[#070A13] shadow-2xl">
               <canvas
                 ref={canvasRef}
@@ -297,7 +416,8 @@ export const QuickCreateModal: React.FC = () => {
               />
             </div>
             <span className="text-[11px] text-slate-400 text-center">
-              Prévia no formato do projeto · {formatSpec.label} ({formatSpec.width}×{formatSpec.height})
+              Prévia · {formatSpec.label} ({formatSpec.width}×{formatSpec.height})
+              {previewStories.length > 1 ? ` · ${previewStories.length} páginas` : ''}
             </span>
           </div>
 
@@ -525,29 +645,128 @@ export const QuickCreateModal: React.FC = () => {
               />
 
               {layoutId === 'ranking-semanal' && (
-                <div className="pt-2 border-t border-white/10 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold text-slate-200">
-                      Linhas do Ranking (100% manual · aceita empates com "/")
+                <div className="pt-2 border-t border-white/10 space-y-3" data-testid="ranking-creator-panel">
+                  {/* Tipo de ranking (4 opções manuais) */}
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-bold text-slate-200 flex items-center gap-1.5">
+                      <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                      Tipo de Ranking (100% manual)
                     </span>
-                    {rankingRows.length < 6 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRankingRows((prev) => [
-                            ...prev,
-                            { position: `${prev.length + 1}º`, names: 'Informe o nome', value: 'Informe valor' },
-                          ])
-                        }
-                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-white flex items-center gap-1"
-                      >
-                        <Plus className="w-3 h-3" /> Linha
-                      </button>
-                    )}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {QUICK_RANKING_CATEGORIES.map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => handleRankingCategoryChange(cat.id)}
+                          className={`min-h-[36px] px-2 py-1.5 rounded-lg border text-[11px] font-bold transition ${
+                            rankingCategory === cat.id
+                              ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
+                              : 'bg-[#090D18] border-white/10 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
+
+                  {/* Formato (9:16 vs 4:5) e Estilo Visual (Lista vs Pódio) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-400 block">Formato de saída</span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: 'story-9-16', label: 'Story 9:16' },
+                            { id: 'feed-4-5', label: 'Feed 4:5' },
+                          ] as const
+                        ).map((fmt) => (
+                          <button
+                            key={fmt.id}
+                            type="button"
+                            onClick={() => setRankingFormat(fmt.id)}
+                            className={`min-h-[36px] rounded-lg text-[11px] font-bold transition border ${
+                              rankingFormat === fmt.id
+                                ? 'bg-[#845EF7] border-[#845EF7] text-white'
+                                : 'bg-[#090D18] border-white/10 text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            {fmt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-slate-400 block">Modelo visual</span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: 'lista', label: 'Lista' },
+                            { id: 'podio', label: 'Pódio' },
+                          ] as const
+                        ).map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => setRankingStyle(st.id)}
+                            className={`min-h-[36px] rounded-lg text-[11px] font-bold transition border ${
+                              rankingStyle === st.id
+                                ? 'bg-[#845EF7] border-[#845EF7] text-white'
+                                : 'bg-[#090D18] border-white/10 text-slate-300 hover:bg-slate-800'
+                            }`}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Observações opcionais */}
+                  <div>
+                    <input
+                      type="text"
+                      value={rankingNotes}
+                      onChange={(e) => setRankingNotes(e.target.value)}
+                      placeholder="Observações opcionais (deixe vazio para omitir da arte)"
+                      aria-label="Observações do Ranking"
+                      className="w-full min-h-[38px] bg-[#090D18] border border-white/15 rounded-xl px-3 py-1.5 text-xs text-white outline-none focus:border-[#845EF7]"
+                    />
+                  </div>
+
+                  {/* Linhas do Ranking */}
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] font-bold text-slate-200">
+                      Participantes ({rankingRows.length}) · empates e posições manuais
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRankingRows((prev) => [
+                          ...prev,
+                          {
+                            position: `${prev.length + 1}º`,
+                            names: '',
+                            value: '',
+                          },
+                        ])
+                      }
+                      className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-white flex items-center gap-1 shrink-0"
+                    >
+                      <Plus className="w-3 h-3" /> Linha
+                    </button>
+                  </div>
+                  <p className="text-[10.5px] text-slate-400 leading-snug">
+                    Digite livremente posições (ex.: 1º em duas linhas ou “Ana / Carla” na mesma), valores com unidade ({QUICK_RANKING_CATEGORIES.find((c) => c.id === rankingCategory)?.unitPlaceholder}) e deixe qualquer campo vazio para omiti-lo.
+                  </p>
+                  {previewStories.length > 1 && (
+                    <div className="p-2 rounded-lg bg-sky-500/15 border border-sky-400/30 text-[11px] text-sky-200">
+                      Lista longa distribuída automaticamente em <strong>{previewStories.length} páginas</strong> para não cortar nomes ou valores.
+                    </div>
+                  )}
                   <div className="space-y-1.5">
                     {rankingRows.map((row, idx) => (
-                      <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                      <div key={idx} className="grid grid-cols-12 gap-1 items-center">
                         <input
                           type="text"
                           value={row.position}
@@ -557,7 +776,7 @@ export const QuickCreateModal: React.FC = () => {
                               prev.map((r, i) => (i === idx ? { ...r, position: e.target.value } : r))
                             )
                           }
-                          className="col-span-2 min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-2 text-xs text-white font-bold text-center outline-none focus:border-[#845EF7]"
+                          className="col-span-2 min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-1.5 text-xs text-white font-bold text-center outline-none focus:border-[#845EF7]"
                           placeholder="1º"
                         />
                         <input
@@ -569,8 +788,8 @@ export const QuickCreateModal: React.FC = () => {
                               prev.map((r, i) => (i === idx ? { ...r, names: e.target.value } : r))
                             )
                           }
-                          className="col-span-6 min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-2 text-xs text-white outline-none focus:border-[#845EF7]"
-                          placeholder="Nome 1 / Nome 2"
+                          className="col-span-5 min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-2 text-xs text-white outline-none focus:border-[#845EF7]"
+                          placeholder="Nome(s)"
                         />
                         <input
                           type="text"
@@ -584,15 +803,35 @@ export const QuickCreateModal: React.FC = () => {
                           className="col-span-3 min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-2 text-xs text-white outline-none focus:border-[#845EF7]"
                           placeholder="Valor"
                         />
-                        <button
-                          type="button"
-                          disabled={rankingRows.length <= 1}
-                          aria-label={`Remover linha ${idx + 1}`}
-                          onClick={() => setRankingRows((prev) => prev.filter((_, i) => i !== idx))}
-                          className="col-span-1 h-9 rounded-lg bg-slate-800/80 hover:bg-rose-500/25 text-slate-400 hover:text-rose-300 flex items-center justify-center disabled:opacity-30"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="col-span-2 flex items-center justify-end gap-0.5">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            aria-label={`Subir linha ${idx + 1}`}
+                            onClick={() => moveRankingRow(idx, -1)}
+                            className="w-7 h-9 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 flex items-center justify-center disabled:opacity-30"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === rankingRows.length - 1}
+                            aria-label={`Descer linha ${idx + 1}`}
+                            onClick={() => moveRankingRow(idx, 1)}
+                            className="w-7 h-9 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 flex items-center justify-center disabled:opacity-30"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={rankingRows.length <= 1}
+                            aria-label={`Remover linha ${idx + 1}`}
+                            onClick={() => setRankingRows((prev) => prev.filter((_, i) => i !== idx))}
+                            className="w-7 h-9 rounded-lg bg-slate-800/80 hover:bg-rose-500/25 text-slate-400 hover:text-rose-300 flex items-center justify-center disabled:opacity-30"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -700,10 +939,37 @@ export const QuickCreateModal: React.FC = () => {
                     <span>Inserir logo configurado ({brand.logoName || 'Marca'})</span>
                   </button>
                 ) : (
-                  <>
-                    <span className="text-[11px] text-slate-400">
-                      Logo não configurado no Kit de Marca.
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                    {layoutId === 'ranking-semanal' ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setIncludeBrandLogoPlaceholder(true)}
+                          className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold border transition ${
+                            includeBrandLogoPlaceholder
+                              ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
+                              : 'bg-[#090D18] border-white/10 text-slate-300'
+                          }`}
+                        >
+                          Espaço "SEU LOGO AQUI"
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIncludeBrandLogoPlaceholder(false)}
+                          className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-semibold border transition ${
+                            !includeBrandLogoPlaceholder
+                              ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
+                              : 'bg-[#090D18] border-white/10 text-slate-300'
+                          }`}
+                        >
+                          Sem logo
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">
+                        Logo não configurado no Kit de Marca.
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={handleOpenBrandKit}
@@ -711,7 +977,7 @@ export const QuickCreateModal: React.FC = () => {
                     >
                       Configurar logo na aba Marca
                     </button>
-                  </>
+                  </div>
                 )}
               </div>
             </section>
@@ -719,22 +985,61 @@ export const QuickCreateModal: React.FC = () => {
         </div>
 
         {/* Footer Actions */}
-        <div className="px-4 py-3 border-t border-white/10 bg-[#090D18] flex items-center justify-between gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleCancel}
-            className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition"
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            onClick={handleOpenInEditor}
-            disabled={uploadingPhoto}
-            className="min-h-[44px] px-5 rounded-xl accent-grad hover:opacity-95 text-xs font-extrabold text-white shadow-lg shadow-[#845EF7]/25 transition disabled:opacity-50 disabled:cursor-wait"
-          >
-            {uploadingPhoto ? 'Carregando foto...' : 'Abrir no Editor Completo'}
-          </button>
+        <div className="px-4 py-3 border-t border-white/10 bg-[#090D18] shrink-0 space-y-2">
+          {confirmReplaceOpen && projectHasContent ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs">
+              <span className="text-amber-100 font-semibold">
+                Substituir o conteúdo atual do projeto por {previewStories.length === 1 ? 'esta página' : `estas ${previewStories.length} páginas`}?
+              </span>
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setConfirmReplaceOpen(false)}
+                  className="min-h-[38px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenInEditor('replace')}
+                  className="min-h-[38px] px-3.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold"
+                >
+                  Confirmar substituição
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition"
+              >
+                Cancelar
+              </button>
+              <div className="flex items-center gap-2 ml-auto">
+                {projectHasContent && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReplaceOpen(true)}
+                    className="min-h-[44px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-bold text-slate-200 transition"
+                  >
+                    Substituir atual
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleOpenInEditor(projectHasContent ? 'new-story' : 'replace')}
+                  disabled={uploadingPhoto}
+                  className="min-h-[44px] px-5 rounded-xl accent-grad hover:opacity-95 text-xs font-extrabold text-white shadow-lg shadow-[#845EF7]/25 transition disabled:opacity-50 disabled:cursor-wait"
+                >
+                  {uploadingPhoto
+                    ? 'Carregando foto...'
+                    : 'Abrir no Editor Completo'}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

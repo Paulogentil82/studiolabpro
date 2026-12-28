@@ -3671,6 +3671,159 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('B32 — Criador de Rankings PH Personal: Pódio com empate em 1º + posição seguinte manual, lista longa multi-página, omissão de vazios, PNG 9:16 e 4:5 e confirmação ao substituir', async () => {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true });
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studiolab-b32-'));
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Abrir atalho Ranking PH no TopBar
+      await page.locator('button[title="Abrir Criador de Rankings PH Personal"]').click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByTestId('ranking-creator-panel').waitFor({ state: 'visible' });
+
+      // Escolher Frequência + Pódio + Story 9:16
+      await qc.getByRole('button', { name: 'Frequência', exact: true }).click();
+      await qc.getByRole('button', { name: 'Pódio', exact: true }).click();
+      await qc.getByRole('button', { name: 'Story 9:16', exact: true }).click();
+
+      // Preencher 2 empatados em 1º + posição seguinte manual "2º" + nomes compridos + valor vazio na linha 3
+      await qc.getByLabel('Posição linha 1').fill('1º');
+      await qc.getByLabel('Nomes linha 1').fill('Mariana Oliveira Santos da Silva Pereira');
+      await qc.getByLabel('Valor linha 1').fill('6 treinos');
+
+      await qc.getByLabel('Posição linha 2').fill('1º');
+      await qc.getByLabel('Nomes linha 2').fill('Ana Paula / Carla Mendes');
+      await qc.getByLabel('Valor linha 2').fill('6 treinos');
+
+      await qc.getByLabel('Posição linha 3').fill('2º');
+      await qc.getByLabel('Nomes linha 3').fill('Beatriz Souza');
+      await qc.getByLabel('Valor linha 3').fill('');
+
+      // Adicionar mais 3 linhas (total 6) para disparar paginação automática (Pág 1 Pódio + Pág 2 Lista)
+      for (let i = 4; i <= 6; i++) {
+        await qc.getByRole('button', { name: /Linha$/ }).click();
+        await qc.getByLabel(`Posição linha ${i}`).fill(`${i - 1}º`);
+        await qc.getByLabel(`Nomes linha ${i}`).fill(`Aluna ${i}`);
+        await qc.getByLabel(`Valor linha ${i}`).fill(`${80 - i}%`);
+      }
+
+      // Confirmar que a prévia exibe Pág 1 e Pág 2
+      await qc.getByRole('button', { name: 'Pág 2', exact: true }).waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Pág 2', exact: true }).click();
+      await qc.getByRole('button', { name: 'Pág 1', exact: true }).click();
+
+      // Abrir no editor completo -> cria 2 páginas em 9:16
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      let st = await readAllRawIDBStores(page);
+      assert.equal(st.workspace[0].canvasFormat, 'story-9-16');
+      assert.equal(st.workspace[0].stories.length, 3, 'Deve preservar a página inicial e adicionar as 2 páginas do ranking (1 + 2 = 3)');
+      const page1Layers = st.workspace[0].stories[1].layers;
+      assert.equal(page1Layers.some((l) => l.name === 'Valor 3'), false, 'Valor vazio deve ser omitido da arte');
+      assert.equal(page1Layers.some((l) => l.name === 'Observações'), false, 'Observação vazia deve ser omitida');
+
+      // Exportar PNG HD 9:16 (1080x1920)
+      const [dl916] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar HD' }).click(),
+      ]);
+      const png916 = path.join(tmpDir, 'b32-ranking-916.png');
+      await dl916.saveAs(png916);
+      const dim916 = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+        return { w: img.naturalWidth, h: img.naturalHeight };
+      }, fs.readFileSync(png916).toString('base64'));
+      assert.deepEqual(dim916, { w: 1080, h: 1920 });
+
+      // 2. Reabrir Ranking PH com projeto já preenchido -> testar "Substituir atual" com confirmação para Feed 4:5
+      await page.locator('button[title="Abrir Criador de Rankings PH Personal"]').click();
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Tonelagem Fem.', exact: true }).click();
+      await qc.getByRole('button', { name: 'Feed 4:5', exact: true }).click();
+      await qc.getByRole('button', { name: 'Lista', exact: true }).click();
+      await qc.getByLabel('Observações do Ranking').fill('Carga total registrada na semana');
+
+      await qc.getByRole('button', { name: 'Substituir atual', exact: true }).click();
+      const confirmReplace = qc.getByRole('button', { name: 'Confirmar substituição', exact: true });
+      await confirmReplace.waitFor({ state: 'visible' });
+      await confirmReplace.click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      st = await readAllRawIDBStores(page);
+      assert.equal(st.workspace[0].canvasFormat, 'feed-4-5', 'Substituir atual deve aplicar o formato Feed 4:5');
+      assert.equal(st.workspace[0].stories.length, 1);
+
+      const [dl45] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar HD' }).click(),
+      ]);
+      const png45 = path.join(tmpDir, 'b32-ranking-45.png');
+      await dl45.saveAs(png45);
+      const dim45 = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+        return { w: img.naturalWidth, h: img.naturalHeight };
+      }, fs.readFileSync(png45).toString('base64'));
+      assert.deepEqual(dim45, { w: 1080, h: 1350 });
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('B33 — Criador de Rankings no Celular (390×844): edição manual, rolagem, adicionar preservando páginas atuais e persistência após reload', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const mpage = await context.newPage();
+      await mpage.goto(baseUrl, { waitUntil: 'networkidle' });
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').waitFor({ state: 'visible', timeout: 15000 });
+      await mpage.waitForFunction(() => document.querySelector('canvas') !== null, null, { timeout: 15000 });
+      await mpage.waitForTimeout(500);
+
+      // Abrir Criação Rápida -> Ranking semanal
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Rápido' }).click();
+      const qc = mpage.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: /Ranking semanal/ }).click();
+      await qc.getByTestId('ranking-creator-panel').waitFor({ state: 'visible' });
+
+      await qc.getByRole('button', { name: 'Tonelagem Masc.', exact: true }).click();
+      await qc.getByLabel('Posição linha 1').fill('1º');
+      await qc.getByLabel('Nomes linha 1').fill('Rafael / Thiago');
+      await qc.getByLabel('Valor linha 1').fill('18.400 kg');
+
+      const openBtn = qc.getByRole('button', { name: 'Abrir no Editor Completo' });
+      await openBtn.scrollIntoViewIfNeeded();
+      await openBtn.click();
+      await qc.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(900);
+
+      // Recarregar página no celular e confirmar persistência
+      await mpage.reload({ waitUntil: 'networkidle' });
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').waitFor({ state: 'visible', timeout: 15000 });
+      await mpage.waitForTimeout(600);
+
+      const st = await readAllRawIDBStores(mpage);
+      const active = st.workspace[0].stories.find((s) => s.id === st.workspace[0].currentStoryId);
+      const texts = active.layers.filter((l) => l.type === 'sticker').map((l) => l.text);
+      assert.ok(texts.includes('TONELAGEM MASCULINA'), 'Título de Tonelagem Masculina deve persistir após reload');
+      assert.ok(texts.includes('Rafael / Thiago'), 'Empate manual deve persistir após reload');
+      assert.ok(texts.includes('18.400 kg'), 'Valor com unidade kg deve persistir após reload');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 

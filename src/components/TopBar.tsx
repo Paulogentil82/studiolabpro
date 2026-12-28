@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Trophy,
   Undo2,
   X,
   Zap,
@@ -168,6 +169,19 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
         >
           <Zap className="w-3.5 h-3.5 text-[#A78BFA]" />
           <span className="hidden sm:inline">Criar Rápido</span>
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent('slp:open-quick-create', { detail: { layout: 'ranking-semanal' } })
+            )
+          }
+          title="Abrir Criador de Rankings PH Personal"
+          className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/40 text-xs font-bold text-amber-200 flex items-center gap-1 transition whitespace-nowrap shrink-0"
+        >
+          <Trophy className="w-3.5 h-3.5 text-amber-400" />
+          <span className="hidden md:inline">Ranking</span>
         </button>
         {saveStatus === 'saving' && (
           <span

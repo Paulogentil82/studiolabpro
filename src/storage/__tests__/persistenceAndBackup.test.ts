@@ -63,6 +63,7 @@ import {
   TEMPLATE_CATEGORY_ORDER,
 } from '../../canvasEngine/templates';
 import {
+  buildQuickCreateStories,
   buildQuickCreateStory,
   QUICK_CREATE_LAYOUTS,
 } from '../../canvasEngine/quickCreate';
@@ -2823,6 +2824,124 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(imgA.grading?.filterPreset, 'gym-pb');
     assert.equal(imgA.grading?.filterIntensity, 90);
     assert.equal(imgB.grading, undefined, 'Foto legada sem grading não deve sofrer migração silenciosa');
+  });
+
+  it('P11.1 — Criador de Rankings PH Personal: 4 categorias, Pódio/Lista, 9:16 e 4:5, empates manuais, omissão de vazios, lista longa multi-página e logo opcional', () => {
+    const brandWithLogo: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+      logoAssetId: 'logo_ph_oficial',
+      logoName: 'PH.png',
+    };
+    const brandNoLogo: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+
+    // 1. Dois empatados em 1º + posição seguinte manual ("2º", sem impor "3º"), nomes compridos e múltiplos nomes
+    const tieBundle = buildQuickCreateStories(
+      {
+        layoutId: 'ranking-semanal',
+        rankingCategory: 'frequencia',
+        rankingStyle: 'podio',
+        rankingFormat: 'story-9-16',
+        headline: 'RANKING DE FREQUÊNCIA',
+        subtext: 'Semana 52',
+        rankingNotes: 'Critério: presenças confirmadas',
+        rankingRows: [
+          { position: '1º', names: 'Mariana Oliveira Santos da Silva Pereira', value: '6 treinos' },
+          { position: '1º', names: 'Ana Paula / Carla Mendes', value: '6 treinos' },
+          { position: '2º', names: 'Beatriz Souza', value: '5 treinos' },
+        ],
+        accentColor: '#F59E0B',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: true,
+      },
+      brandWithLogo
+    );
+    assert.equal(tieBundle.format, 'story-9-16');
+    assert.equal(tieBundle.stories.length, 1);
+    const p1Layers = tieBundle.stories[0].layers;
+    const posTexts = p1Layers.filter((l) => l.type === 'sticker' && l.name.startsWith('Posição')).map((l) => (l as any).text);
+    assert.deepEqual(posTexts.sort(), ['1º', '1º', '2º'], 'Deve preservar dois 1º e posição seguinte manual 2º');
+    assert.ok(p1Layers.some((l) => l.type === 'image' && l.assetId === 'logo_ph_oficial'), 'Deve usar logo verdadeiro do Kit de Marca');
+
+    // 2. Campos opcionais vazios devem ser omitidos da arte e opção "Sem logo" deve omitir SEU LOGO AQUI
+    const emptyFieldsBundle = buildQuickCreateStories(
+      {
+        layoutId: 'ranking-semanal',
+        rankingCategory: 'tonelagem-m',
+        rankingStyle: 'lista',
+        rankingFormat: 'feed-4-5',
+        headline: '',
+        subtext: '',
+        rankingNotes: '',
+        rankingRows: [
+          { position: '1º', names: 'Lucas Ferreira', value: '' },
+        ],
+        accentColor: '#38BDF8',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+        includeBrandLogoPlaceholder: false,
+      },
+      brandNoLogo
+    );
+    assert.equal(emptyFieldsBundle.format, 'feed-4-5');
+    const emptyLayerNames = emptyFieldsBundle.stories[0].layers.map((l) => l.name);
+    assert.equal(emptyLayerNames.includes('Título Ranking'), false);
+    assert.equal(emptyLayerNames.includes('Período do Ranking'), false);
+    assert.equal(emptyLayerNames.includes('Observações'), false);
+    assert.equal(emptyLayerNames.includes('Valor 1'), false);
+    assert.equal(emptyLayerNames.includes('Espaço Logo'), false);
+
+    // 3. Lista longa em Pódio + 4:5 (3 no pódio + 4 na lista pág 2 + 1 na lista pág 3 = 3 páginas) e validação de backup
+    const longRows = Array.from({ length: 8 }, (_, i) => ({
+      position: `${i + 1}º`,
+      names: `Participante ${i + 1}`,
+      value: `${10000 + i * 250} kg`,
+    }));
+    const longBundle = buildQuickCreateStories(
+      {
+        layoutId: 'ranking-semanal',
+        rankingCategory: 'tonelagem-f',
+        rankingStyle: 'podio',
+        rankingFormat: 'feed-4-5',
+        headline: 'TONELAGEM FEMININA',
+        subtext: 'Período Teste',
+        rankingNotes: 'Notas finais',
+        rankingRows: longRows,
+        accentColor: '#EC4899',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+        includeBrandLogoPlaceholder: true,
+      },
+      brandNoLogo
+    );
+    assert.equal(longBundle.stories.length, 3, '8 participantes em Pódio 4:5 devem gerar 3 páginas (3 + 4 + 1)');
+    const proj: ProjectRecord = {
+      id: 'proj_ranking_multi',
+      name: 'Ranking Tonelagem Feminina',
+      createdAt: 1700000000000,
+      updatedAt: 1700000000000,
+      canvasFormat: longBundle.format,
+      stories: longBundle.stories,
+      currentStoryId: longBundle.stories[0].id,
+      brand: brandNoLogo,
+    };
+    const payload = buildSingleProjectExportPayload(proj, {});
+    const val = validateBackupJson(JSON.stringify(payload), { expectedKind: 'single-project' });
+    assert.equal(val.valid, true, `Backup multi-página deve ser válido: ${val.errors.join('; ')}`);
+    assert.equal(val.normalized!.projects[0].stories.length, 3);
   });
 });
 
