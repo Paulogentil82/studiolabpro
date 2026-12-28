@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
+  CopyPlus,
   Download,
   FolderArchive,
   FolderKanban,
@@ -58,8 +59,10 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
     autoFixStoryAudit,
     setStoryPreviewOpen,
     setFeedPlannerOpen,
+    activeProjectId,
     activeProjectName,
     setProjectsModalOpen,
+    setReuseModalProjectId,
     setTemplateLibraryOpen,
     setQuickCreateOpen,
     setExportModalOpen,
@@ -153,6 +156,16 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
         >
           <FolderKanban className="w-3.5 h-3.5 text-[#845EF7] shrink-0" />
           <span className="truncate">{activeProjectName}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => activeProjectId && setReuseModalProjectId(activeProjectId)}
+          title="Reutilizar arte atual (criar cópia independente)"
+          data-testid="topbar-reuse-project-btn"
+          className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/30 border border-emerald-400/35 text-xs font-bold text-emerald-200 flex items-center gap-1 transition whitespace-nowrap shrink-0"
+        >
+          <CopyPlus className="w-3.5 h-3.5 text-emerald-400" />
+          <span className="hidden sm:inline">Reutilizar</span>
         </button>
         <button
           type="button"

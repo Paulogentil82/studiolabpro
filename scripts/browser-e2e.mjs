@@ -4724,6 +4724,169 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B43 — Reutilizar Arte (Desktop): cópia parcial, limpar campos seguros, independência, cliques repetidos e falha ao salvar original
+  // -------------------------------------------------------------------------
+  it('B43 — Reutilizar Arte: cópia com seleção de páginas, limpeza segura, independência do original, bloqueio de cliques repetidos e falha de salvamento', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Cria um Ranking PH com período e aluno preenchidos + segunda página
+      await page.locator('button[title="Abrir Criador de Rankings PH Personal"]').click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByLabel('Complemento do Story').fill('10 a 16 de Março');
+      await qc.getByLabel('Nomes linha 1').fill('Aluno Original PH');
+      await qc.getByLabel('Valor linha 1').fill('6 treinos');
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      // Adiciona segunda página para testar seleção parcial
+      await page.locator('button[title="Adicionar novo Story à sequência"]').click();
+      await page.waitForTimeout(1100);
+
+      const beforeReuse = await readAllRawIDBStores(page);
+      const origProj = beforeReuse.projects.find((p) => p.id === beforeReuse.workspace[0].activeProjectId);
+      assert.ok(origProj && origProj.stories.length >= 2);
+      const origProjId = origProj.id;
+      const origStoriesCount = origProj.stories.length;
+      const rankingIdx = origProj.stories.findIndex((s) => s.layers.some((l) => l.name === 'Período do Ranking'));
+      assert.ok(rankingIdx >= 0, 'Página de Ranking deve existir no projeto original');
+
+      // 2. Abre Reutilizar pela TopBar
+      await page.getByTestId('topbar-reuse-project-btn').click();
+      const rm = page.getByTestId('reuse-project-modal');
+      await rm.waitFor({ state: 'visible' });
+
+      await rm.getByTestId('reuse-copy-name-input').fill('Ranking Semana Nova');
+      await rm.getByRole('button', { name: 'Escolher páginas', exact: true }).click();
+      // Mantém apenas a página de Ranking selecionada
+      const pageChecks = rm.locator('input[type="checkbox"]');
+      const totalChecks = await pageChecks.count();
+      for (let i = 0; i < totalChecks; i++) {
+        if (i !== rankingIdx) {
+          await pageChecks.nth(i).uncheck();
+        }
+      }
+
+      await rm.getByTestId('reuse-prep-clean').click();
+      await rm.getByTestId('reuse-clean-field-period').check();
+      await rm.getByTestId('reuse-clean-field-ranking_entries').check();
+
+      // Cliques repetidos não devem duplicar a cópia
+      const createBtn = rm.getByTestId('reuse-create-and-open-btn');
+      await Promise.all([createBtn.click(), createBtn.click().catch(() => {})]);
+      await rm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      const afterReuse = await readAllRawIDBStores(page);
+      const copies = afterReuse.projects.filter((p) => p.name === 'Ranking Semana Nova');
+      assert.equal(copies.length, 1, 'Cliques repetidos não devem criar cópias duplicadas');
+
+      const copyProj = copies[0];
+      assert.notEqual(copyProj.id, origProjId);
+      assert.equal(copyProj.stories.length, 1, 'Cópia deve conter apenas a página selecionada');
+
+      const copyPeriod = copyProj.stories[0].layers.find((l) => l.name === 'Período do Ranking');
+      const copyName1 = copyProj.stories[0].layers.find((l) => l.name === 'Nomes 1');
+      assert.equal(copyPeriod?.text, 'Informe o período');
+      assert.equal(copyName1?.text, 'Informe o nome');
+
+      // Original preservado intacto
+      const preservedOrig = afterReuse.projects.find((p) => p.id === origProjId);
+      assert.equal(preservedOrig?.stories.length, origStoriesCount);
+      const origPeriod = preservedOrig?.stories[rankingIdx].layers.find((l) => l.name === 'Período do Ranking');
+      const origName1 = preservedOrig?.stories[rankingIdx].layers.find((l) => l.name === 'Nomes 1');
+      assert.equal(origPeriod?.text, '10 a 16 de Março');
+      assert.equal(origName1?.text, 'Aluno Original PH');
+
+      // 3. Simula falha ao salvar o projeto original antes de criar nova cópia
+      await page.evaluate(() => {
+        const origPut = IDBObjectStore.prototype.put;
+        window.__restorePut = () => { IDBObjectStore.prototype.put = origPut; };
+        IDBObjectStore.prototype.put = function () {
+          throw new DOMException('QuotaExceededError simulado', 'QuotaExceededError');
+        };
+      });
+      // Também bloqueia fallback localStorage temporariamente para forçar falha real de persistência
+      await page.evaluate(() => {
+        const origSet = Storage.prototype.setItem;
+        window.__restoreLS = () => { Storage.prototype.setItem = origSet; };
+        Storage.prototype.setItem = function () {
+          throw new DOMException('QuotaExceededError LS simulado', 'QuotaExceededError');
+        };
+      });
+
+      await page.getByTestId('topbar-reuse-project-btn').click();
+      await rm.waitFor({ state: 'visible' });
+      await rm.getByTestId('reuse-copy-name-input').fill('Cópia que deve falhar');
+      await rm.getByTestId('reuse-create-and-open-btn').click();
+      await rm.getByTestId('reuse-error-banner').waitFor({ state: 'visible' });
+
+      // Restaura storage e verifica que a cópia que falhou não foi criada
+      await page.evaluate(() => {
+        window.__restorePut?.();
+        window.__restoreLS?.();
+      });
+      const afterFail = await readAllRawIDBStores(page);
+      assert.equal(afterFail.projects.some((p) => p.name === 'Cópia que deve falhar'), false);
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B44 — Reutilizar Arte no Celular (390×844): acesso pela lista de projetos, rolagem e persistência
+  // -------------------------------------------------------------------------
+  it('B44 — Reutilizar Arte no Celular (390×844): acesso pela lista de projetos, rolagem, criação de cópia e persistência após reload', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForSelector('canvas', { timeout: 15000 });
+      await page.waitForTimeout(800);
+
+      // Abre Meus Projetos pela TopBar
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      const pm = page.locator('div[role="dialog"][aria-label="Biblioteca de Projetos e Backup"]');
+      await pm.waitFor({ state: 'visible' });
+
+      const activeId = (await readAllRawIDBStores(page)).workspace[0]?.activeProjectId || (await readAllRawIDBStores(page)).projects[0]?.id;
+      await pm.getByTestId(`reuse-project-btn-${activeId}`).click();
+
+      const rm = page.getByTestId('reuse-project-modal');
+      await rm.waitFor({ state: 'visible' });
+
+      // Confirma que não há overflow horizontal no viewport móvel
+      const overflowCheck = await page.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      }));
+      assert.ok(overflowCheck.scrollW <= overflowCheck.clientW + 2, 'Modal móvel não deve causar corte horizontal');
+
+      await rm.getByTestId('reuse-copy-name-input').fill('Cópia Mobile PH');
+      await rm.getByTestId('reuse-create-and-open-btn').click();
+      await rm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      // Recarrega e confirma que a cópia aberta permanece ativa
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForSelector('canvas', { timeout: 15000 });
+      await page.waitForTimeout(800);
+      const afterReload = await readAllRawIDBStores(page);
+      const activeAfter = afterReload.projects.find((p) => p.id === afterReload.workspace[0].activeProjectId);
+      assert.equal(activeAfter?.name, 'Cópia Mobile PH');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 

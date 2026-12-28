@@ -30,6 +30,10 @@ import {
   validateBackupJson,
 } from '../backupManager';
 import {
+  buildReusedProjectRecord,
+  inspectReusableProjectFields,
+} from '../projectReuse';
+import {
   applyFramingDragDelta,
   computeCoverDrawRect,
   computePhotoDrawRect,
@@ -3913,6 +3917,189 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
         }
       }
     }
+  });
+
+  it('P14.1 — Reutilizar projeto: cópia completa ou de páginas escolhidas em ordem, independência total, preservação de foto/enquadramento/filtro/logo e retry sem duplicar', () => {
+    const baseImgStory = buildTemplateStory(
+      'ph-treino-dia',
+      createDefaultStory('Capa'),
+      [{ assetId: 'asset_treino_1', name: 'Treino', dataUrl: 'data:image/png;base64,QQ==' }],
+      {
+        handle: '@phpersonalmg',
+        colors: ['#845EF7', '#10B981', '#F59E0B', '#FFFFFF', '#0F172A'],
+        primaryFont: 'Oswald',
+        secondaryFont: 'Plus Jakarta Sans',
+        logoAssetId: 'logo_ph_oficial',
+        logoName: 'LogoPH.png',
+      },
+      { includeBrandLogo: true }
+    );
+    baseImgStory.id = 'st_1';
+    const imgIdx = baseImgStory.layers.findIndex((l) => l.type === 'image');
+    assert.ok(imgIdx >= 0);
+    const imgLayer = baseImgStory.layers[imgIdx];
+    if (imgLayer.type === 'image') {
+      imgLayer.assetId = 'asset_treino_1';
+      imgLayer.cropX = 0.25;
+      imgLayer.cropY = -0.15;
+      imgLayer.cropZoom = 1.4;
+      imgLayer.grading = {
+        brightness: 10,
+        contrast: 12,
+        saturation: 5,
+        filterPreset: 'treino-premium',
+        filterIntensity: 80,
+      };
+    }
+
+    const st2 = createDefaultStory('Ranking');
+    st2.id = 'st_2';
+    const st3 = createDefaultStory('Encerramento');
+    st3.id = 'st_3';
+
+    const original: ProjectRecord = {
+      id: 'proj_orig_ph',
+      name: 'Semana 10 - PH',
+      canvasFormat: 'feed-4-5',
+      createdAt: 1000,
+      updatedAt: 2000,
+      brand: {
+        handle: '@phpersonalmg',
+        colors: ['#845EF7', '#10B981', '#F59E0B', '#FFFFFF', '#0F172A'],
+        primaryFont: 'Oswald',
+        secondaryFont: 'Plus Jakarta Sans',
+        logoAssetId: 'logo_ph_oficial',
+        logoName: 'LogoPH.png',
+      },
+      stories: [baseImgStory, st2, st3],
+      currentStoryId: 'st_1',
+    };
+
+    // 1. Cópia de páginas selecionadas (st_1 e st_3) mantendo ordem
+    const partialCopy = buildReusedProjectRecord(
+      original,
+      {
+        name: 'Semana 11 - Parcial',
+        selectedStoryIds: ['st_3', 'st_1'], // ordem no original é st_1 depois st_3
+        prepMode: 'keep',
+        cleanFields: [],
+      },
+      5000
+    );
+
+    assert.notEqual(partialCopy.id, original.id);
+    assert.equal(partialCopy.name, 'Semana 11 - Parcial');
+    assert.equal(partialCopy.canvasFormat, 'feed-4-5');
+    assert.equal(partialCopy.brand?.logoAssetId, 'logo_ph_oficial');
+    assert.equal(partialCopy.stories.length, 2);
+    assert.equal(partialCopy.stories[0].name, 'Capa');
+    assert.equal(partialCopy.stories[1].name, 'Encerramento');
+    assert.notEqual(partialCopy.stories[0].id, 'st_1');
+
+    // Preserva foto, enquadramento e filtro individual
+    const copiedImg = partialCopy.stories[0].layers[imgIdx];
+    assert.equal(copiedImg.type, 'image');
+    if (copiedImg.type === 'image') {
+      assert.equal(copiedImg.assetId, 'asset_treino_1');
+      assert.equal(copiedImg.cropX, 0.25);
+      assert.equal(copiedImg.cropY, -0.15);
+      assert.equal(copiedImg.cropZoom, 1.4);
+      assert.equal(copiedImg.grading?.filterPreset, 'treino-premium');
+    }
+
+    // 2. Independência: editar e excluir na cópia não altera o original
+    const origCount = original.stories[0].layers.length;
+    partialCopy.stories[0].layers.pop();
+    assert.equal(original.stories[0].layers.length, origCount);
+
+    // 3. Retry com existingCopyId reaproveita o mesmo ID sem duplicar
+    const retryCopy = buildReusedProjectRecord(
+      original,
+      {
+        name: 'Semana 11 - Parcial',
+        selectedStoryIds: ['st_1', 'st_3'],
+        prepMode: 'keep',
+        cleanFields: [],
+        existingCopyId: partialCopy.id,
+      },
+      6000
+    );
+    assert.equal(retryCopy.id, partialCopy.id);
+  });
+
+  it('P14.2 — Preparar nova semana: identifica e limpa apenas campos seguros escolhidos, preservando textos personalizados, posições e backup/restauração', () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#10B981', '#F59E0B', '#FFFFFF', '#0F172A'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+    const rankingStories = buildQuickCreateStories(
+      {
+        layoutId: 'ranking-semanal',
+        rankingFormat: 'story-9-16',
+        rankingStyle: 'podio',
+        headline: 'Ranking de Frequência',
+        subtext: '10 a 16 de Março',
+        rankingNotes: 'Critério semanal de frequência',
+        accentColor: '#845EF7',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+        rankingRows: [
+          { position: '1º', names: 'Aluno Exemplo', value: '6 treinos' },
+          { position: '2º', names: 'Outro Aluno', value: '5 treinos' },
+        ],
+      },
+      brand
+    ).stories;
+    const story = rankingStories[0];
+
+    const inspection = inspectReusableProjectFields([story]);
+    assert.equal(inspection.cleanableFields.find((f) => f.key === 'period')?.matchedCount, 1);
+    assert.equal(inspection.cleanableFields.find((f) => f.key === 'ranking_entries')?.matchedCount, 4);
+    assert.equal(inspection.cleanableFields.find((f) => f.key === 'observations')?.matchedCount, 1);
+    assert.ok(inspection.preservedTextCount >= 3, 'Título, Posições e Perfil não devem ser limpos');
+
+    const proj: ProjectRecord = {
+      id: 'proj_w1',
+      name: 'Ranking Semana 1',
+      canvasFormat: 'story-9-16',
+      brand,
+      stories: [story],
+      currentStoryId: story.id,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    // Limpa apenas period e ranking_entries; mantém observations e título/posições
+    const cleanedCopy = buildReusedProjectRecord(proj, {
+      name: 'Ranking Semana 2',
+      selectedStoryIds: [story.id],
+      prepMode: 'clean-selected',
+      cleanFields: ['period', 'ranking_entries'],
+    });
+
+    const getLayerText = (s: StoryDoc, name: string) =>
+      (s.layers.find((l) => l.name === name) as { text?: string } | undefined)?.text;
+
+    assert.equal(getLayerText(cleanedCopy.stories[0], 'Período do Ranking'), 'Informe o período');
+    assert.equal(getLayerText(cleanedCopy.stories[0], 'Posição 1'), '1º');
+    assert.equal(getLayerText(cleanedCopy.stories[0], 'Nomes 1'), 'Informe o nome');
+    assert.equal(getLayerText(cleanedCopy.stories[0], 'Valor 1'), 'Informe o valor');
+    assert.equal(getLayerText(cleanedCopy.stories[0], 'Observações'), 'Critério semanal de frequência');
+    assert.equal(getLayerText(cleanedCopy.stories[0], 'Título Ranking'), 'Ranking de Frequência');
+
+    // Original intacto
+    assert.equal(getLayerText(proj.stories[0], 'Período do Ranking'), '10 a 16 de Março');
+    assert.equal(getLayerText(proj.stories[0], 'Nomes 1'), 'Aluno Exemplo');
+
+    // Compatibilidade com backup e restauração
+    const payload = buildFullBackupExportPayload([proj, cleanedCopy], [], [], proj.brand, {});
+    const validation = validateBackupJson(JSON.stringify(payload), { expectedKind: 'full-backup' });
+    assert.equal(validation.valid, true);
+    assert.equal(validation.normalized?.projects.length, 2);
   });
 });
 

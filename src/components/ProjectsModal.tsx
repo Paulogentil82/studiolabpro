@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Check,
   Copy,
+  CopyPlus,
   FileDown,
   FileUp,
   FolderKanban,
@@ -31,6 +32,7 @@ export const ProjectsModal: React.FC = () => {
     activeProjectId,
     projectsModalOpen,
     setProjectsModalOpen,
+    setReuseModalProjectId,
     createNewProject,
     switchProject,
     duplicateProject,
@@ -286,6 +288,16 @@ export const ProjectsModal: React.FC = () => {
                     className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
                   >
                     <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReuseModalProjectId(proj.id)}
+                    title="Reutilizar arte (criar cópia completa ou de páginas selecionadas)"
+                    data-testid={`reuse-project-btn-${proj.id}`}
+                    className="px-2 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/30 text-[11px] font-bold text-emerald-200 flex items-center gap-1 transition"
+                  >
+                    <CopyPlus className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Reutilizar</span>
                   </button>
                   <button
                     type="button"

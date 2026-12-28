@@ -43,6 +43,10 @@ import {
   StoragePersistenceError,
 } from '../storage/indexedDB';
 import { persistNewQuickProject } from '../storage/quickCreateProject';
+import {
+  buildReusedProjectRecord,
+  type ReuseProjectOptions,
+} from '../storage/projectReuse';
 import { shareImageFileSafely } from '../storage/exportManager';
 import {
   BackupSummary,
@@ -222,9 +226,21 @@ interface StudioContextValue {
   activeProjectName: string;
   projectsModalOpen: boolean;
   setProjectsModalOpen: (v: boolean) => void;
+  reuseModalProjectId: string | null;
+  setReuseModalProjectId: (id: string | null) => void;
   createNewProject: (name?: string) => Promise<void>;
   switchProject: (projectId: string, projectOverride?: ProjectRecord) => Promise<boolean>;
   duplicateProject: (projectId: string) => Promise<void>;
+  reuseProject: (
+    sourceProjectId: string,
+    options: ReuseProjectOptions & { openAfterCreate?: boolean }
+  ) => Promise<{
+    ok: boolean;
+    project?: ProjectRecord;
+    error?: string;
+    stage?: 'flush-original' | 'save-copy' | 'save-workspace';
+    incompleteCopyId?: string;
+  }>;
   renameProject: (projectId: string, name: string) => Promise<void>;
   deleteProject: (projectId: string) => Promise<void>;
   magicCutoutLayerId: string | null;
@@ -395,6 +411,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
+  const [reuseModalProjectId, setReuseModalProjectId] = useState<string | null>(null);
+  const reuseInFlightRef = useRef(false);
   const [magicCutoutLayerId, setMagicCutoutLayerId] = useState<string | null>(null);
   const [canvasFormat, setCanvasFormat] = useState<CanvasFormatId>('story-9-16');
   const [projectAudio, setProjectAudio] = useState<ProjectAudioConfig | null>(null);
@@ -3827,6 +3845,96 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [flushActiveProjectSnapshot, showToast, reportStorageError]
   );
 
+  const reuseProject = useCallback(
+    async (
+      sourceProjectId: string,
+      options: ReuseProjectOptions & { openAfterCreate?: boolean }
+    ): Promise<{
+      ok: boolean;
+      project?: ProjectRecord;
+      error?: string;
+      stage?: 'flush-original' | 'save-copy' | 'save-workspace';
+      incompleteCopyId?: string;
+    }> => {
+      if (reuseInFlightRef.current) {
+        return { ok: false, error: 'Já existe uma cópia sendo criada. Aguarde.' };
+      }
+      reuseInFlightRef.current = true;
+      try {
+        setSaveStatus('saving');
+        setSaveErrorMessage(null);
+
+        // 1. Flush active project edits first so nothing pending is lost
+        const flushRes = await flushActiveProjectSnapshot();
+        if (!flushRes.ok) {
+          const msg = flushRes.error || 'Falha ao salvar alterações do projeto atual.';
+          setSaveStatus('error');
+          setSaveErrorMessage(msg);
+          showToast(`Cópia cancelada: ${msg} Suas alterações permanecem abertas.`);
+          return { ok: false, stage: 'flush-original', error: msg };
+        }
+
+        const source = flushRes.updatedProjects.find((p) => p.id === sourceProjectId);
+        if (!source) {
+          setSaveStatus('saved');
+          return { ok: false, error: 'Projeto de origem não encontrado.' };
+        }
+
+        // 2. Build independent copy with fresh IDs and optional safe field cleanup
+        const copy = buildReusedProjectRecord(source, options);
+        const saveRes = await saveProjectDB(copy);
+        if (!saveRes.ok) {
+          const msg = saveRes.error || 'Falha ao gravar a cópia no armazenamento local.';
+          reportStorageError(msg);
+          return { ok: false, stage: 'save-copy', error: msg };
+        }
+
+        const exists = flushRes.updatedProjects.some((p) => p.id === copy.id);
+        const next = exists
+          ? flushRes.updatedProjects.map((p) => (p.id === copy.id ? copy : p))
+          : [copy, ...flushRes.updatedProjects];
+        stateRef.current.projects = next;
+        setProjects(next);
+
+        if (options.openAfterCreate !== false) {
+          activateProjectRecord(copy);
+          const wsRes = await saveWorkspaceDB({
+            key: 'main',
+            activeProjectId: copy.id,
+            canvasFormat: copy.canvasFormat || 'story-9-16',
+            audio: copy.audio ? clone(copy.audio) : null,
+            captionData: { ...DEFAULT_CAPTION, ...(copy.captionData || {}) },
+            stories: clone(copy.stories),
+            currentStoryId: copy.currentStoryId || copy.stories[0]?.id,
+            brand: { ...DEFAULT_BRAND, ...(copy.brand || {}) },
+            updatedAt: Date.now(),
+          });
+          if (!wsRes.ok) {
+            const msg = wsRes.error || 'A cópia foi salva, mas houve falha ao atualizar o workspace.';
+            reportStorageError(msg);
+            return {
+              ok: false,
+              stage: 'save-workspace',
+              project: copy,
+              incompleteCopyId: copy.id,
+              error: msg,
+            };
+          }
+          showToast(`Cópia "${copy.name}" aberta no editor!`);
+        } else {
+          showToast(`Cópia "${copy.name}" salva na biblioteca!`);
+        }
+
+        setSaveStatus('saved');
+        setSaveErrorMessage(null);
+        return { ok: true, project: copy };
+      } finally {
+        reuseInFlightRef.current = false;
+      }
+    },
+    [flushActiveProjectSnapshot, activateProjectRecord, showToast, reportStorageError]
+  );
+
   const renameProject = useCallback(
     async (projectId: string, name: string) => {
       const clean = name.trim();
@@ -4382,9 +4490,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     activeProjectName,
     projectsModalOpen,
     setProjectsModalOpen,
+    reuseModalProjectId,
+    setReuseModalProjectId,
     createNewProject,
     switchProject,
     duplicateProject,
+    reuseProject,
     renameProject,
     deleteProject,
     magicCutoutLayerId,

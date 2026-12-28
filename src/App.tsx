@@ -9,6 +9,7 @@ import { ProjectsModal } from './components/ProjectsModal';
 import { QuickCreateModal } from './components/QuickCreateModal';
 import { QuickEditModal } from './components/QuickEditModal';
 import { RestoreConfirmModal } from './components/RestoreConfirmModal';
+import { ReuseProjectModal } from './components/ReuseProjectModal';
 import { StoryPreviewModal } from './components/StoryPreviewModal';
 import { TemplateLibraryModal } from './components/TemplateLibraryModal';
 import { LayersSidebar } from './components/Sidebar/LayersSidebar';
@@ -48,6 +49,7 @@ const StudioWorkspace: React.FC = () => {
       <ExportModal />
       <StoryPreviewModal />
       <ProjectsModal />
+      <ReuseProjectModal />
       <RestoreConfirmModal />
       <FeedPlannerModal />
       <MagicCutoutModal />
