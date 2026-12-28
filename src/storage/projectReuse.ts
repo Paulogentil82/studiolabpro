@@ -40,6 +40,7 @@ export interface ReuseProjectOptions {
   /** When provided, only these specific original layer IDs are replaced (allows individual unchecking). */
   selectedCleanLayerIds?: string[];
   existingCopyId?: string;
+  attemptToken?: string;
 }
 
 export interface PersistReuseProjectResult {
@@ -51,6 +52,8 @@ export interface PersistReuseProjectResult {
   copyPersisted?: boolean;
   rollbackFailed?: boolean;
   savedCopyId?: string;
+  attemptToken?: string;
+  invalidReuseTarget?: boolean;
 }
 
 export interface PersistReuseProjectDeps {
@@ -59,7 +62,15 @@ export interface PersistReuseProjectDeps {
     updatedProjects: ProjectRecord[];
     error?: string;
   }>;
-  saveProject: (project: ProjectRecord) => Promise<{ ok: boolean; error?: string }>;
+  saveProjectCopy: (
+    project: ProjectRecord,
+    opts: { sourceProjectId: string; expectedAttemptToken: string; isRetry: boolean }
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    collision?: boolean;
+    invalidReuseTarget?: boolean;
+  }>;
   saveWorkspace: (workspace: WorkspacePayload) => Promise<{ ok: boolean; error?: string }>;
   deleteProject: (projectId: string) => Promise<{ ok: boolean; error?: string } | void>;
   now?: () => number;
@@ -250,9 +261,17 @@ export function buildReusedProjectRecord(
     name: cleanName,
     stories: nextStories,
     currentStoryId: nextStories[0]?.id || cloned.currentStoryId,
+    ...(options.attemptToken ? { reuseAttemptToken: options.attemptToken } : {}),
     createdAt: now,
     updatedAt: now,
   };
+}
+
+function generateReuseAttemptToken(now: number): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `reuse_${globalThis.crypto.randomUUID()}`;
+  }
+  return `reuse_${now}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export async function persistReusedProject(
@@ -264,6 +283,30 @@ export async function persistReusedProject(
   },
   deps: PersistReuseProjectDeps
 ): Promise<PersistReuseProjectResult> {
+  const isRetry = Boolean(options.existingCopyId);
+  if (isRetry) {
+    if (!options.attemptToken || !options.attemptToken.trim()) {
+      return {
+        ok: false,
+        stage: 'save-copy',
+        invalidReuseTarget: true,
+        copyPersisted: false,
+        error:
+          'Não foi possível comprovar que o ID reutilizado pertence a esta operação (token da tentativa ausente). Todos os projetos existentes foram preservados.',
+      };
+    }
+    if (options.existingCopyId === sourceProjectId) {
+      return {
+        ok: false,
+        stage: 'save-copy',
+        invalidReuseTarget: true,
+        copyPersisted: false,
+        error:
+          'Operação bloqueada: o ID reutilizado coincide com o projeto de origem. Todos os projetos existentes foram preservados.',
+      };
+    }
+  }
+
   // 1. Flush active project first so no pending edit is lost
   const flushRes = await deps.flushPrevious();
   if (!flushRes.ok) {
@@ -271,7 +314,13 @@ export async function persistReusedProject(
       ok: false,
       stage: 'flush-original',
       error: flushRes.error || 'Falha ao salvar alterações do projeto atual.',
-      ...(options.existingCopyId ? { savedCopyId: options.existingCopyId, copyPersisted: true } : {}),
+      ...(isRetry
+        ? {
+            savedCopyId: options.existingCopyId,
+            attemptToken: options.attemptToken,
+            copyPersisted: true,
+          }
+        : {}),
     };
   }
 
@@ -284,33 +333,48 @@ export async function persistReusedProject(
     };
   }
 
-  // Never let existingCopyId overwrite a different existing project (e.g. source or another project)
-  const safeExistingId =
-    options.existingCopyId &&
-    options.existingCopyId !== source.id &&
-    !flushRes.updatedProjects.some(
-      (p) => p.id === options.existingCopyId && p.id !== options.existingCopyId
-    )
-      ? options.existingCopyId
-      : options.existingCopyId && options.existingCopyId !== source.id
-        ? options.existingCopyId
-        : undefined;
-
   const ts = deps.now ? deps.now() : Date.now();
+  const attemptToken = (isRetry ? options.attemptToken! : generateReuseAttemptToken(ts)).trim();
+
   const copy = buildReusedProjectRecord(
     source,
-    { ...options, existingCopyId: safeExistingId },
+    {
+      ...options,
+      existingCopyId: isRetry ? options.existingCopyId : undefined,
+      attemptToken,
+    },
     ts
   );
 
-  // 2. Persist copy record (reuses safeExistingId on retry so it never duplicates)
-  const saveRes = await deps.saveProject(copy);
+  // 2. Persist copy atomically in storage, verifying ownership inside the storage transaction
+  const saveRes = await deps.saveProjectCopy(copy, {
+    sourceProjectId,
+    expectedAttemptToken: attemptToken,
+    isRetry,
+  });
   if (!saveRes.ok) {
+    if (saveRes.invalidReuseTarget || saveRes.collision) {
+      return {
+        ok: false,
+        stage: 'save-copy',
+        invalidReuseTarget: true,
+        copyPersisted: false,
+        error:
+          saveRes.error ||
+          'Conflito no armazenamento ao validar a cópia. Todos os projetos existentes foram preservados.',
+      };
+    }
     return {
       ok: false,
       stage: 'save-copy',
       error: saveRes.error || 'Falha ao gravar a cópia no armazenamento local.',
-      ...(safeExistingId ? { savedCopyId: safeExistingId } : {}),
+      ...(isRetry
+        ? {
+            savedCopyId: options.existingCopyId,
+            attemptToken,
+            copyPersisted: true,
+          }
+        : {}),
     };
   }
 
@@ -331,6 +395,7 @@ export async function persistReusedProject(
       updatedProjects: buildNextList(true),
       copyPersisted: true,
       savedCopyId: copy.id,
+      attemptToken,
     };
   }
 
@@ -370,6 +435,7 @@ export async function persistReusedProject(
         copyPersisted: true,
         rollbackFailed: true,
         savedCopyId: copy.id,
+        attemptToken,
         updatedProjects: buildNextList(true),
         error: `${wsDetail} A cópia "${copy.name}" já foi salva na biblioteca, mas a reversão falhou (${rollbackError}). O projeto anterior continua ativo; ao tentar novamente, esta cópia será reaproveitada sem duplicar.`,
       };
@@ -391,5 +457,6 @@ export async function persistReusedProject(
     updatedProjects: buildNextList(true),
     copyPersisted: true,
     savedCopyId: copy.id,
+    attemptToken,
   };
 }

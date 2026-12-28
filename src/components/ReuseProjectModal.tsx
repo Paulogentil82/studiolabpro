@@ -50,7 +50,7 @@ export const ReuseProjectModal: React.FC = () => {
   const [excludedLayerIds, setExcludedLayerIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [retryCopyId, setRetryCopyId] = useState<string | undefined>(undefined);
+  const [retryTarget, setRetryTarget] = useState<{ id: string; token: string } | null>(null);
   const [copyAlreadySaved, setCopyAlreadySaved] = useState(false);
 
   useEffect(() => {
@@ -63,7 +63,7 @@ export const ReuseProjectModal: React.FC = () => {
     setExcludedLayerIds([]);
     setCreating(false);
     setErrorMsg(null);
-    setRetryCopyId(undefined);
+    setRetryTarget(null);
     setCopyAlreadySaved(false);
   }, [sourceProject?.id]);
 
@@ -141,22 +141,23 @@ export const ReuseProjectModal: React.FC = () => {
         cleanFields: prepMode === 'clean-selected' ? cleanFields : [],
         selectedCleanLayerIds: prepMode === 'clean-selected' ? selectedCleanLayerIds : undefined,
         openAfterCreate,
-        existingCopyId: retryCopyId,
+        existingCopyId: retryTarget?.id,
+        attemptToken: retryTarget?.token,
       });
 
       if (!res.ok) {
-        if (res.savedCopyId) {
-          setRetryCopyId(res.savedCopyId);
-          setCopyAlreadySaved(Boolean(res.copyPersisted));
-        } else if (res.copyPersisted === false) {
-          setRetryCopyId(undefined);
+        if (res.invalidReuseTarget || res.copyPersisted === false) {
+          setRetryTarget(null);
           setCopyAlreadySaved(false);
+        } else if (res.savedCopyId && res.attemptToken) {
+          setRetryTarget({ id: res.savedCopyId, token: res.attemptToken });
+          setCopyAlreadySaved(Boolean(res.copyPersisted));
         }
         setErrorMsg(res.error || 'Não foi possível concluir a cópia.');
         return;
       }
 
-      setRetryCopyId(undefined);
+      setRetryTarget(null);
       setCopyAlreadySaved(false);
       setReuseModalProjectId(null);
       if (openAfterCreate) {

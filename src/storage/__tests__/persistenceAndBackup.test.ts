@@ -13,6 +13,7 @@ import {
   LS_KEYS,
   resetStudioDBConnectionForTests,
   saveProjectDB,
+  saveReusedProjectCopyDB,
   saveStickerDB,
   saveTemplateDB,
   saveWorkspaceDB,
@@ -4181,7 +4182,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       },
       {
         flushPrevious: async () => ({ ok: false, updatedProjects: [srcProj], error: 'Disco cheio ao salvar atual' }),
-        saveProject: async () => { savedCopyCalled = true; return { ok: true }; },
+        saveProjectCopy: async () => { savedCopyCalled = true; return { ok: true }; },
         saveWorkspace: async () => { savedWsCalled = true; return { ok: true }; },
         deleteProject: async () => ({ ok: true }),
       }
@@ -4191,7 +4192,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(savedCopyCalled, false);
     assert.equal(savedWsCalled, false);
 
-    // C) Falha ao salvar a cópia (saveProject) -> não chama saveWorkspace
+    // C) Falha ao salvar a cópia (saveProjectCopy) -> não chama saveWorkspace
     const failCopy = await persistReusedProject(
       srcProj.id,
       {
@@ -4204,7 +4205,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       },
       {
         flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj] }),
-        saveProject: async () => ({ ok: false, error: 'Erro ao gravar cópia' }),
+        saveProjectCopy: async () => ({ ok: false, error: 'Erro ao gravar cópia' }),
         saveWorkspace: async () => { savedWsCalled = true; return { ok: true }; },
         deleteProject: async () => ({ ok: true }),
       }
@@ -4227,7 +4228,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       },
       {
         flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj] }),
-        saveProject: async () => ({ ok: true }),
+        saveProjectCopy: async () => ({ ok: true }),
         saveWorkspace: async () => ({ ok: false, error: 'Falha no workspace' }),
         deleteProject: async (id) => { deletedId = id; return { ok: true }; },
       }
@@ -4239,7 +4240,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.ok(deletedId.startsWith('proj_'));
     assert.equal(failWsRollbackOk.updatedProjects?.length, 1);
 
-    // E) Falha dupla (saveWorkspace falha e deleteProject falha) + Retry reaproveitando savedCopyId sem duplicar nem sobrescrever origem
+    // E) Falha dupla (saveWorkspace falha e deleteProject falha) + Retry reaproveitando savedCopyId e attemptToken sem duplicar nem sobrescrever origem
     const storedProjects = new Map<string, ProjectRecord>([[srcProj.id, srcProj]]);
     const failWsDouble = await persistReusedProject(
       srcProj.id,
@@ -4253,7 +4254,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       },
       {
         flushPrevious: async () => ({ ok: true, updatedProjects: Array.from(storedProjects.values()) }),
-        saveProject: async (p) => { storedProjects.set(p.id, p); return { ok: true }; },
+        saveProjectCopy: async (p) => { storedProjects.set(p.id, p); return { ok: true }; },
         saveWorkspace: async () => ({ ok: false, error: 'Falha no workspace' }),
         deleteProject: async () => ({ ok: false, error: 'Erro ao reverter' }),
       }
@@ -4263,11 +4264,12 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(failWsDouble.copyPersisted, true);
     assert.equal(failWsDouble.rollbackFailed, true);
     assert.ok(failWsDouble.savedCopyId);
+    assert.ok(failWsDouble.attemptToken);
     assert.match(failWsDouble.error || '', /já foi salva/);
     assert.match(failWsDouble.error || '', /reversão falhou/);
     assert.equal(storedProjects.size, 2);
 
-    // Retry com savedCopyId -> reaproveita o mesmo ID sem duplicar e sem sobrescrever srcProj
+    // Retry com savedCopyId e attemptToken -> reaproveita o mesmo ID sem duplicar e sem sobrescrever srcProj
     const retryOk = await persistReusedProject(
       srcProj.id,
       {
@@ -4276,12 +4278,20 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
         prepMode: 'keep',
         cleanFields: [],
         existingCopyId: failWsDouble.savedCopyId,
+        attemptToken: failWsDouble.attemptToken,
         defaultCaption,
         defaultBrand: brand,
       },
       {
         flushPrevious: async () => ({ ok: true, updatedProjects: Array.from(storedProjects.values()) }),
-        saveProject: async (p) => { storedProjects.set(p.id, p); return { ok: true }; },
+        saveProjectCopy: async (p, opts) => {
+          const existing = storedProjects.get(p.id);
+          if (!existing || existing.reuseAttemptToken !== opts.expectedAttemptToken) {
+            return { ok: false, collision: true, invalidReuseTarget: true, error: 'Conflito' };
+          }
+          storedProjects.set(p.id, p);
+          return { ok: true };
+        },
         saveWorkspace: async () => ({ ok: true }),
         deleteProject: async () => ({ ok: true }),
       }
@@ -4290,6 +4300,202 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(retryOk.project?.id, failWsDouble.savedCopyId);
     assert.equal(storedProjects.size, 2, 'Retry não deve duplicar projetos');
     assert.equal(storedProjects.get(srcProj.id)?.name, 'Origem PH', 'Projeto de origem não deve ser sobrescrito');
+  });
+
+  it('P14.4 — saveReusedProjectCopyDB e persistReusedProject: bloqueiam ID da origem, ID de outro projeto, ID ausente, token ausente e concorrência entre abas sem sobrescrever projetos', async () => {
+    const prevLS = (globalThis as { localStorage?: Storage }).localStorage;
+    const lsStore = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: {
+        getItem: (k: string) => (lsStore.has(k) ? lsStore.get(k)! : null),
+        setItem: (k: string, v: string) => { lsStore.set(k, String(v)); },
+        removeItem: (k: string) => { lsStore.delete(k); },
+        clear: () => { lsStore.clear(); },
+        key: (i: number) => Array.from(lsStore.keys())[i] ?? null,
+        get length() { return lsStore.size; },
+      },
+      configurable: true,
+    });
+    try {
+      const brand: BrandKit = {
+        handle: '@phpersonalmg',
+        colors: ['#845EF7', '#10B981', '#F59E0B', '#FFFFFF', '#0F172A'],
+        primaryFont: 'Oswald',
+        secondaryFont: 'Plus Jakarta Sans',
+      };
+      const st = createDefaultStory('Capa');
+      const srcProj: ProjectRecord = {
+        id: 'proj_p144_src',
+        name: 'Origem P14.4',
+        canvasFormat: 'story-9-16',
+        brand,
+        stories: [st],
+        currentStoryId: st.id,
+        createdAt: 1000,
+        updatedAt: 1000,
+      };
+      const otherProj: ProjectRecord = {
+        ...srcProj,
+        id: 'proj_p144_other',
+        name: 'Outro Projeto Existente',
+      };
+      await saveProjectDB(srcProj);
+      await saveProjectDB(otherProj);
+
+      const defaultCaption = { caption: '', hashtags: '' };
+
+      // 1. ID da origem -> bloqueado
+      const sameAsSource = await persistReusedProject(
+        srcProj.id,
+        {
+          name: 'Tentativa Inválida Origem',
+          selectedStoryIds: [st.id],
+          prepMode: 'keep',
+          cleanFields: [],
+          existingCopyId: srcProj.id,
+          attemptToken: 'reuse_tok_1',
+          defaultCaption,
+          defaultBrand: brand,
+        },
+        {
+          flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
+          saveProjectCopy: saveReusedProjectCopyDB,
+          saveWorkspace: async () => ({ ok: true }),
+          deleteProject: deleteProjectDB,
+        }
+      );
+      assert.equal(sameAsSource.ok, false);
+      assert.equal(sameAsSource.invalidReuseTarget, true);
+
+      // 2. ID de outro projeto -> bloqueado no armazenamento (token não bate)
+      const sameAsOther = await persistReusedProject(
+        srcProj.id,
+        {
+          name: 'Tentativa Inválida Outro',
+          selectedStoryIds: [st.id],
+          prepMode: 'keep',
+          cleanFields: [],
+          existingCopyId: otherProj.id,
+          attemptToken: 'reuse_tok_other',
+          defaultCaption,
+          defaultBrand: brand,
+        },
+        {
+          flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
+          saveProjectCopy: saveReusedProjectCopyDB,
+          saveWorkspace: async () => ({ ok: true }),
+          deleteProject: deleteProjectDB,
+        }
+      );
+      assert.equal(sameAsOther.ok, false);
+      assert.equal(sameAsOther.invalidReuseTarget, true);
+
+      // 3. ID ausente no armazenamento -> bloqueado
+      const missingIdRes = await persistReusedProject(
+        srcProj.id,
+        {
+          name: 'Tentativa ID Ausente',
+          selectedStoryIds: [st.id],
+          prepMode: 'keep',
+          cleanFields: [],
+          existingCopyId: 'proj_inexistente_144',
+          attemptToken: 'reuse_tok_missing',
+          defaultCaption,
+          defaultBrand: brand,
+        },
+        {
+          flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
+          saveProjectCopy: saveReusedProjectCopyDB,
+          saveWorkspace: async () => ({ ok: true }),
+          deleteProject: deleteProjectDB,
+        }
+      );
+      assert.equal(missingIdRes.ok, false);
+      assert.equal(missingIdRes.invalidReuseTarget, true);
+
+      // 4. Token ausente no retry -> bloqueado
+      const missingTokenRes = await persistReusedProject(
+        srcProj.id,
+        {
+          name: 'Tentativa Token Ausente',
+          selectedStoryIds: [st.id],
+          prepMode: 'keep',
+          cleanFields: [],
+          existingCopyId: 'proj_algum_id',
+          defaultCaption,
+          defaultBrand: brand,
+        },
+        {
+          flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
+          saveProjectCopy: saveReusedProjectCopyDB,
+          saveWorkspace: async () => ({ ok: true }),
+          deleteProject: deleteProjectDB,
+        }
+      );
+      assert.equal(missingTokenRes.ok, false);
+      assert.equal(missingTokenRes.invalidReuseTarget, true);
+
+      // 5. Falha no workspace -> cópia incompleta válida salva -> concorrência entre abas altera registro no armazenamento -> retry é bloqueado sem sobrescrever!
+      const failWs = await persistReusedProject(
+        srcProj.id,
+        {
+          name: 'Cópia Concorrente',
+          selectedStoryIds: [st.id],
+          prepMode: 'keep',
+          cleanFields: [],
+          defaultCaption,
+          defaultBrand: brand,
+        },
+        {
+          flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
+          saveProjectCopy: saveReusedProjectCopyDB,
+          saveWorkspace: async () => ({ ok: false, error: 'Falha no workspace' }),
+          deleteProject: async () => ({ ok: false, error: 'Falha na reversão' }),
+        }
+      );
+      assert.equal(failWs.ok, false, failWs.error);
+      assert.equal(failWs.copyPersisted, true);
+      assert.ok(failWs.savedCopyId && failWs.attemptToken);
+
+      // Outra aba assume/altera o registro com outro token entre a falha e o retry
+      await saveProjectDB({
+        ...srcProj,
+        id: failWs.savedCopyId!,
+        name: 'Editado por Outra Aba',
+        reuseAttemptToken: 'reuse_outra_aba_token',
+        updatedAt: Date.now() + 50,
+      });
+
+      const retryAfterTabConflict = await persistReusedProject(
+        srcProj.id,
+        {
+          name: 'Cópia Concorrente',
+          selectedStoryIds: [st.id],
+          prepMode: 'keep',
+          cleanFields: [],
+          existingCopyId: failWs.savedCopyId,
+          attemptToken: failWs.attemptToken,
+          defaultCaption,
+          defaultBrand: brand,
+        },
+        {
+          flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
+          saveProjectCopy: saveReusedProjectCopyDB,
+          saveWorkspace: async () => ({ ok: true }),
+          deleteProject: deleteProjectDB,
+        }
+      );
+      assert.equal(retryAfterTabConflict.ok, false);
+      assert.equal(retryAfterTabConflict.invalidReuseTarget, true);
+
+      // Confirma que nenhum projeto existente (origem, outro projeto, nem o da outra aba) foi sobrescrito ou removido
+      const allStored = await loadAllProjectsDB();
+      assert.equal(allStored.find((p) => p.id === srcProj.id)?.name, 'Origem P14.4');
+      assert.equal(allStored.find((p) => p.id === otherProj.id)?.name, 'Outro Projeto Existente');
+      assert.equal(allStored.find((p) => p.id === failWs.savedCopyId)?.name, 'Editado por Outra Aba');
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { value: prevLS, configurable: true });
+    }
   });
 });
 

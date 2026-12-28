@@ -551,6 +551,7 @@ export interface ProjectRecord {
   currentStoryId: string;
   brand: BrandKit;
   thumbnailDataUrl?: string;
+  reuseAttemptToken?: string;
   createdAt: number;
   updatedAt: number;
 }

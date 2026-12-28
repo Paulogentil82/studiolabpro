@@ -37,6 +37,7 @@ import {
   loadAllTemplatesDB,
   loadWorkspaceDB,
   saveProjectDB,
+  saveReusedProjectCopyDB,
   saveStickerDB,
   saveTemplateDB,
   saveWorkspaceDB,
@@ -3862,7 +3863,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           },
           {
             flushPrevious: flushActiveProjectSnapshot,
-            saveProject: saveProjectDB,
+            saveProjectCopy: saveReusedProjectCopyDB,
             saveWorkspace: saveWorkspaceDB,
             deleteProject: deleteProjectDB,
           }

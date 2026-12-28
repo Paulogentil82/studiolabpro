@@ -4974,6 +4974,116 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B46 — Concorrência entre abas no IndexedDB real: se outra aba alterar a cópia incompleta, retry bloqueia sobrescrita e informa usuário
+  // -------------------------------------------------------------------------
+  it('B46 — Concorrência entre abas (IndexedDB real): alteração por outra aba impede sobrescrita no retry e cria nova cópia limpa em seguida', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+    try {
+      const page1 = await context.newPage();
+      await page1.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page1);
+
+      // Falha em saveWorkspace + deleteProject após salvar a cópia
+      await page1.evaluate(() => {
+        const origPut = IDBObjectStore.prototype.put;
+        const origDel = IDBObjectStore.prototype.delete;
+        const origLS = Storage.prototype.setItem;
+        let copySaved = false;
+        window.__restoreB46 = () => {
+          IDBObjectStore.prototype.put = origPut;
+          IDBObjectStore.prototype.delete = origDel;
+          Storage.prototype.setItem = origLS;
+        };
+        IDBObjectStore.prototype.put = function (...args) {
+          if (this.name === 'projects' && args[0]?.name === 'Cópia Aba 1') {
+            copySaved = true;
+          }
+          if (copySaved && this.name === 'workspace') {
+            throw new DOMException('QuotaExceededError workspace simulado', 'QuotaExceededError');
+          }
+          return origPut.apply(this, args);
+        };
+        IDBObjectStore.prototype.delete = function (...args) {
+          if (copySaved && this.name === 'projects') {
+            throw new DOMException('Erro ao reverter cópia simulado', 'UnknownError');
+          }
+          return origDel.apply(this, args);
+        };
+        Storage.prototype.setItem = function (k, v) {
+          if (
+            copySaved &&
+            (String(k).includes('workspace') || String(k).includes('projects') || String(k).includes('tombstone'))
+          ) {
+            throw new DOMException('QuotaExceededError LS simulado', 'QuotaExceededError');
+          }
+          return origLS.call(this, k, v);
+        };
+      });
+
+      await page1.getByTestId('topbar-reuse-project-btn').click();
+      const rm = page1.getByTestId('reuse-project-modal');
+      await rm.waitFor({ state: 'visible' });
+      await rm.getByTestId('reuse-copy-name-input').fill('Cópia Aba 1');
+      await rm.getByTestId('reuse-create-and-open-btn').click();
+      await rm.getByTestId('reuse-copy-persisted-notice').waitFor({ state: 'visible' });
+
+      // Aba 2 (mesmo IndexedDB) modifica o registro da cópia e troca o token
+      const page2 = await context.newPage();
+      await page2.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page2.evaluate(async () => {
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open('StoryLabStudioDB_v3');
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('projects', 'readwrite');
+          const store = tx.objectStore('projects');
+          const getAll = store.getAll();
+          getAll.onsuccess = () => {
+            const target = getAll.result.find((p) => p.name === 'Cópia Aba 1');
+            if (!target) return reject(new Error('Cópia Aba 1 não encontrada pela Aba 2'));
+            store.put({
+              ...target,
+              name: 'Editado pela Aba 2',
+              reuseAttemptToken: 'reuse_outra_aba_b46',
+              updatedAt: Date.now() + 100,
+            });
+          };
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      });
+      await page2.close();
+
+      // Restaura storage na Aba 1 e tenta novamente -> deve detectar conflito, NÃO sobrescrever Aba 2 e exibir erro
+      await page1.evaluate(() => window.__restoreB46?.());
+      await rm.getByTestId('reuse-create-and-open-btn').click();
+      await rm.getByTestId('reuse-error-banner').waitFor({ state: 'visible' });
+      const errText = await rm.getByTestId('reuse-error-banner').innerText();
+      assert.match(errText, /Conflito|comprovar|outra aba/i);
+
+      const storesAfterConflict = await readAllRawIDBStores(page1);
+      assert.ok(
+        storesAfterConflict.projects.some((p) => p.name === 'Editado pela Aba 2'),
+        'Registro da Aba 2 não deve ser sobrescrito'
+      );
+
+      // Próxima tentativa cria uma nova cópia limpa com novo ID, mantendo o registro da Aba 2 intacto
+      await rm.getByTestId('reuse-create-and-open-btn').click();
+      await rm.waitFor({ state: 'hidden' });
+      await page1.waitForTimeout(800);
+
+      const finalStores = await readAllRawIDBStores(page1);
+      assert.ok(finalStores.projects.some((p) => p.name === 'Editado pela Aba 2'));
+      assert.ok(finalStores.projects.some((p) => p.name === 'Cópia Aba 1'));
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 

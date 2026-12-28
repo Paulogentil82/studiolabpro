@@ -86,6 +86,10 @@ export interface StorageWriteResult {
   rolledBack?: boolean;
   /** True when atomic IndexedDB transaction guaranteed rollback; false for best-effort localStorage. */
   atomicRollback?: boolean;
+  /** True when write was aborted to prevent overwriting an existing/conflicting record. */
+  collision?: boolean;
+  /** True when a retried copy ID could not be proved to belong to the current reuse attempt. */
+  invalidReuseTarget?: boolean;
 }
 
 export interface AtomicRestoreBatch {
@@ -1258,6 +1262,180 @@ export async function saveProjectDB(project: ProjectRecord): Promise<StorageWrit
     project,
     'projeto'
   );
+}
+
+/**
+ * Persists a reused project copy atomically, verifying inside the same IndexedDB
+ * readwrite transaction (and localStorage fallback) that it never overwrites
+ * the source project, another unrelated project, or a record altered by another tab.
+ */
+export async function saveReusedProjectCopyDB(
+  project: ProjectRecord,
+  opts: {
+    sourceProjectId: string;
+    expectedAttemptToken: string;
+    isRetry: boolean;
+  }
+): Promise<StorageWriteResult> {
+  const token = (opts.expectedAttemptToken || '').trim();
+  if (!token || !project.id || project.id === opts.sourceProjectId) {
+    return {
+      ok: false,
+      collision: true,
+      invalidReuseTarget: true,
+      error:
+        'Não foi possível comprovar a identidade da cópia (ID inválido ou igual ao projeto de origem). Todos os projetos existentes foram preservados.',
+    };
+  }
+
+  const rev = nextStorageRevision();
+  const stamped: VersionedProjectRecord = {
+    ...project,
+    reuseAttemptToken: token,
+    _storageRev: rev,
+  };
+
+  const existingLs = readLocalStorageJson<VersionedProjectRecord[]>(LS_KEYS.projects) || [];
+  const lsItem = existingLs.find((item) => item.id === stamped.id);
+  const tombRev = getLatestTombstoneRev('projects', stamped.id);
+
+  // If localStorage already holds a record for this ID with a different token, refuse immediately
+  if (lsItem && lsItem.reuseAttemptToken !== token) {
+    return {
+      ok: false,
+      collision: true,
+      invalidReuseTarget: true,
+      error:
+        'Conflito no armazenamento: este ID pertence a outro projeto ou foi alterado em outra aba. Todos os projetos existentes foram preservados.',
+    };
+  }
+
+  const db = await openStudioDB();
+  if (db) {
+    const idbRes = await new Promise<StorageWriteResult>((resolve) => {
+      let settled = false;
+      let capturedError: unknown = null;
+      let collisionError: string | null = null;
+      const finish = (res: StorageWriteResult) => {
+        if (settled) return;
+        settled = true;
+        resolve(res);
+      };
+      try {
+        const tx = db.transaction(STORES.projects, 'readwrite');
+        tx.oncomplete = () => finish({ ok: true, storage: 'indexeddb', revision: rev });
+        tx.onerror = () => {
+          if (collisionError) {
+            finish({ ok: false, collision: true, invalidReuseTarget: true, error: collisionError });
+            return;
+          }
+          if (!capturedError) capturedError = tx.error;
+          const info = classifyStorageError(capturedError, 'Falha na transação de cópia do projeto.');
+          finish({ ok: false, ...info });
+        };
+        tx.onabort = () => {
+          if (collisionError) {
+            finish({
+              ok: false,
+              collision: true,
+              invalidReuseTarget: true,
+              rolledBack: true,
+              atomicRollback: true,
+              error: collisionError,
+            });
+            return;
+          }
+          const info = classifyStorageError(
+            capturedError || tx.error,
+            'Transação abortada ao salvar cópia do projeto.'
+          );
+          finish({ ok: false, ...info, rolledBack: true, atomicRollback: true });
+        };
+
+        const store = tx.objectStore(STORES.projects);
+        const getReq = store.get(stamped.id);
+        getReq.onsuccess = () => {
+          const existing = getReq.result as VersionedProjectRecord | undefined;
+          if (opts.isRetry) {
+            const hasValidLs = Boolean(lsItem && lsItem.reuseAttemptToken === token && getRecordVersion(lsItem) > tombRev);
+            if (!existing && !hasValidLs) {
+              collisionError =
+                'Não foi possível comprovar que a cópia incompleta ainda existe no armazenamento (ID ausente ou removido em outra aba). Todos os projetos existentes foram preservados.';
+              try { tx.abort(); } catch {}
+              return;
+            }
+            if (existing && existing.reuseAttemptToken !== token) {
+              collisionError =
+                'Conflito no armazenamento: o ID reutilizado pertence a outro projeto ou foi alterado em outra aba. Todos os projetos existentes foram preservados.';
+              try { tx.abort(); } catch {}
+              return;
+            }
+          } else if (existing || lsItem) {
+            collisionError =
+              'Conflito de ID no armazenamento ao criar a cópia. Nenhum projeto existente foi sobrescrito.';
+            try { tx.abort(); } catch {}
+            return;
+          }
+
+          try {
+            store.put(stamped);
+          } catch (putErr) {
+            capturedError = putErr;
+            try { tx.abort(); } catch {}
+          }
+        };
+        getReq.onerror = () => {
+          capturedError = getReq.error;
+          try { tx.abort(); } catch {}
+        };
+      } catch (err) {
+        const info = classifyStorageError(err, 'Falha ao iniciar transação de cópia.');
+        finish({ ok: false, ...info });
+      }
+    });
+
+    if (idbRes.collision) {
+      return idbRes;
+    }
+    if (idbRes.ok) {
+      removeFromLocalStorageListIfNotNewer<VersionedProjectRecord>(LS_KEYS.projects, stamped.id, rev);
+      clearTombstoneIfNotNewer('projects', stamped.id, rev);
+      return idbRes;
+    }
+  }
+
+  // Fallback localStorage (with same strict ownership check)
+  if (opts.isRetry) {
+    if (!lsItem || lsItem.reuseAttemptToken !== token) {
+      return {
+        ok: false,
+        collision: true,
+        invalidReuseTarget: true,
+        error:
+          'Não foi possível comprovar a cópia incompleta no armazenamento local. Todos os projetos existentes foram preservados.',
+      };
+    }
+  } else if (lsItem) {
+    return {
+      ok: false,
+      collision: true,
+      invalidReuseTarget: true,
+      error: 'Conflito de ID no armazenamento local ao criar a cópia.',
+    };
+  }
+
+  const mergedLs = [stamped, ...existingLs.filter((item) => item.id !== stamped.id)];
+  const lsRes = writeLocalStorageJson(LS_KEYS.projects, mergedLs);
+  if (lsRes.ok) {
+    clearTombstoneIfNotNewer('projects', stamped.id, rev);
+    return { ok: true, storage: 'localstorage', revision: rev, fallbackUsed: true };
+  }
+
+  return {
+    ok: false,
+    quotaExceeded: Boolean(lsRes.quotaExceeded),
+    error: lsRes.error || 'Falha ao salvar a cópia no armazenamento local.',
+  };
 }
 
 export async function deleteProjectDB(id: string): Promise<StorageWriteResult> {
