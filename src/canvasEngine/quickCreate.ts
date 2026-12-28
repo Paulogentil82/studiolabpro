@@ -743,18 +743,139 @@ function buildQuickCreateRankingStories(
   const periodText = config.subtext.trim();
   const notesText = (config.rankingNotes || '').trim();
 
-  const perListPage = isFeed ? 4 : 5;
-  type PageChunk = { kind: 'podio' | 'lista'; items: QuickCreateRankingRow[]; startIndex: number };
+  // Assign visual tier by user-entered position string (preserves ties with identical height & color)
+  const tierOrder: string[] = [];
+  type RankedItem = {
+    row: QuickCreateRankingRow;
+    origIdx: number;
+    tierIdx: number;
+    nameFont: number;
+    cardH: number;
+  };
+
+  const getTierColors = (tierIdx: number) => {
+    if (tierIdx === 0) {
+      return {
+        border: '#FACC15',
+        posColor: '#FACC15',
+        valColor: '#FDE047',
+        bg: '#1F2937',
+        strokeWidth: 4,
+      };
+    }
+    if (tierIdx === 1) {
+      return {
+        border: '#94A3B8',
+        posColor: '#CBD5E1',
+        valColor: '#E2E8F0',
+        bg: '#151E2E',
+        strokeWidth: 3,
+      };
+    }
+    if (tierIdx === 2) {
+      return {
+        border: accent,
+        posColor: accent,
+        valColor: '#E2E8F0',
+        bg: '#151E2E',
+        strokeWidth: 2,
+      };
+    }
+    return {
+      border: 'rgba(255,255,255,0.22)',
+      posColor: accent,
+      valColor: '#CBD5E1',
+      bg: '#151E2E',
+      strokeWidth: 2,
+    };
+  };
+
+  const rankedItems: RankedItem[] = effectiveRows.map((row, origIdx) => {
+    const posKey = row.position.trim().toLowerCase() || `__row_${origIdx}`;
+    let tierIdx = tierOrder.indexOf(posKey);
+    if (tierIdx === -1) {
+      tierIdx = tierOrder.length;
+      tierOrder.push(posKey);
+    }
+
+    const names = row.names.trim();
+    const hasPos = Boolean(row.position.trim());
+    const hasVal = Boolean(row.value.trim());
+    const charsPerLine = hasPos ? (hasVal ? 22 : 32) : (hasVal ? 30 : 40);
+    const explicitLines = names ? names.split('\n') : [''];
+    const wrappedLines = explicitLines.reduce(
+      (sum, part) => sum + Math.max(1, Math.ceil(part.trim().length / charsPerLine)),
+      0
+    );
+    // Keep names comfortably readable (>= 28px); expand card height for long/multi-line names
+    const nameFont = names.length > 36 || wrappedLines >= 3 ? 28 : names.length > 22 || wrappedLines === 2 ? 32 : isFeed ? 34 : 38;
+    const baseH = tierIdx === 0 && style === 'podio' ? (isFeed ? 156 : 196) : isFeed ? 138 : 168;
+    const extraH = Math.max(0, wrappedLines - 1) * 34;
+    const cardH = baseH + extraH;
+
+    return { row, origIdx, tierIdx, nameFont, cardH };
+  });
+
+  // Classic 3-column podium only when there are NO ties in the top 3 and names fit cleanly in columns
+  const top3 = rankedItems.slice(0, 3);
+  const top3Tiers = new Set(top3.map((item) => item.tierIdx));
+  const hasTop3Ties = top3Tiers.size < top3.length;
+  const hasLongTop3Name = top3.some((item) => item.row.names.trim().length > 28);
+  const useClassic3ColPodium = style === 'podio' && top3.length >= 2 && !hasTop3Ties && !hasLongTop3Name;
+
+  const hasLogoSlot =
+    (config.includeBrandLogo && Boolean(brand.logoAssetId)) ||
+    config.includeBrandLogoPlaceholder !== false;
+  const titleY = isFeed ? (hasLogoSlot ? 210 : 145) : (hasLogoSlot ? 310 : 230);
+  const contentTopY = periodText
+    ? titleY + (titleText ? (isFeed ? 150 : 185) : 75)
+    : titleText
+    ? titleY + (isFeed ? 105 : 125)
+    : isFeed
+    ? 220
+    : 310;
+  const availBottom = H - (isFeed ? (notesText ? 165 : 108) : (notesText ? 255 : 188));
+  const availH = Math.max(380, availBottom - contentTopY);
+  const cardGap = isFeed ? 20 : 26;
+
+  type PageChunk = { kind: 'podio-3col' | 'cards'; items: RankedItem[] };
   const chunks: PageChunk[] = [];
 
-  if (style === 'podio') {
-    chunks.push({ kind: 'podio', items: effectiveRows.slice(0, 3), startIndex: 0 });
-    for (let i = 3; i < effectiveRows.length; i += perListPage) {
-      chunks.push({ kind: 'lista', items: effectiveRows.slice(i, i + perListPage), startIndex: i });
+  if (useClassic3ColPodium) {
+    chunks.push({ kind: 'podio-3col', items: rankedItems.slice(0, 3) });
+    const rest = rankedItems.slice(3);
+    let current: RankedItem[] = [];
+    let usedH = 0;
+    for (const item of rest) {
+      const needed = item.cardH + (current.length > 0 ? cardGap : 0);
+      if (current.length > 0 && usedH + needed > availH) {
+        chunks.push({ kind: 'cards', items: current });
+        current = [item];
+        usedH = item.cardH;
+      } else {
+        current.push(item);
+        usedH += needed;
+      }
+    }
+    if (current.length > 0) {
+      chunks.push({ kind: 'cards', items: current });
     }
   } else {
-    for (let i = 0; i < effectiveRows.length; i += perListPage) {
-      chunks.push({ kind: 'lista', items: effectiveRows.slice(i, i + perListPage), startIndex: i });
+    let current: RankedItem[] = [];
+    let usedH = 0;
+    for (const item of rankedItems) {
+      const needed = item.cardH + (current.length > 0 ? cardGap : 0);
+      if (current.length > 0 && usedH + needed > availH) {
+        chunks.push({ kind: 'cards', items: current });
+        current = [item];
+        usedH = item.cardH;
+      } else {
+        current.push(item);
+        usedH += needed;
+      }
+    }
+    if (current.length > 0) {
+      chunks.push({ kind: 'cards', items: current });
     }
   }
 
@@ -870,10 +991,8 @@ function buildQuickCreateRankingStories(
     }
 
     // Header (Title + Period, omitted cleanly if blank)
-    const hasLogoSlot = (config.includeBrandLogo && Boolean(brand.logoAssetId)) || config.includeBrandLogoPlaceholder !== false;
-    const titleY = isFeed ? (hasLogoSlot ? 215 : 145) : (hasLogoSlot ? 315 : 230);
     if (titleText) {
-      const titleFontSize = titleText.length > 26 ? 56 : isFeed ? 66 : 74;
+      const titleFontSize = titleText.length > 26 ? 54 : isFeed ? 64 : 72;
       layers.push(
         makeText({
           name: 'Título Ranking',
@@ -886,7 +1005,7 @@ function buildQuickCreateRankingStories(
       );
     }
     if (periodText) {
-      const periodY = titleText ? titleY + (isFeed ? 82 : 95) : titleY;
+      const periodY = titleText ? titleY + (isFeed ? 80 : 92) : titleY;
       layers.push(
         makeText({
           name: 'Período do Ranking',
@@ -908,57 +1027,51 @@ function buildQuickCreateRankingStories(
       layers.push(
         makeText({
           name: 'Indicador de Página',
-          text: `Pág. ${pageIdx + 1} de ${chunks.length}`,
+          text: pageIdx === 0 ? `Pág. 1 de ${chunks.length}` : `Continuação · Pág. ${pageIdx + 1}/${chunks.length}`,
           fontFamily: 'JetBrains Mono',
           fontSize: 22,
           fontWeight: 700,
           effect: 'clean',
           outlineWidth: 0,
-          color: '#94A3B8',
+          color: '#CBD5E1',
           align: 'right',
-          x: 865,
-          y: isFeed ? 92 : 165,
-          w: 220,
-          h: 40,
+          x: 805,
+          y: isFeed ? 88 : 162,
+          w: 360,
+          maxWidth: 360,
+          h: 42,
         })
       );
     }
 
-    const contentTopY = periodText
-      ? titleY + (titleText ? (isFeed ? 155 : 185) : 75)
-      : titleText
-      ? titleY + (isFeed ? 105 : 125)
-      : isFeed
-      ? 230
-      : 320;
-
-    if (chunk.kind === 'podio') {
-      // Visual 3-column podium: 2nd (left), 1st (center elevated), 3rd (right)
+    if (chunk.kind === 'podio-3col') {
+      // Classic 3-column podium (used only when top 3 have distinct positions and concise names)
       const podiumOrder = [
-        { idx: 1, colX: 205, boxH: isFeed ? 390 : 530, baseOffset: isFeed ? 70 : 100, border: '#94A3B8', posColor: '#CBD5E1', bg: '#151E2E' },
-        { idx: 0, colX: 540, boxH: isFeed ? 470 : 650, baseOffset: 0, border: '#FACC15', posColor: '#FACC15', bg: '#1F2937' },
-        { idx: 2, colX: 875, boxH: isFeed ? 360 : 490, baseOffset: isFeed ? 90 : 125, border: accent, posColor: accent, bg: '#151E2E' },
+        { idx: 1, colX: 196, boxH: isFeed ? 400 : 540, baseOffset: isFeed ? 68 : 96 },
+        { idx: 0, colX: 540, boxH: isFeed ? 480 : 655, baseOffset: 0 },
+        { idx: 2, colX: 884, boxH: isFeed ? 370 : 500, baseOffset: isFeed ? 88 : 120 },
       ];
-      const podiumTopBase = contentTopY + (isFeed ? 20 : 60);
+      const podiumTopBase = contentTopY + (isFeed ? 16 : 52);
 
       podiumOrder.forEach((slot) => {
-        const row = chunk.items[slot.idx];
-        if (!row) return;
+        const item = chunk.items[slot.idx];
+        if (!item) return;
+        const colors = getTierColors(item.tierIdx);
         const boxCenterY = podiumTopBase + slot.baseOffset + slot.boxH / 2;
-        const pos = row.position.trim();
-        const names = row.names.trim();
-        const val = row.value.trim();
+        const pos = item.row.position.trim();
+        const names = item.row.names.trim();
+        const val = item.row.value.trim();
 
         layers.push(
           makeShape({
-            name: `Pódio Bloco ${slot.idx + 1}`,
+            name: `Pódio Bloco ${item.origIdx + 1}`,
             x: slot.colX,
             y: boxCenterY,
-            w: 306,
+            w: 316,
             h: slot.boxH,
-            fillColor: slot.bg,
-            strokeColor: slot.border,
-            strokeWidth: slot.idx === 0 ? 5 : 3,
+            fillColor: colors.bg,
+            strokeColor: colors.border,
+            strokeWidth: colors.strokeWidth,
             radius: 26,
           })
         );
@@ -966,27 +1079,27 @@ function buildQuickCreateRankingStories(
         if (pos) {
           layers.push(
             makeText({
-              name: `Posição ${slot.idx + 1}`,
+              name: `Posição ${item.origIdx + 1}`,
               text: pos,
               fontFamily: 'Oswald',
-              fontSize: slot.idx === 0 ? 64 : 52,
+              fontSize: item.tierIdx === 0 ? 64 : 52,
               fontWeight: 700,
               effect: 'clean',
               outlineWidth: 0,
-              color: slot.posColor,
+              color: colors.posColor,
               x: slot.colX,
               y: boxCenterY - slot.boxH / 2 + 64,
-              w: 270,
+              w: 280,
               h: 76,
             })
           );
         }
 
         if (names) {
-          const nameFont = names.length > 36 ? 24 : names.length > 22 ? 28 : 32;
+          const nameFont = names.length > 20 ? 28 : 34;
           layers.push(
             makeText({
-              name: `Nomes ${slot.idx + 1}`,
+              name: `Nomes ${item.origIdx + 1}`,
               text: names,
               fontFamily: 'Plus Jakarta Sans',
               fontSize: nameFont,
@@ -997,8 +1110,8 @@ function buildQuickCreateRankingStories(
               lineHeight: 1.2,
               x: slot.colX,
               y: boxCenterY + (val ? -8 : 20),
-              w: 274,
-              maxWidth: 262,
+              w: 286,
+              maxWidth: 274,
               h: slot.boxH - 175,
             })
           );
@@ -1007,51 +1120,45 @@ function buildQuickCreateRankingStories(
         if (val) {
           layers.push(
             makeText({
-              name: `Valor ${slot.idx + 1}`,
+              name: `Valor ${item.origIdx + 1}`,
               text: val,
               fontFamily: 'JetBrains Mono',
-              fontSize: val.length > 16 ? 22 : 26,
+              fontSize: val.length > 15 ? 24 : 28,
               fontWeight: 700,
               effect: 'clean',
               outlineWidth: 0,
-              color: slot.idx === 0 ? '#FDE047' : '#CBD5E1',
+              color: colors.valColor,
               x: slot.colX,
               y: boxCenterY + slot.boxH / 2 - 54,
-              w: 274,
-              maxWidth: 264,
+              w: 286,
+              maxWidth: 274,
               h: 58,
             })
           );
         }
       });
     } else {
-      // Lista layout (fits 5 in 9:16, 4 in 4:5 cleanly without clipping)
-      const count = chunk.items.length;
-      const availBottom = H - (isFeed ? (notesText ? 165 : 110) : (notesText ? 255 : 190));
-      const availH = Math.max(420, availBottom - contentTopY);
-      const rowStep = Math.min(isFeed ? 195 : 225, Math.floor(availH / Math.max(1, count)));
-      const rowH = Math.max(122, rowStep - 26);
-      const strokePalette = ['#FACC15', '#94A3B8', accent, 'rgba(255,255,255,0.22)'];
+      // Equal-height tiered cards (ensures tied positions share identical height, width and color)
+      let curY = contentTopY;
+      chunk.items.forEach((item) => {
+        const colors = getTierColors(item.tierIdx);
+        const y = curY + item.cardH / 2;
+        curY += item.cardH + cardGap;
 
-      chunk.items.forEach((row, localIdx) => {
-        const globalIdx = chunk.startIndex + localIdx;
-        const y = contentTopY + rowH / 2 + localIdx * rowStep;
-        const stroke = strokePalette[Math.min(globalIdx, strokePalette.length - 1)];
-        const posColor = globalIdx === 0 ? '#FACC15' : globalIdx === 1 ? '#CBD5E1' : accent;
-        const pos = row.position.trim();
-        const names = row.names.trim();
-        const val = row.value.trim();
+        const pos = item.row.position.trim();
+        const names = item.row.names.trim();
+        const val = item.row.value.trim();
 
         layers.push(
           makeShape({
-            name: `Linha Ranking ${globalIdx + 1}`,
+            name: `Linha Ranking ${item.origIdx + 1}`,
             x: 540,
             y,
             w: 916,
-            h: rowH,
-            fillColor: globalIdx === 0 ? '#1F2937' : '#151E2E',
-            strokeColor: stroke,
-            strokeWidth: globalIdx === 0 ? 4 : 2,
+            h: item.cardH,
+            fillColor: colors.bg,
+            strokeColor: colors.border,
+            strokeWidth: colors.strokeWidth,
             opacity: 96,
             radius: 24,
           })
@@ -1060,14 +1167,14 @@ function buildQuickCreateRankingStories(
         if (pos) {
           layers.push(
             makeText({
-              name: `Posição ${globalIdx + 1}`,
+              name: `Posição ${item.origIdx + 1}`,
               text: pos,
               fontFamily: 'Oswald',
-              fontSize: pos.length > 5 ? 36 : count <= 4 ? 54 : 46,
+              fontSize: pos.length > 5 ? 38 : item.tierIdx === 0 ? 56 : 48,
               fontWeight: 700,
               effect: 'clean',
               outlineWidth: 0,
-              color: posColor,
+              color: colors.posColor,
               align: 'left',
               x: 185,
               y,
@@ -1083,13 +1190,12 @@ function buildQuickCreateRankingStories(
           const hasVal = Boolean(val);
           const nameX = hasPos ? (hasVal ? 510 : 610) : (hasVal ? 395 : 540);
           const nameW = hasPos ? (hasVal ? 450 : 670) : (hasVal ? 630 : 840);
-          const nameFont = names.length > 34 ? 26 : names.length > 22 ? 30 : count <= 4 ? 36 : 32;
           layers.push(
             makeText({
-              name: `Nomes ${globalIdx + 1}`,
+              name: `Nomes ${item.origIdx + 1}`,
               text: names,
               fontFamily: 'Plus Jakarta Sans',
-              fontSize: nameFont,
+              fontSize: item.nameFont,
               fontWeight: 700,
               effect: 'clean',
               outlineWidth: 0,
@@ -1100,7 +1206,7 @@ function buildQuickCreateRankingStories(
               y,
               w: nameW,
               maxWidth: nameW - 12,
-              h: rowH - 18,
+              h: item.cardH - 18,
             })
           );
         }
@@ -1108,20 +1214,20 @@ function buildQuickCreateRankingStories(
         if (val) {
           layers.push(
             makeText({
-              name: `Valor ${globalIdx + 1}`,
+              name: `Valor ${item.origIdx + 1}`,
               text: val,
               fontFamily: 'JetBrains Mono',
-              fontSize: val.length > 14 ? 24 : count <= 4 ? 28 : 25,
-              fontWeight: 600,
+              fontSize: val.length > 14 ? 25 : 29,
+              fontWeight: 700,
               effect: 'clean',
               outlineWidth: 0,
-              color: globalIdx === 0 ? '#FDE047' : '#CBD5E1',
+              color: colors.valColor,
               align: 'right',
               x: 848,
               y,
               w: 245,
               maxWidth: 240,
-              h: 60,
+              h: 64,
             })
           );
         }
@@ -1135,7 +1241,7 @@ function buildQuickCreateRankingStories(
           name: 'Observações',
           text: notesText,
           fontFamily: 'Plus Jakarta Sans',
-          fontSize: 24,
+          fontSize: 25,
           fontWeight: 500,
           effect: 'clean',
           outlineWidth: 0,

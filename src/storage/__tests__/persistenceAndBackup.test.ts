@@ -2927,7 +2927,11 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       },
       brandNoLogo
     );
-    assert.equal(longBundle.stories.length, 3, '8 participantes em Pódio 4:5 devem gerar 3 páginas (3 + 4 + 1)');
+    assert.ok(longBundle.stories.length >= 2, `8 participantes em Pódio 4:5 devem paginar em >=2 páginas (atual=${longBundle.stories.length})`);
+    const allLongNames = longBundle.stories.flatMap((s) =>
+      s.layers.filter((l) => l.type === 'sticker' && l.name.startsWith('Nomes')).map((l) => (l as any).text)
+    );
+    assert.equal(allLongNames.length, 8, 'Todas as 8 linhas devem aparecer exatamente uma vez entre as páginas');
     const proj: ProjectRecord = {
       id: 'proj_ranking_multi',
       name: 'Ranking Tonelagem Feminina',
@@ -2941,7 +2945,86 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     const payload = buildSingleProjectExportPayload(proj, {});
     const val = validateBackupJson(JSON.stringify(payload), { expectedKind: 'single-project' });
     assert.equal(val.valid, true, `Backup multi-página deve ser válido: ${val.errors.join('; ')}`);
-    assert.equal(val.normalized!.projects[0].stories.length, 3);
+    assert.equal(val.normalized!.projects[0].stories.length, longBundle.stories.length);
+  });
+
+  it('P11.2 — Empates no Pódio (mesma altura/cor, valores distintos, muitos empatados em múltiplas páginas e legibilidade >=28px)', () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+
+    // Dois empatados em 1º com valores diferentes + 2º manual
+    const tieDiffValues = buildQuickCreateStories(
+      {
+        layoutId: 'ranking-semanal',
+        rankingCategory: 'frequencia',
+        rankingStyle: 'podio',
+        rankingFormat: 'story-9-16',
+        headline: 'RANKING DE FREQUÊNCIA',
+        subtext: 'Semana 52',
+        rankingRows: [
+          { position: '1º', names: 'Mariana Oliveira Santos da Silva Pereira', value: '6 treinos (manhã)' },
+          { position: '1º', names: 'Ana Paula / Carla Mendes', value: '6 treinos (noite)' },
+          { position: '2º', names: 'Beatriz Souza', value: '5 treinos' },
+        ],
+        accentColor: '#F59E0B',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+      },
+      brand
+    );
+    const layers = tieDiffValues.stories[0].layers;
+    const card1 = layers.find((l) => l.name === 'Linha Ranking 1');
+    const card2 = layers.find((l) => l.name === 'Linha Ranking 2');
+    const card3 = layers.find((l) => l.name === 'Linha Ranking 3');
+    assert.ok(card1?.type === 'shape' && card2?.type === 'shape' && card3?.type === 'shape');
+    assert.equal(card1.strokeColor, '#FACC15');
+    assert.equal(card2.strokeColor, '#FACC15', 'Segundo 1º empatado deve ter a mesma cor Ouro');
+    assert.equal(card1.h, card2.h, 'Empatados com mesmo tamanho de linha devem ter a mesma altura');
+    assert.equal(card3.strokeColor, '#94A3B8', '2º manual deve receber cor Prata');
+
+    // Legibilidade: nomes >= 28px e valores >= 24px
+    const nameLayers = layers.filter((l) => l.type === 'sticker' && l.name.startsWith('Nomes'));
+    const valLayers = layers.filter((l) => l.type === 'sticker' && l.name.startsWith('Valor'));
+    assert.ok(nameLayers.every((l) => l.type === 'sticker' && l.fontSize >= 28));
+    assert.ok(valLayers.every((l) => l.type === 'sticker' && l.fontSize >= 24));
+
+    // Muitos empatados em 1º (7 alunos empatados) -> paginação sem omitir ninguém, todos Ouro, Continuação clara
+    const manyTies = buildQuickCreateStories(
+      {
+        layoutId: 'ranking-semanal',
+        rankingCategory: 'frequencia',
+        rankingStyle: 'podio',
+        rankingFormat: 'feed-4-5',
+        headline: 'EMPATE NO TOPO',
+        subtext: 'Semana 52',
+        rankingRows: Array.from({ length: 7 }, (_, i) => ({
+          position: '1º',
+          names: `Atleta Empatado ${i + 1}`,
+          value: `${5 + (i % 2)} treinos`,
+        })),
+        accentColor: '#F59E0B',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+      },
+      brand
+    );
+    assert.ok(manyTies.stories.length >= 2, '7 empatados em Feed 4:5 devem paginar');
+    const allRenderedNames = manyTies.stories.flatMap((s) =>
+      s.layers.filter((l) => l.type === 'sticker' && l.name.startsWith('Nomes')).map((l) => (l as any).text)
+    );
+    assert.equal(allRenderedNames.length, 7, 'Todos os 7 empatados devem aparecer exatamente uma vez');
+    const page2Cont = manyTies.stories[1].layers.find((l) => l.name === 'Indicador de Página');
+    assert.ok(page2Cont?.type === 'sticker' && page2Cont.text.includes('Continuação'));
+    const allCards = manyTies.stories.flatMap((s) => s.layers.filter((l) => l.type === 'shape'));
+    assert.ok(allCards.every((c) => c.type === 'shape' && c.strokeColor === '#FACC15'), 'Todos os 7 empatados em 1º devem manter destaque Ouro');
   });
 });
 

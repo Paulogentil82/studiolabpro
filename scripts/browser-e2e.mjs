@@ -3694,17 +3694,17 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       // Preencher 2 empatados em 1º + posição seguinte manual "2º" + nomes compridos + valor vazio na linha 3
       await qc.getByLabel('Posição linha 1').fill('1º');
       await qc.getByLabel('Nomes linha 1').fill('Mariana Oliveira Santos da Silva Pereira');
-      await qc.getByLabel('Valor linha 1').fill('6 treinos');
+      await qc.getByLabel('Valor linha 1').fill('6 treinos (manhã)');
 
       await qc.getByLabel('Posição linha 2').fill('1º');
       await qc.getByLabel('Nomes linha 2').fill('Ana Paula / Carla Mendes');
-      await qc.getByLabel('Valor linha 2').fill('6 treinos');
+      await qc.getByLabel('Valor linha 2').fill('6 treinos (noite)');
 
       await qc.getByLabel('Posição linha 3').fill('2º');
       await qc.getByLabel('Nomes linha 3').fill('Beatriz Souza');
       await qc.getByLabel('Valor linha 3').fill('');
 
-      // Adicionar mais 3 linhas (total 6) para disparar paginação automática (Pág 1 Pódio + Pág 2 Lista)
+      // Adicionar mais 3 linhas (total 6) para disparar paginação automática
       for (let i = 4; i <= 6; i++) {
         await qc.getByRole('button', { name: /Linha$/ }).click();
         await qc.getByLabel(`Posição linha ${i}`).fill(`${i - 1}º`);
@@ -3717,7 +3717,7 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await qc.getByRole('button', { name: 'Pág 2', exact: true }).click();
       await qc.getByRole('button', { name: 'Pág 1', exact: true }).click();
 
-      // Abrir no editor completo -> cria 2 páginas em 9:16
+      // Abrir no editor completo -> preserva página inicial + adiciona páginas do ranking
       await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
       await qc.waitFor({ state: 'hidden' });
       await page.waitForTimeout(900);
@@ -3726,8 +3726,17 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       assert.equal(st.workspace[0].canvasFormat, 'story-9-16');
       assert.equal(st.workspace[0].stories.length, 3, 'Deve preservar a página inicial e adicionar as 2 páginas do ranking (1 + 2 = 3)');
       const page1Layers = st.workspace[0].stories[1].layers;
+      const page2Layers = st.workspace[0].stories[2].layers;
       assert.equal(page1Layers.some((l) => l.name === 'Valor 3'), false, 'Valor vazio deve ser omitido da arte');
       assert.equal(page1Layers.some((l) => l.name === 'Observações'), false, 'Observação vazia deve ser omitida');
+      // Empatados em 1º devem ter mesma cor Ouro (#FACC15) e nomes legíveis (>=28px)
+      assert.equal(page1Layers.find((l) => l.name === 'Linha Ranking 1')?.strokeColor, '#FACC15');
+      assert.equal(page1Layers.find((l) => l.name === 'Linha Ranking 2')?.strokeColor, '#FACC15');
+      assert.equal(page1Layers.find((l) => l.name === 'Linha Ranking 3')?.strokeColor, '#94A3B8');
+      assert.ok(page1Layers.filter((l) => l.name.startsWith('Nomes')).every((l) => l.fontSize >= 28));
+      assert.ok(page2Layers.find((l) => l.name === 'Indicador de Página')?.text.includes('Continuação'));
+      const totalRenderedNames = [...page1Layers, ...page2Layers].filter((l) => l.name.startsWith('Nomes')).length;
+      assert.equal(totalRenderedNames, 6, 'Todas as 6 linhas devem aparecer exatamente uma vez');
 
       // Exportar PNG HD 9:16 (1080x1920)
       const [dl916] = await Promise.all([
