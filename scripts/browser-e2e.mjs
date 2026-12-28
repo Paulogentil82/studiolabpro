@@ -3956,6 +3956,88 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('B35 — Empates separados (1º, 2º, 3º, 4º, 5º, 1°), equivalência 1º/1° entre páginas e PNG 9:16 e 4:5', async () => {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 860 }, acceptDownloads: true });
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studiolab-b35-'));
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      for (const fmt of [
+        { label: 'Story 9:16', id: 'story-9-16', expectedH: 1920 },
+        { label: 'Feed 4:5', id: 'feed-4-5', expectedH: 1350 },
+      ]) {
+        await page.locator('button[title="Abrir Criador de Rankings PH Personal"]').click();
+        const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+        await qc.waitFor({ state: 'visible' });
+        await qc.getByRole('button', { name: 'Pódio', exact: true }).click();
+        await qc.getByRole('button', { name: fmt.label, exact: true }).click();
+
+        await qc.getByLabel('Posição linha 1').fill('1º');
+        await qc.getByLabel('Nomes linha 1').fill('Ana');
+        await qc.getByLabel('Valor linha 1').fill('6 treinos');
+        await qc.getByLabel('Posição linha 2').fill('2º');
+        await qc.getByLabel('Nomes linha 2').fill('Bruno');
+        await qc.getByLabel('Valor linha 2').fill('5 treinos');
+        await qc.getByLabel('Posição linha 3').fill('3º');
+        await qc.getByLabel('Nomes linha 3').fill('Carla');
+        await qc.getByLabel('Valor linha 3').fill('4 treinos');
+        while ((await qc.getByLabel(/Posição linha \d+/).count()) < 6) {
+          await qc.getByRole('button', { name: /Linha$/ }).click();
+        }
+        await qc.getByLabel('Posição linha 4').fill('4º');
+        await qc.getByLabel('Nomes linha 4').fill('Diego');
+        await qc.getByLabel('Valor linha 4').fill('3 treinos');
+        await qc.getByLabel('Posição linha 5').fill('5º');
+        await qc.getByLabel('Nomes linha 5').fill('Eduarda');
+        await qc.getByLabel('Valor linha 5').fill('2 treinos');
+        await qc.getByLabel('Posição linha 6').fill('1°');
+        await qc.getByLabel('Nomes linha 6').fill('Mariana Oliveira Santos da Silva Pereira da Costa');
+        await qc.getByLabel('Valor linha 6').fill('6 treinos (noite)');
+
+        await qc.getByRole('button', { name: 'Pág 2', exact: true }).waitFor({ state: 'visible' });
+        const replaceBtn = qc.getByRole('button', { name: 'Substituir atual', exact: true });
+        if (await replaceBtn.count()) {
+          await replaceBtn.click();
+          await qc.getByRole('button', { name: 'Confirmar substituição', exact: true }).click();
+        } else {
+          await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+        }
+        await qc.waitFor({ state: 'hidden' });
+        await page.waitForTimeout(900);
+
+        const st = await readAllRawIDBStores(page);
+        assert.equal(st.workspace[0].canvasFormat, fmt.id);
+        const allShapes = st.workspace[0].stories.flatMap((s) => s.layers.filter((l) => l.type === 'shape'));
+        assert.equal(allShapes.some((s) => s.name.startsWith('Pódio Bloco')), false);
+        const c1 = allShapes.find((s) => s.name === 'Linha Ranking 1');
+        const c6 = allShapes.find((s) => s.name === 'Linha Ranking 6');
+        assert.ok(c1 && c6);
+        assert.equal(c1.strokeColor, '#FACC15');
+        assert.equal(c6.strokeColor, '#FACC15', `(${fmt.label}) 1° separado deve ter mesma cor Ouro`);
+        assert.equal(c1.h, c6.h, `(${fmt.label}) 1º e 1° em páginas distintas devem ter a mesma altura`);
+
+        const [dl] = await Promise.all([
+          page.waitForEvent('download', { timeout: 15000 }),
+          page.getByRole('button', { name: 'Exportar HD' }).click(),
+        ]);
+        const png = path.join(tmpDir, `b35-${fmt.id}.png`);
+        await dl.saveAs(png);
+        const dim = await page.evaluate(async (b64) => {
+          const img = new Image();
+          img.src = `data:image/png;base64,${b64}`;
+          await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+          return { w: img.naturalWidth, h: img.naturalHeight };
+        }, fs.readFileSync(png).toString('base64'));
+        assert.deepEqual(dim, { w: 1080, h: fmt.expectedH });
+      }
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 

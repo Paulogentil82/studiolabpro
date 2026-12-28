@@ -804,8 +804,9 @@ function buildQuickCreateRankingStories(
 
   const initialItems: RankedItem[] = effectiveRows.map((row, origIdx) => {
     const posTrimmed = row.position.trim();
-    const posKey = posTrimmed.toLowerCase();
     const tierIdx = getVisualTierForPosition(posTrimmed);
+    // Normalize equivalent ordinal forms (e.g. "1º" and "1°") for visual grouping without modifying user text
+    const posKey = tierIdx !== null ? `__rank_${tierIdx + 1}` : posTrimmed.toLowerCase();
 
     const names = row.names.trim();
     const hasPos = Boolean(posTrimmed);
@@ -833,10 +834,12 @@ function buildQuickCreateRankingStories(
     return { row, origIdx, posKey, tierIdx, nameFont, cardH };
   });
 
-  // Equalize card height across all rows sharing the same non-empty position (even across pages)
+  // Equalize card height and count occurrences across ALL rows sharing the same position (even across pages)
   const maxHeightByPosKey = new Map<string, number>();
+  const posCountByKey = new Map<string, number>();
   for (const item of initialItems) {
     if (!item.posKey) continue;
+    posCountByKey.set(item.posKey, (posCountByKey.get(item.posKey) ?? 0) + 1);
     const prev = maxHeightByPosKey.get(item.posKey) ?? 0;
     if (item.cardH > prev) maxHeightByPosKey.set(item.posKey, item.cardH);
   }
@@ -845,10 +848,12 @@ function buildQuickCreateRankingStories(
     cardH: item.posKey ? (maxHeightByPosKey.get(item.posKey) ?? item.cardH) : item.cardH,
   }));
 
-  // Classic 3-column podium only when top 3 are ordered 1º, 2º, 3º without ties and fit in columns
+  // Classic 3-column podium only when top 3 are ordered 1º, 2º, 3º with NO ties anywhere in the full list
   const top3 = rankedItems.slice(0, 3);
   const top3PosKeys = top3.map((item) => item.posKey || `__row_${item.origIdx}`);
-  const hasTop3Ties = new Set(top3PosKeys).size < top3.length;
+  const hasTop3Ties =
+    new Set(top3PosKeys).size < top3.length ||
+    top3.some((item) => Boolean(item.posKey) && (posCountByKey.get(item.posKey) ?? 0) > 1);
   const isNaturalTop3Order = top3.every((item, idx) => item.tierIdx === idx);
   const hasLongTop3Name = top3.some((item) => item.row.names.trim().length > 28);
   const useClassic3ColPodium =

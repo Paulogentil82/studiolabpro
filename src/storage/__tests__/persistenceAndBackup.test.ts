@@ -3111,6 +3111,61 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(cardEmpty.strokeColor, 'rgba(255,255,255,0.22)', 'Posição vazia deve ser neutra');
     assert.equal(cardCustom.strokeColor, 'rgba(255,255,255,0.22)', 'Posição personalizada deve ser neutra');
   });
+
+  it('P11.4 — Empates separados (1º, 2º, 3º, 1°), equivalentes 1º/1° sem alterar texto e consistência entre páginas em 9:16 e 4:5', () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#FF6B8B', '#F59E0B', '#FDF6EC', '#1E293B'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+
+    for (const fmt of ['story-9-16', 'feed-4-5'] as const) {
+      // 1º (curto) na Pág 1, depois 2º, 3º, 4º, 5º e 1° (longo) na Pág 2
+      const bundle = buildQuickCreateStories(
+        {
+          layoutId: 'ranking-semanal',
+          rankingCategory: 'frequencia',
+          rankingStyle: 'podio',
+          rankingFormat: fmt,
+          headline: 'EMPATES SEPARADOS',
+          subtext: 'Semana 52',
+          rankingRows: [
+            { position: '1º', names: 'Ana', value: '6 treinos' },
+            { position: '2º', names: 'Bruno', value: '5 treinos' },
+            { position: '3º', names: 'Carla', value: '4 treinos' },
+            { position: '4º', names: 'Diego', value: '3 treinos' },
+            { position: '5º', names: 'Eduarda', value: '2 treinos' },
+            { position: '1°', names: 'Mariana Oliveira Santos da Silva Pereira da Costa', value: '6 treinos (noite)' },
+          ],
+          accentColor: '#F59E0B',
+          textColor: '#FFFFFF',
+          fontFamily: 'Plus Jakarta Sans',
+          textStyle: 'clean',
+          includeBrandLogo: false,
+        },
+        brand
+      );
+
+      // Não deve usar pódio de 3 colunas na Pág 1 (todas as linhas devem usar cartões horizontais "Linha Ranking N")
+      const allShapes = bundle.stories.flatMap((s) => s.layers.filter((l) => l.type === 'shape'));
+      assert.equal(allShapes.some((s) => s.name.startsWith('Pódio Bloco')), false, `(${fmt}) 1º repetido na lista não deve usar pódio 3 colunas assimétrico`);
+
+      const cardFirst = allShapes.find((s) => s.name === 'Linha Ranking 1');
+      const cardTiedSeparated = allShapes.find((s) => s.name === 'Linha Ranking 6');
+      assert.ok(cardFirst?.type === 'shape' && cardTiedSeparated?.type === 'shape');
+      assert.equal(cardFirst.strokeColor, '#FACC15');
+      assert.equal(cardTiedSeparated.strokeColor, '#FACC15', `(${fmt}) 1° separado deve receber o mesmo destaque Ouro que 1º`);
+      assert.equal(cardFirst.h, cardTiedSeparated.h, `(${fmt}) 1º curto e 1° longo em páginas distintas devem ter a mesma altura`);
+
+      // Textos digitados ("1º" e "1°") devem permanecer intactos
+      const posLayers = bundle.stories.flatMap((s) =>
+        s.layers.filter((l) => l.type === 'sticker' && l.name.startsWith('Posição'))
+      );
+      assert.equal((posLayers.find((l) => l.name === 'Posição 1') as any)?.text, '1º');
+      assert.equal((posLayers.find((l) => l.name === 'Posição 6') as any)?.text, '1°');
+    }
+  });
 });
 
 
