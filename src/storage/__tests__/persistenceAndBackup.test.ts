@@ -3474,6 +3474,74 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(retryOk.updatedProjects?.length, 2);
     assert.ok(retryOk.updatedProjects?.some((p) => p.id === prevProject.id && p.canvasFormat === 'story-9-16'));
   });
+
+  it('P12.4 — Falha dupla (saveWorkspace falha e deleteProject falha/retorna erro): informa projeto incompleto e reaproveita ID no retry sem duplicar', async () => {
+    const story = createDefaultStory('Comparativo Falha Dupla');
+    const prevProject: ProjectRecord = {
+      id: 'proj_anterior_dupla',
+      name: 'Projeto Anterior',
+      canvasFormat: 'story-9-16',
+      audio: null,
+      captionData: { caption: '', hashtags: '' },
+      stories: [createDefaultStory('Página 1')],
+      currentStoryId: 'p1',
+      brand: makeBrand(undefined),
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    const input = {
+      stories: [story],
+      format: 'feed-4-5' as const,
+      formatShortLabel: '4:5',
+      brand: makeBrand(undefined),
+      defaultCaption: { caption: '', hashtags: '' },
+    };
+
+    // Caso A: saveWorkspace falha e deleteProject retorna { ok: false }
+    const savedProjectsMap = new Map<string, ProjectRecord>([[prevProject.id, prevProject]]);
+    const doubleFailReturn = await persistNewQuickProject(input, {
+      flushPrevious: async () => ({ ok: true, updatedProjects: Array.from(savedProjectsMap.values()) }),
+      saveProject: async (p) => { savedProjectsMap.set(p.id, p); return { ok: true }; },
+      saveWorkspace: async () => ({ ok: false, error: 'Erro ao gravar workspace' }),
+      deleteProject: async () => ({ ok: false, error: 'Erro ao apagar rascunho' }),
+      now: () => 5000,
+    });
+    assert.equal(doubleFailReturn.ok, false);
+    assert.equal(doubleFailReturn.rollbackFailed, true);
+    assert.ok(doubleFailReturn.orphanProjectId);
+    assert.match(doubleFailReturn.error || '', /reversão falhou/i);
+    assert.match(doubleFailReturn.error || '', /sem duplicar/i);
+    assert.equal(savedProjectsMap.size, 2);
+
+    // Caso B: saveWorkspace falha e deleteProject lança exceção
+    const doubleFailThrow = await persistNewQuickProject(input, {
+      flushPrevious: async () => ({ ok: true, updatedProjects: [prevProject] }),
+      saveProject: async () => ({ ok: true }),
+      saveWorkspace: async () => ({ ok: false, error: 'Erro workspace' }),
+      deleteProject: async () => { throw new Error('Exceção no deleteProject'); },
+      now: () => 6000,
+    });
+    assert.equal(doubleFailThrow.ok, false);
+    assert.equal(doubleFailThrow.rollbackFailed, true);
+    assert.ok(doubleFailThrow.orphanProjectId);
+    assert.match(doubleFailThrow.error || '', /Exceção no deleteProject/);
+
+    // Retry usando reuseProjectId reaproveita exatamente o mesmo ID e não duplica
+    const retryAfterDoubleFail = await persistNewQuickProject(
+      { ...input, reuseProjectId: doubleFailReturn.orphanProjectId },
+      {
+        flushPrevious: async () => ({ ok: true, updatedProjects: Array.from(savedProjectsMap.values()) }),
+        saveProject: async (p) => { savedProjectsMap.set(p.id, p); return { ok: true }; },
+        saveWorkspace: async () => ({ ok: true }),
+        deleteProject: async () => ({ ok: true }),
+        now: () => 7000,
+      }
+    );
+    assert.equal(retryAfterDoubleFail.ok, true);
+    assert.equal(retryAfterDoubleFail.newProject?.id, doubleFailReturn.orphanProjectId);
+    assert.equal(savedProjectsMap.size, 2, 'Retry após falha dupla não deve criar projeto duplicado');
+    assert.equal(retryAfterDoubleFail.updatedProjects?.length, 2, 'Lista final de projetos não deve conter duplicata do ID reaproveitado');
+  });
 });
 
 

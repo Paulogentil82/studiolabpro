@@ -124,6 +124,7 @@ export const QuickCreateModal: React.FC = () => {
   const uploadGeneration = useRef(0);
   const uploadInProgress = useRef(false);
   const applyingRef = useRef(false);
+  const pendingOrphanProjectIdRef = useRef<string | undefined>(undefined);
   const pendingInitialLayout = useRef<QuickCreateLayoutId | null>(null);
 
   useEffect(() => {
@@ -197,6 +198,7 @@ export const QuickCreateModal: React.FC = () => {
       setIsApplying(false);
       setApplyError(null);
       applyingRef.current = false;
+      pendingOrphanProjectIdRef.current = undefined;
       setHeadline(
         meta.id === 'ranking-semanal'
           ? QUICK_RANKING_CATEGORIES[0].defaultTitle
@@ -435,14 +437,20 @@ export const QuickCreateModal: React.FC = () => {
     try {
       const mode = forcedMode || (projectHasContent ? 'new-story' : 'replace');
       const bundle = buildQuickCreateStories(config, brand);
-      const res = await applyQuickCreateStories(bundle.stories, bundle.format, mode);
+      const res = await applyQuickCreateStories(bundle.stories, bundle.format, mode, {
+        reuseProjectId: pendingOrphanProjectIdRef.current,
+      });
       if (!res?.ok) {
+        if (res?.orphanProjectId) {
+          pendingOrphanProjectIdRef.current = res.orphanProjectId;
+        }
         setApplyError(
           res?.error ||
             'Não foi possível salvar a alteração. Seus textos, fotos e ajustes foram mantidos; tente novamente.'
         );
         return;
       }
+      pendingOrphanProjectIdRef.current = undefined;
       setConfirmReplaceOpen(false);
       setConfirmFormatConflictOpen(false);
       setQuickCreateOpen(false);

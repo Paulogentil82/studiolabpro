@@ -286,8 +286,9 @@ interface StudioContextValue {
   applyQuickCreateStories: (
     rawStories: StoryDoc[],
     sourceFormat?: CanvasFormatId,
-    mode?: 'replace' | 'new-story' | 'new-project'
-  ) => Promise<{ ok: boolean; error?: string }>;
+    mode?: 'replace' | 'new-story' | 'new-project',
+    options?: { reuseProjectId?: string }
+  ) => Promise<{ ok: boolean; error?: string; orphanProjectId?: string; rollbackFailed?: boolean }>;
   replaceImageLayerPhoto: (layerId: string, file: File) => Promise<boolean>;
   applySequencePack: (
     packId: SequencePackId,
@@ -3615,8 +3616,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (
       rawStories: StoryDoc[],
       sourceFormat: CanvasFormatId = 'story-9-16',
-      mode: 'replace' | 'new-story' | 'new-project' = 'new-story'
-    ): Promise<{ ok: boolean; error?: string }> => {
+      mode: 'replace' | 'new-story' | 'new-project' = 'new-story',
+      options?: { reuseProjectId?: string }
+    ): Promise<{ ok: boolean; error?: string; orphanProjectId?: string; rollbackFailed?: boolean }> => {
       if (!rawStories.length) {
         return { ok: false, error: 'Nenhuma página foi gerada para abrir.' };
       }
@@ -3637,6 +3639,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               formatShortLabel: spec.shortLabel,
               brand: stateRef.current.brand,
               defaultCaption: DEFAULT_CAPTION,
+              reuseProjectId: options?.reuseProjectId,
             },
             {
               flushPrevious: flushActiveProjectSnapshot,
@@ -3651,7 +3654,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             setSaveStatus('error');
             setSaveErrorMessage(msg);
             showToast(`Não foi possível criar novo projeto: ${msg}`);
-            return { ok: false, error: msg };
+            return {
+              ok: false,
+              error: msg,
+              orphanProjectId: res.orphanProjectId,
+              rollbackFailed: res.rollbackFailed,
+            };
           }
 
           stateRef.current.projects = res.updatedProjects;
