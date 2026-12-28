@@ -169,11 +169,19 @@ export function adaptStoryToFormat(
       .sort((a, b) => a.orig.y - b.orig.y);
 
     for (let i = 1; i < stickerIndices.length; i++) {
-      const prev = stickerIndices[i - 1];
       const curr = stickerIndices[i];
-      const sameColumn =
-        Math.abs(curr.l.x - prev.l.x) < Math.max(prev.l.w, curr.l.w) * 0.55;
-      if (!sameColumn) continue;
+      let prev: (typeof stickerIndices)[number] | null = null;
+      for (let k = i - 1; k >= 0; k--) {
+        const candidate = stickerIndices[k];
+        const sameColumn =
+          Math.abs(curr.l.x - candidate.l.x) <
+          Math.max(candidate.l.w, curr.l.w) * 0.55;
+        if (sameColumn) {
+          prev = candidate;
+          break;
+        }
+      }
+      if (!prev) continue;
 
       const origPrevHalf = estimateStickerVisualHalfH(prev.orig);
       const origCurrHalf = estimateStickerVisualHalfH(curr.orig);
@@ -197,6 +205,16 @@ export function adaptStoryToFormat(
             const origOther = story.layers[j];
             const adaptedOther = adaptedLayers[j];
             if (!origOther || adaptedOther.type === 'brush') continue;
+            const otherFullBleed =
+              (adaptedOther.type === 'image' || adaptedOther.type === 'grid') &&
+              adaptedOther.w >= newW * 0.88 &&
+              adaptedOther.h >= newH * 0.8;
+            if (otherFullBleed) continue;
+            const horizOverlap =
+              curr.l.w >= newW * 0.65 ||
+              Math.abs(adaptedOther.x - curr.l.x) <
+                (adaptedOther.w + curr.l.w) * 0.5;
+            if (!horizOverlap) continue;
             if (origOther.y > origCurrBottom - 6 && origOther.y < oldH * 0.86) {
               const otherHalf = ((adaptedOther.h || 0) * ((adaptedOther.scale ?? 100) / 100)) / 2;
               adaptedOther.y = Math.min(

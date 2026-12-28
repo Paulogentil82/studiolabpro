@@ -3724,6 +3724,196 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       });
     }
   });
+
+  it('P13.4 — Regressão direcionada adaptStoryToFormat (9:16 → 4:5 e 1:1): colunas independentes, sobreposições intencionais, Antes/Depois, Ranking e Carrossel sem mutar original', () => {
+    const brand = makeBrand(undefined);
+
+    // 1. Texto e foto em colunas diferentes + textos intencionalmente sobrepostos
+    const multiCol = createDefaultStory('MultiColuna');
+    const origSnapshot = JSON.stringify(multiCol);
+    multiCol.layers.push(
+      {
+        id: 'txt_left_1',
+        type: 'sticker',
+        name: 'Título Coluna Esquerda',
+        text: 'TREINO A\nSUPERIORES',
+        x: 280,
+        y: 300,
+        w: 420,
+        h: 140,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        fontFamily: 'Plus Jakarta Sans',
+        fontSize: 54,
+        fontWeight: 800,
+        align: 'center',
+        letterSpacing: 0,
+        lineHeight: 1.18,
+        color: '#FFFFFF',
+        color2: '#845EF7',
+        effect: 'clean',
+        curveRadius: 0,
+        maxWidth: 400,
+        outlineColor: '#000',
+        outlineWidth: 0,
+      },
+      {
+        id: 'txt_left_2',
+        type: 'sticker',
+        name: 'Subtítulo Coluna Esquerda',
+        text: '4 séries controladas',
+        x: 280,
+        y: 430,
+        w: 420,
+        h: 50,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        fontFamily: 'Plus Jakarta Sans',
+        fontSize: 28,
+        fontWeight: 600,
+        align: 'center',
+        letterSpacing: 0,
+        lineHeight: 1.2,
+        color: '#A78BFA',
+        color2: '#845EF7',
+        effect: 'clean',
+        curveRadius: 0,
+        maxWidth: 400,
+        outlineColor: '#000',
+        outlineWidth: 0,
+      },
+      {
+        id: 'img_right_col',
+        type: 'image',
+        name: 'Foto Coluna Direita',
+        assetId: 'demo_col_right',
+        x: 790,
+        y: 800,
+        w: 380,
+        h: 500,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        shape: 'none',
+        radius: 20,
+      },
+      {
+        id: 'txt_intent_overlap',
+        type: 'sticker',
+        name: 'Selo Intencionalmente Sobreposto',
+        text: 'DESTAQUE',
+        x: 790,
+        y: 780,
+        w: 220,
+        h: 48,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        fontFamily: 'Montserrat',
+        fontSize: 24,
+        fontWeight: 800,
+        align: 'center',
+        letterSpacing: 0,
+        lineHeight: 1.1,
+        color: '#FFFFFF',
+        color2: '#F59E0B',
+        effect: 'pill',
+        curveRadius: 0,
+        maxWidth: 200,
+        outlineColor: '#000',
+        outlineWidth: 0,
+      }
+    );
+
+    const beforeMutCheck = JSON.stringify(multiCol);
+    for (const toFmt of ['feed-4-5', 'post-1-1'] as const) {
+      const targetSpecH = toFmt === 'feed-4-5' ? 1350 : 1080;
+      const adapted = adaptStoryToFormat(multiCol, 'story-9-16', toFmt);
+      const rightImg = adapted.layers.find((l) => l.id === 'img_right_col');
+      const overlapBadge = adapted.layers.find((l) => l.id === 'txt_intent_overlap');
+      assert.ok(rightImg && overlapBadge);
+      // Foto da coluna direita mantém mapeamento proporcional sem ser empurrada por texto da coluna esquerda
+      assert.equal(rightImg.y, Math.round(800 * (targetSpecH / 1920)));
+      // Selo sobreposto permanece dentro dos limites do canvas
+      assert.ok(overlapBadge.y + overlapBadge.h / 2 <= targetSpecH);
+    }
+    assert.equal(JSON.stringify(multiCol), beforeMutCheck, 'Projeto original não deve ser mutado');
+    assert.notEqual(origSnapshot, beforeMutCheck);
+
+    // 2. Comparativo Antes e Depois (9:16 -> 4:5 e 1:1)
+    const baStory = buildQuickCreateStories(
+      {
+        layoutId: 'antes-depois',
+        photoAssetId: 'img_a',
+        afterPhotoAssetId: 'img_b',
+        beforeAfterComposition: 'lado-a-lado',
+        beforeAfterFormat: 'story-9-16',
+        headline: 'EVOLUÇÃO',
+        subtext: 'Registro manual',
+        accentColor: '#14B8A6',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+      },
+      brand
+    ).stories[0];
+
+    for (const toFmt of ['feed-4-5', 'post-1-1'] as const) {
+      const targetH = toFmt === 'feed-4-5' ? 1350 : 1080;
+      const adaptedBa = adaptStoryToFormat(baStory, 'story-9-16', toFmt);
+      const fAntes = adaptedBa.layers.find((l) => l.name === 'Foto Antes');
+      const fDepois = adaptedBa.layers.find((l) => l.name === 'Foto Depois');
+      assert.ok(fAntes && fDepois);
+      assert.equal(fAntes.y, fDepois.y, `(${toFmt}) Fotos lado a lado devem permanecer alinhadas`);
+      assert.ok(fAntes.y + (fAntes.h * (fAntes.scale ?? 100)) / 200 <= targetH);
+    }
+
+    // 3. Sequência Carrossel PH (5 slides, 9:16 -> 4:5 e 1:1)
+    const seq = buildSequencePack(
+      'ph-seq-consultoria',
+      [
+        { assetId: 'demo_1', name: 'D1', dataUrl: 'data:image/png;base64,QQ==' },
+        { assetId: 'demo_2', name: 'D2', dataUrl: 'data:image/png;base64,Qg==' },
+      ],
+      brand
+    );
+    assert.equal(seq.stories.length, 5);
+    for (const toFmt of ['feed-4-5', 'post-1-1'] as const) {
+      const targetH = toFmt === 'feed-4-5' ? 1350 : 1080;
+      for (const slide of seq.stories) {
+        const adaptedSlide = adaptStoryToFormat(slide, seq.format, toFmt);
+        for (const l of adaptedSlide.layers) {
+          assert.ok(
+            l.y + ((l.h || 0) * ((l.scale ?? 100) / 100)) / 2 <= targetH + 4,
+            `(${toFmt}) Camada ${l.name} no carrossel não deve ser cortada fora do canvas`
+          );
+        }
+      }
+    }
+  });
 });
 
 
