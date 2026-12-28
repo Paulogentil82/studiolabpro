@@ -798,10 +798,30 @@ function buildQuickCreateRankingStories(
     (config.includeBrandLogo && Boolean(brand.logoAssetId)) ||
     config.includeBrandLogoPlaceholder !== false;
   const titleY = isFeed ? (hasLogoSlot ? 210 : 145) : (hasLogoSlot ? 310 : 230);
+  const titleFontSize =
+    titleText.length > 28
+      ? isFeed
+        ? 46
+        : 52
+      : titleText.length > 16
+      ? isFeed
+        ? 54
+        : 60
+      : isFeed
+      ? 64
+      : 72;
+  const maxTitleCharsPerLine = Math.max(10, Math.floor(860 / (titleFontSize * 0.62)));
+  const estimatedTitleLines = titleText
+    ? Math.max(1, Math.min(3, Math.ceil(titleText.length / maxTitleCharsPerLine)))
+    : 0;
+  const estimatedTitleBlockH = Math.round(estimatedTitleLines * titleFontSize * 1.18);
+  const periodY = titleText
+    ? titleY + Math.round(estimatedTitleBlockH / 2) + (isFeed ? 32 : 38)
+    : titleY;
   const contentTopY = periodText
-    ? titleY + (titleText ? (isFeed ? 150 : 185) : 75)
+    ? Math.max(titleY + (isFeed ? 150 : 185), periodY + (isFeed ? 54 : 62))
     : titleText
-    ? titleY + (isFeed ? 105 : 125)
+    ? Math.max(titleY + (isFeed ? 105 : 125), titleY + Math.round(estimatedTitleBlockH / 2) + (isFeed ? 46 : 54))
     : isFeed
     ? 220
     : 310;
@@ -963,7 +983,6 @@ function buildQuickCreateRankingStories(
 
     // Header (Title + Period, omitted cleanly if blank)
     if (titleText) {
-      const titleFontSize = titleText.length > 26 ? 54 : isFeed ? 64 : 72;
       layers.push(
         makeText({
           name: 'Título Ranking',
@@ -971,12 +990,11 @@ function buildQuickCreateRankingStories(
           fontSize: titleFontSize,
           y: titleY,
           w: 920,
-          h: 105,
+          h: Math.max(96, estimatedTitleBlockH + 16),
         })
       );
     }
     if (periodText) {
-      const periodY = titleText ? titleY + (isFeed ? 80 : 92) : titleY;
       layers.push(
         makeText({
           name: 'Período do Ranking',

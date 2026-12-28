@@ -4630,6 +4630,100 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B42 — Exportação adaptada 9:16 → 4:5 sem sobreposição entre título e subtítulo + rejeição de compartilhamento
+  // -------------------------------------------------------------------------
+  it('B42 — Exportação adaptada (9:16 → 4:5) de Ranking mantém título e subtítulo separados no PNG e rejeição de share oferece download', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-export-adapt-b42-'));
+    tmpDirs.push(tmpDir);
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForTimeout(700);
+
+      // Criar Ranking de Frequência em 9:16 (substituindo página inicial)
+      await page.locator('button[title="Abrir Criador de Rankings PH Personal"]').click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Substituir atual', exact: true }).click();
+      await qc.getByRole('button', { name: 'Confirmar substituição', exact: true }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      // Abrir Exportação Organizada -> escolher Feed 4:5 -> Baixar PNG (1080x1350)
+      await page.getByRole('button', { name: /Revisar & Lote/ }).click();
+      await page.getByRole('button', { name: /Exportação Organizada/ }).click();
+      const em = page.locator('div[role="dialog"][aria-label="Exportação Organizada"]');
+      await em.waitFor({ state: 'visible' });
+      await em.getByRole('button', { name: /4:5/ }).click();
+      await em.getByTestId('export-format-adapt-warning').waitFor({ state: 'visible' });
+
+      const [dl45] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        em.getByRole('button', { name: 'Baixar PNG', exact: true }).click(),
+      ]);
+      const png45 = path.join(tmpDir, 'b42-ranking-45.png');
+      await dl45.saveAs(png45);
+
+      const check = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        // Verificar que há faixa de respiro limpa entre Título e Subtítulo (sem mistura de pixels brancos com roxo na mesma linha)
+        const data = ctx.getImageData(250, 170, 580, 130).data;
+        let whiteRows = new Set();
+        let purpleRows = new Set();
+        for (let y = 0; y < 130; y++) {
+          for (let x = 0; x < 580; x += 2) {
+            const idx = (y * 580 + x) * 4;
+            const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+            if (r > 220 && g > 220 && b > 220) whiteRows.add(y);
+            if (r > 100 && r < 180 && g > 70 && g < 140 && b > 200) purpleRows.add(y);
+          }
+        }
+        const overlapRows = [...whiteRows].filter((y) => purpleRows.has(y));
+        return {
+          w: img.naturalWidth,
+          h: img.naturalHeight,
+          hasWhite: whiteRows.size > 0,
+          hasPurple: purpleRows.size > 0,
+          overlapCount: overlapRows.length,
+        };
+      }, fs.readFileSync(png45).toString('base64'));
+
+      assert.deepEqual({ w: check.w, h: check.h }, { w: 1080, h: 1350 });
+      assert.equal(check.hasWhite, true);
+      assert.equal(check.hasPurple, true);
+      assert.equal(check.overlapCount, 0, 'Título e subtítulo não devem compartilhar linhas de pixel no PNG exportado');
+
+      // Testar rejeição assíncrona de navigator.share -> exibe erro e mantém botão Baixar PNG agora
+      await em.evaluate(() => {
+        Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
+        Object.defineProperty(navigator, 'share', {
+          value: async () => {
+            const e = new Error('NotAllowedError');
+            e.name = 'NotAllowedError';
+            throw e;
+          },
+          configurable: true,
+        });
+      });
+      await em.getByRole('button', { name: 'Compartilhar', exact: true }).click();
+      await em.getByTestId('export-modal-error').waitFor({ state: 'visible' });
+      await em.getByRole('button', { name: 'Baixar PNG agora', exact: true }).waitFor({ state: 'visible' });
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 

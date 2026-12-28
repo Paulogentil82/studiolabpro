@@ -9,6 +9,20 @@ function deepClone<T>(val: T): T {
   return JSON.parse(JSON.stringify(val)) as T;
 }
 
+function estimateStickerVisualHalfH(layer: Extract<StudioLayer, { type: 'sticker' }>): number {
+  const scale = (layer.scale ?? 100) / 100;
+  const fontSize = (layer.fontSize || 48) * scale;
+  const maxW = Math.max(120, (layer.maxWidth || layer.w || 800) * scale);
+  const lines = (layer.text || '').split('\n');
+  let totalLines = 0;
+  for (const line of lines) {
+    const charsPerLine = Math.max(6, Math.floor(maxW / (fontSize * 0.6)));
+    totalLines += Math.max(1, Math.ceil(Math.max(1, line.length) / charsPerLine));
+  }
+  const visualH = totalLines * fontSize * (layer.lineHeight || 1.18);
+  return Math.max((layer.h * scale) / 2, visualH / 2);
+}
+
 /**
  * Smart Magic Resize: adapts a StoryDoc from one aspect ratio to another
  * while keeping full-bleed background photos covering the canvas and foreground
@@ -140,6 +154,61 @@ export function adaptStoryToFormat(
       scale: nextScale,
     };
   });
+
+  // Prevent stacked foreground text layers from overlapping when compressing vertically
+  if (heightRatio < 0.95) {
+    const stickerIndices = adaptedLayers
+      .map((l, idx) => ({ l, orig: story.layers[idx], idx }))
+      .filter(
+        (item): item is {
+          l: Extract<StudioLayer, { type: 'sticker' }>;
+          orig: Extract<StudioLayer, { type: 'sticker' }>;
+          idx: number;
+        } => item.l.type === 'sticker' && item.orig?.type === 'sticker'
+      )
+      .sort((a, b) => a.orig.y - b.orig.y);
+
+    for (let i = 1; i < stickerIndices.length; i++) {
+      const prev = stickerIndices[i - 1];
+      const curr = stickerIndices[i];
+      const sameColumn =
+        Math.abs(curr.l.x - prev.l.x) < Math.max(prev.l.w, curr.l.w) * 0.55;
+      if (!sameColumn) continue;
+
+      const origPrevHalf = estimateStickerVisualHalfH(prev.orig);
+      const origCurrHalf = estimateStickerVisualHalfH(curr.orig);
+      const separatedInSource =
+        curr.orig.y - origCurrHalf >= prev.orig.y + origPrevHalf - 8;
+      if (!separatedInSource) continue;
+
+      const prevHalf = estimateStickerVisualHalfH(prev.l);
+      const currHalf = estimateStickerVisualHalfH(curr.l);
+      const minGap = 12;
+      const minAllowedY = Math.round(prev.l.y + prevHalf + minGap + currHalf);
+      if (curr.l.y < minAllowedY) {
+        const maxAllowedY = Math.round(newH - currHalf - 16);
+        const nextY = Math.min(maxAllowedY, minAllowedY);
+        const dy = nextY - curr.l.y;
+        curr.l.y = nextY;
+        if (dy > 0) {
+          const origCurrBottom = curr.orig.y + origCurrHalf;
+          for (let j = 0; j < adaptedLayers.length; j++) {
+            if (j === curr.idx) continue;
+            const origOther = story.layers[j];
+            const adaptedOther = adaptedLayers[j];
+            if (!origOther || adaptedOther.type === 'brush') continue;
+            if (origOther.y > origCurrBottom - 6 && origOther.y < oldH * 0.86) {
+              const otherHalf = ((adaptedOther.h || 0) * ((adaptedOther.scale ?? 100) / 100)) / 2;
+              adaptedOther.y = Math.min(
+                Math.round(newH - otherHalf - 16),
+                adaptedOther.y + dy
+              );
+            }
+          }
+        }
+      }
+    }
+  }
 
   return {
     ...deepClone(story),

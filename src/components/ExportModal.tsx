@@ -507,9 +507,21 @@ export const ExportModal: React.FC = () => {
             <div
               role="alert"
               data-testid="export-modal-error"
-              className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/45 text-xs text-rose-100"
+              className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/45 text-xs text-rose-100 flex flex-wrap items-center justify-between gap-2"
             >
-              <strong>Erro na exportação:</strong> {errorMsg}
+              <span>
+                <strong>Erro na exportação:</strong> {errorMsg}
+              </span>
+              {shareFallbackVisible && selectedStories.length === 1 && (
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={handleDownloadSinglePng}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-[11px] font-bold text-white"
+                >
+                  Baixar PNG agora
+                </button>
+              )}
             </div>
           )}
 

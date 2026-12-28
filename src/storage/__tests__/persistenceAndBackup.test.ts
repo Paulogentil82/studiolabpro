@@ -55,6 +55,7 @@ import {
   shareImageFileSafely,
 } from '../exportManager';
 import JSZip from 'jszip';
+import { adaptStoryToFormat } from '../../canvasEngine/magicResize';
 import {
   BrandKit,
   ProjectRecord,
@@ -3644,6 +3645,78 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       });
       const ok = await shareImageFileSafely(file, 'Teste');
       assert.equal(ok.status, 'shared');
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: prevNav,
+        configurable: true,
+      });
+    }
+  });
+
+  it('P13.3 — Adaptação 9:16 ↔ 4:5 preserva leitura sem sobreposição entre título curto/longo, subtítulo/período e cartões; rejeição assíncrona no share não gera falso sucesso', async () => {
+    const brand = makeBrand(undefined);
+    for (const title of ['RANKING DE FREQUÊNCIA', 'RANKING DE FREQUÊNCIA DA SEMANA ESPECIAL PH PERSONAL']) {
+      for (const [fromFmt, toFmt] of [
+        ['story-9-16', 'feed-4-5'],
+        ['feed-4-5', 'story-9-16'],
+      ] as const) {
+        const bundle = buildQuickCreateStories(
+          {
+            layoutId: 'ranking-semanal',
+            rankingFormat: fromFmt,
+            rankingStyle: 'lista',
+            headline: title,
+            subtext: 'Informe a semana ou período',
+            accentColor: '#845EF7',
+            textColor: '#FFFFFF',
+            fontFamily: 'Plus Jakarta Sans',
+            textStyle: 'clean',
+            includeBrandLogo: false,
+            includeBrandLogoPlaceholder: true,
+          },
+          brand
+        );
+
+        const adapted = adaptStoryToFormat(bundle.stories[0], fromFmt, toFmt);
+        const titleLayer = adapted.layers.find((l) => l.name === 'Título Ranking');
+        const periodLayer = adapted.layers.find((l) => l.name === 'Período do Ranking');
+        const firstCard = adapted.layers.find((l) => l.name === 'Linha Ranking 1');
+
+        assert.ok(titleLayer && titleLayer.type === 'sticker');
+        assert.ok(periodLayer && periodLayer.type === 'sticker');
+        assert.ok(firstCard && firstCard.type === 'shape');
+
+        const titleHalfH = (titleLayer.h * (titleLayer.scale ?? 100)) / 200;
+        const periodHalfH = (periodLayer.h * (periodLayer.scale ?? 100)) / 200;
+        assert.ok(
+          periodLayer.y - periodHalfH >= titleLayer.y + titleHalfH - 4,
+          `(${fromFmt}→${toFmt}, "${title}") Subtítulo não deve sobrepor Título`
+        );
+        assert.ok(
+          firstCard.y - firstCard.h / 2 >= periodLayer.y + periodHalfH,
+          `(${fromFmt}→${toFmt}, "${title}") Primeiro cartão não deve sobrepor Subtítulo`
+        );
+      }
+    }
+
+    // Rejeição assíncrona do navegador (ex: NotAllowedError após await toBlob) deve retornar error e nunca shared
+    const prevNav = globalThis.navigator;
+    try {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: {
+          canShare: () => true,
+          share: async () => {
+            const err = new Error('NotAllowedError: user activation expired');
+            err.name = 'NotAllowedError';
+            throw err;
+          },
+        },
+        configurable: true,
+      });
+      const file = new File([new Uint8Array([1, 2, 3])], 'arte.png', { type: 'image/png' });
+      const rejected = await shareImageFileSafely(file, 'Arte');
+      assert.equal(rejected.status, 'error');
+      assert.match(rejected.error, /NotAllowedError/);
     } finally {
       Object.defineProperty(globalThis, 'navigator', {
         value: prevNav,

@@ -2614,16 +2614,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!cur) return;
     const off = renderCleanOffscreen(cur);
     const blob = await new Promise<Blob | null>((res) => off.toBlob(res, 'image/png', 1.0));
-    if (!blob) return;
+    if (!blob) {
+      showToast('Falha ao gerar imagem para compartilhamento.');
+      return;
+    }
     const file = new File([blob], `${cur.name.replace(/\s+/g, '_')}.png`, { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: 'StoryLab Studio Pro' });
-        showToast('Story compartilhado!');
-        return;
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') return;
-      }
+    const outcome = await shareImageFileSafely(file, 'StoryLab Studio Pro');
+    if (outcome.status === 'shared') {
+      showToast('Story compartilhado!');
+      return;
+    }
+    if (outcome.status === 'cancelled') {
+      showToast('Compartilhamento cancelado.');
+      return;
     }
     exportStoryHD();
   }, [renderCleanOffscreen, exportStoryHD, showToast]);
