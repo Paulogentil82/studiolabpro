@@ -4778,6 +4778,13 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await rm.getByTestId('reuse-clean-field-period').check();
       await rm.getByTestId('reuse-clean-field-ranking_entries').check();
 
+      // Prévia deve aparecer e permitir desmarcar um campo específico (Valor 1)
+      const previewBox = rm.getByTestId('reuse-clean-preview');
+      await previewBox.waitFor({ state: 'visible' });
+      const val1LayerId = origProj.stories[rankingIdx].layers.find((l) => l.name === 'Valor 1')?.id;
+      assert.ok(val1LayerId);
+      await rm.getByTestId(`reuse-preview-item-${val1LayerId}`).uncheck();
+
       // Cliques repetidos não devem duplicar a cópia
       const createBtn = rm.getByTestId('reuse-create-and-open-btn');
       await Promise.all([createBtn.click(), createBtn.click().catch(() => {})]);
@@ -4794,8 +4801,10 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
 
       const copyPeriod = copyProj.stories[0].layers.find((l) => l.name === 'Período do Ranking');
       const copyName1 = copyProj.stories[0].layers.find((l) => l.name === 'Nomes 1');
+      const copyVal1 = copyProj.stories[0].layers.find((l) => l.name === 'Valor 1');
       assert.equal(copyPeriod?.text, 'Informe o período');
       assert.equal(copyName1?.text, 'Informe o nome');
+      assert.equal(copyVal1?.text, '6 treinos', 'Item desmarcado na prévia deve ser mantido intacto');
 
       // Original preservado intacto
       const preservedOrig = afterReuse.projects.find((p) => p.id === origProjId);
@@ -4883,6 +4892,84 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       const afterReload = await readAllRawIDBStores(page);
       const activeAfter = afterReload.projects.find((p) => p.id === afterReload.workspace[0].activeProjectId);
       assert.equal(activeAfter?.name, 'Cópia Mobile PH');
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B45 — Reutilizar Arte: falha ao salvar workspace após cópia salva (+ falha de reversão) mantém projeto anterior ativo e retry não duplica
+  // -------------------------------------------------------------------------
+  it('B45 — Reutilizar Arte: falha ao salvar workspace após cópia salva mantém projeto anterior ativo, exibe aviso e retry reutiliza sem duplicar', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      const initialStores = await readAllRawIDBStores(page);
+      const initialActiveId = initialStores.workspace[0].activeProjectId;
+      const initialActiveName = initialStores.projects.find((p) => p.id === initialActiveId)?.name;
+
+      // Intercepta somente APÓS a gravação da cópia ('Cópia Pós-Falha Workspace') para falhar no saveWorkspace + reversão
+      await page.evaluate(() => {
+        const origPut = IDBObjectStore.prototype.put;
+        const origDel = IDBObjectStore.prototype.delete;
+        const origLS = Storage.prototype.setItem;
+        let copySaved = false;
+        window.__restoreB45 = () => {
+          IDBObjectStore.prototype.put = origPut;
+          IDBObjectStore.prototype.delete = origDel;
+          Storage.prototype.setItem = origLS;
+        };
+        IDBObjectStore.prototype.put = function (...args) {
+          if (this.name === 'projects' && args[0]?.name === 'Cópia Pós-Falha Workspace') {
+            copySaved = true;
+          }
+          if (copySaved && this.name === 'workspace') {
+            throw new DOMException('QuotaExceededError workspace simulado', 'QuotaExceededError');
+          }
+          return origPut.apply(this, args);
+        };
+        IDBObjectStore.prototype.delete = function (...args) {
+          if (copySaved && this.name === 'projects') {
+            throw new DOMException('Erro ao reverter cópia simulado', 'UnknownError');
+          }
+          return origDel.apply(this, args);
+        };
+        Storage.prototype.setItem = function (k, v) {
+          if (
+            copySaved &&
+            (String(k).includes('workspace') || String(k).includes('projects') || String(k).includes('tombstone'))
+          ) {
+            throw new DOMException('QuotaExceededError LS simulado', 'QuotaExceededError');
+          }
+          return origLS.call(this, k, v);
+        };
+      });
+
+      await page.getByTestId('topbar-reuse-project-btn').click();
+      const rm = page.getByTestId('reuse-project-modal');
+      await rm.waitFor({ state: 'visible' });
+      await rm.getByTestId('reuse-copy-name-input').fill('Cópia Pós-Falha Workspace');
+      await rm.getByTestId('reuse-create-and-open-btn').click();
+
+      // Modal permanece aberto, exibe erro e aviso de cópia já salva, e projeto anterior continua ativo na TopBar
+      await rm.getByTestId('reuse-error-banner').waitFor({ state: 'visible' });
+      await rm.getByTestId('reuse-copy-persisted-notice').waitFor({ state: 'visible' });
+      const topbarProjBtnText = await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').innerText();
+      assert.equal(topbarProjBtnText.trim(), initialActiveName, 'Projeto anterior deve permanecer ativo na UI quando saveWorkspace falhar');
+
+      // Restaura storage e tenta novamente: deve abrir a cópia e ter apenas 1 cópia (sem duplicar)
+      await page.evaluate(() => window.__restoreB45?.());
+      await rm.getByTestId('reuse-create-and-open-btn').click();
+      await rm.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      const finalStores = await readAllRawIDBStores(page);
+      const matchingCopies = finalStores.projects.filter((p) => p.name === 'Cópia Pós-Falha Workspace');
+      assert.equal(matchingCopies.length, 1, 'Retry após falha de workspace não deve duplicar a cópia');
+      assert.equal(finalStores.workspace[0].activeProjectId, matchingCopies[0].id);
     } finally {
       await context.close();
     }

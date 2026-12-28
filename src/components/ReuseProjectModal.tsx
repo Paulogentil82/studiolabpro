@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   CopyPlus,
+  Info,
   Layers,
   Sparkles,
   X,
@@ -31,7 +32,6 @@ export const ReuseProjectModal: React.FC = () => {
     if (!reuseModalProjectId) return null;
     const base = projects.find((p) => p.id === reuseModalProjectId) || null;
     if (!base) return null;
-    // When reusing the currently open project, reflect live stories in memory for accurate page list
     if (base.id === activeProjectId) {
       return {
         ...base,
@@ -47,9 +47,11 @@ export const ReuseProjectModal: React.FC = () => {
   const [selectedStoryIds, setSelectedStoryIds] = useState<string[]>([]);
   const [prepMode, setPrepMode] = useState<ReusePrepMode>('keep');
   const [cleanFields, setCleanFields] = useState<CleanableFieldKey[]>([]);
+  const [excludedLayerIds, setExcludedLayerIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [retryCopyId, setRetryCopyId] = useState<string | undefined>(undefined);
+  const [copyAlreadySaved, setCopyAlreadySaved] = useState(false);
 
   useEffect(() => {
     if (!sourceProject) return;
@@ -58,9 +60,11 @@ export const ReuseProjectModal: React.FC = () => {
     setSelectedStoryIds(sourceProject.stories.map((s) => s.id));
     setPrepMode('keep');
     setCleanFields([]);
+    setExcludedLayerIds([]);
     setCreating(false);
     setErrorMsg(null);
     setRetryCopyId(undefined);
+    setCopyAlreadySaved(false);
   }, [sourceProject?.id]);
 
   const effectiveSelectedIds = useMemo(() => {
@@ -76,9 +80,22 @@ export const ReuseProjectModal: React.FC = () => {
     return inspectReusableProjectFields(sourceProject.stories, effectiveSelectedIds);
   }, [sourceProject, effectiveSelectedIds]);
 
+  const previewItems = useMemo(() => {
+    if (!inspection || prepMode !== 'clean-selected' || cleanFields.length === 0) return [];
+    const catSet = new Set(cleanFields);
+    return inspection.matchedItems.filter((item) => catSet.has(item.key));
+  }, [inspection, prepMode, cleanFields]);
+
+  const selectedCleanLayerIds = useMemo(() => {
+    const excluded = new Set(excludedLayerIds);
+    return previewItems.filter((item) => !excluded.has(item.layerId)).map((item) => item.layerId);
+  }, [previewItems, excludedLayerIds]);
+
   if (!reuseModalProjectId || !sourceProject || !inspection) return null;
 
-  const formatMeta = CANVAS_FORMATS.find((f) => f.id === (sourceProject.canvasFormat || 'story-9-16'));
+  const formatMeta = CANVAS_FORMATS.find(
+    (f) => f.id === (sourceProject.canvasFormat || 'story-9-16')
+  );
 
   const toggleStory = (storyId: string) => {
     setSelectedStoryIds((prev) =>
@@ -87,8 +104,23 @@ export const ReuseProjectModal: React.FC = () => {
   };
 
   const toggleCleanField = (key: CleanableFieldKey) => {
-    setCleanFields((prev) =>
-      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    setCleanFields((prev) => {
+      const removing = prev.includes(key);
+      if (removing) {
+        return prev.filter((k) => k !== key);
+      }
+      // When enabling a category, clear any previous exclusions for that category
+      const catLayerIds = new Set(
+        inspection.matchedItems.filter((m) => m.key === key).map((m) => m.layerId)
+      );
+      setExcludedLayerIds((ex) => ex.filter((id) => !catLayerIds.has(id)));
+      return [...prev, key];
+    });
+  };
+
+  const togglePreviewItem = (layerId: string) => {
+    setExcludedLayerIds((prev) =>
+      prev.includes(layerId) ? prev.filter((id) => id !== layerId) : [...prev, layerId]
     );
   };
 
@@ -107,18 +139,25 @@ export const ReuseProjectModal: React.FC = () => {
         selectedStoryIds: effectiveSelectedIds,
         prepMode,
         cleanFields: prepMode === 'clean-selected' ? cleanFields : [],
+        selectedCleanLayerIds: prepMode === 'clean-selected' ? selectedCleanLayerIds : undefined,
         openAfterCreate,
         existingCopyId: retryCopyId,
       });
 
       if (!res.ok) {
-        if (res.incompleteCopyId) {
-          setRetryCopyId(res.incompleteCopyId);
+        if (res.savedCopyId) {
+          setRetryCopyId(res.savedCopyId);
+          setCopyAlreadySaved(Boolean(res.copyPersisted));
+        } else if (res.copyPersisted === false) {
+          setRetryCopyId(undefined);
+          setCopyAlreadySaved(false);
         }
         setErrorMsg(res.error || 'Não foi possível concluir a cópia.');
         return;
       }
 
+      setRetryCopyId(undefined);
+      setCopyAlreadySaved(false);
       setReuseModalProjectId(null);
       if (openAfterCreate) {
         setProjectsModalOpen(false);
@@ -304,23 +343,23 @@ export const ReuseProjectModal: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                    Limpar campos identificados com segurança
+                    Limpar campos por nome da camada
                   </span>
                   {prepMode === 'clean-selected' && (
                     <Check className="w-4 h-4 text-[#A78BFA] shrink-0" />
                   )}
                 </div>
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Limpa somente campos estruturados que você escolher abaixo, sem apagar textos personalizados ou fotos.
+                  Sugere campos pelo nome da camada. Confira a prévia antes de confirmar e desmarque qualquer item que desejar manter.
                 </p>
               </button>
             </div>
 
             {prepMode === 'clean-selected' && (
-              <div className="p-3 rounded-xl bg-[#090D18]/90 border border-white/10 space-y-2">
+              <div className="p-3 rounded-xl bg-[#090D18]/90 border border-white/10 space-y-2.5">
                 {!hasAnyCleanable ? (
                   <p className="text-[11px] text-amber-200">
-                    Nenhum campo estruturado (período, nomes/valores de ranking ou observações) foi identificado com segurança nestas páginas. Todos os {inspection.preservedTextCount} textos e {inspection.photoCount} elementos de foto serão preservados para edição manual.
+                    Nenhuma camada com nome estruturado (período, nomes/valores de ranking ou observações) foi encontrada nestas páginas. Todos os {inspection.preservedTextCount} textos e {inspection.photoCount} elementos de foto serão preservados para edição manual.
                   </p>
                 ) : (
                   <>
@@ -364,14 +403,78 @@ export const ReuseProjectModal: React.FC = () => {
                         );
                       })}
                     </div>
+
+                    {previewItems.length > 0 && (
+                      <div
+                        data-testid="reuse-clean-preview"
+                        className="p-2.5 rounded-xl bg-[#0B1020]/90 border border-amber-400/30 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10.5px] font-bold uppercase tracking-wider text-amber-300">
+                            Prévia das substituições ({selectedCleanLayerIds.length}/{previewItems.length})
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            Desmarque para manter
+                          </span>
+                        </div>
+                        <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                          {previewItems.map((item) => {
+                            const willClean = !excludedLayerIds.includes(item.layerId);
+                            return (
+                              <label
+                                key={item.layerId}
+                                className={`flex items-start gap-2 p-1.5 rounded-lg border text-[11px] cursor-pointer transition ${
+                                  willClean
+                                    ? 'bg-amber-500/10 border-amber-400/30 text-slate-100'
+                                    : 'bg-slate-900/60 border-white/10 text-slate-400'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={willClean}
+                                  disabled={creating}
+                                  onChange={() => togglePreviewItem(item.layerId)}
+                                  data-testid={`reuse-preview-item-${item.layerId}`}
+                                  className="accent-amber-400 w-3.5 h-3.5 mt-0.5 shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-semibold truncate">
+                                    {item.storyName} • {item.layerName}
+                                  </div>
+                                  <div className="text-[10px] text-slate-400 truncate">
+                                    “{item.currentText}” →{' '}
+                                    <span className={willClean ? 'text-amber-300' : 'text-slate-300'}>
+                                      {willClean ? `“${item.replacementText}”` : 'Mantido'}
+                                    </span>
+                                  </div>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     <p className="text-[10.5px] text-slate-400">
-                      Preservados automaticamente: fotos/molduras ({inspection.photoCount}), posições do ranking, logo e {inspection.preservedTextCount} texto(s) personalizado(s) sem identificação automática segura.
+                      Identificação baseada no nome da camada (não é infalível). Fotos/molduras ({inspection.photoCount}), posições do ranking, logo e {inspection.preservedTextCount} texto(s) sem correspondência são preservados por padrão.
                     </p>
                   </>
                 )}
               </div>
             )}
           </div>
+
+          {copyAlreadySaved && (
+            <div
+              data-testid="reuse-copy-persisted-notice"
+              className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-[11px] text-amber-200 flex items-start gap-2"
+            >
+              <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                A cópia já foi salva na biblioteca local, mas não pôde ser aberta na área de trabalho. Ao tentar novamente, a mesma cópia será reaproveitada sem duplicar ou sobrescrever outros projetos.
+              </span>
+            </div>
+          )}
 
           {errorMsg && (
             <div

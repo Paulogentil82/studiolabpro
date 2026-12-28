@@ -44,7 +44,8 @@ import {
 } from '../storage/indexedDB';
 import { persistNewQuickProject } from '../storage/quickCreateProject';
 import {
-  buildReusedProjectRecord,
+  persistReusedProject,
+  type PersistReuseProjectResult,
   type ReuseProjectOptions,
 } from '../storage/projectReuse';
 import { shareImageFileSafely } from '../storage/exportManager';
@@ -234,13 +235,7 @@ interface StudioContextValue {
   reuseProject: (
     sourceProjectId: string,
     options: ReuseProjectOptions & { openAfterCreate?: boolean }
-  ) => Promise<{
-    ok: boolean;
-    project?: ProjectRecord;
-    error?: string;
-    stage?: 'flush-original' | 'save-copy' | 'save-workspace';
-    incompleteCopyId?: string;
-  }>;
+  ) => Promise<PersistReuseProjectResult>;
   renameProject: (projectId: string, name: string) => Promise<void>;
   deleteProject: (projectId: string) => Promise<void>;
   magicCutoutLayerId: string | null;
@@ -3849,13 +3844,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (
       sourceProjectId: string,
       options: ReuseProjectOptions & { openAfterCreate?: boolean }
-    ): Promise<{
-      ok: boolean;
-      project?: ProjectRecord;
-      error?: string;
-      stage?: 'flush-original' | 'save-copy' | 'save-workspace';
-      incompleteCopyId?: string;
-    }> => {
+    ): Promise<PersistReuseProjectResult> => {
       if (reuseInFlightRef.current) {
         return { ok: false, error: 'Já existe uma cópia sendo criada. Aguarde.' };
       }
@@ -3864,70 +3853,47 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setSaveStatus('saving');
         setSaveErrorMessage(null);
 
-        // 1. Flush active project edits first so nothing pending is lost
-        const flushRes = await flushActiveProjectSnapshot();
-        if (!flushRes.ok) {
-          const msg = flushRes.error || 'Falha ao salvar alterações do projeto atual.';
-          setSaveStatus('error');
-          setSaveErrorMessage(msg);
-          showToast(`Cópia cancelada: ${msg} Suas alterações permanecem abertas.`);
-          return { ok: false, stage: 'flush-original', error: msg };
-        }
-
-        const source = flushRes.updatedProjects.find((p) => p.id === sourceProjectId);
-        if (!source) {
-          setSaveStatus('saved');
-          return { ok: false, error: 'Projeto de origem não encontrado.' };
-        }
-
-        // 2. Build independent copy with fresh IDs and optional safe field cleanup
-        const copy = buildReusedProjectRecord(source, options);
-        const saveRes = await saveProjectDB(copy);
-        if (!saveRes.ok) {
-          const msg = saveRes.error || 'Falha ao gravar a cópia no armazenamento local.';
-          reportStorageError(msg);
-          return { ok: false, stage: 'save-copy', error: msg };
-        }
-
-        const exists = flushRes.updatedProjects.some((p) => p.id === copy.id);
-        const next = exists
-          ? flushRes.updatedProjects.map((p) => (p.id === copy.id ? copy : p))
-          : [copy, ...flushRes.updatedProjects];
-        stateRef.current.projects = next;
-        setProjects(next);
-
-        if (options.openAfterCreate !== false) {
-          activateProjectRecord(copy);
-          const wsRes = await saveWorkspaceDB({
-            key: 'main',
-            activeProjectId: copy.id,
-            canvasFormat: copy.canvasFormat || 'story-9-16',
-            audio: copy.audio ? clone(copy.audio) : null,
-            captionData: { ...DEFAULT_CAPTION, ...(copy.captionData || {}) },
-            stories: clone(copy.stories),
-            currentStoryId: copy.currentStoryId || copy.stories[0]?.id,
-            brand: { ...DEFAULT_BRAND, ...(copy.brand || {}) },
-            updatedAt: Date.now(),
-          });
-          if (!wsRes.ok) {
-            const msg = wsRes.error || 'A cópia foi salva, mas houve falha ao atualizar o workspace.';
-            reportStorageError(msg);
-            return {
-              ok: false,
-              stage: 'save-workspace',
-              project: copy,
-              incompleteCopyId: copy.id,
-              error: msg,
-            };
+        const res = await persistReusedProject(
+          sourceProjectId,
+          {
+            ...options,
+            defaultCaption: DEFAULT_CAPTION,
+            defaultBrand: DEFAULT_BRAND,
+          },
+          {
+            flushPrevious: flushActiveProjectSnapshot,
+            saveProject: saveProjectDB,
+            saveWorkspace: saveWorkspaceDB,
+            deleteProject: deleteProjectDB,
           }
-          showToast(`Cópia "${copy.name}" aberta no editor!`);
-        } else {
-          showToast(`Cópia "${copy.name}" salva na biblioteca!`);
+        );
+
+        if (res.updatedProjects) {
+          stateRef.current.projects = res.updatedProjects;
+          setProjects(res.updatedProjects);
+        }
+
+        if (!res.ok) {
+          const msg = res.error || 'Não foi possível concluir a cópia.';
+          reportStorageError(msg);
+          if (res.stage === 'flush-original') {
+            showToast(`Cópia cancelada: ${msg} Suas alterações permanecem abertas.`);
+          } else {
+            showToast(msg);
+          }
+          return res;
+        }
+
+        if (res.project && options.openAfterCreate !== false) {
+          activateProjectRecord(res.project);
+          showToast(`Cópia "${res.project.name}" aberta no editor!`);
+        } else if (res.project) {
+          showToast(`Cópia "${res.project.name}" salva na biblioteca!`);
         }
 
         setSaveStatus('saved');
         setSaveErrorMessage(null);
-        return { ok: true, project: copy };
+        return res;
       } finally {
         reuseInFlightRef.current = false;
       }

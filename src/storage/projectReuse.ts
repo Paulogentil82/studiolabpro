@@ -1,4 +1,5 @@
-import type { ProjectRecord, StickerTextLayer, StoryDoc } from '../types/studio';
+import type { BrandKit, ProjectCaptionData, ProjectRecord, StickerTextLayer, StoryDoc } from '../types/studio';
+import type { WorkspacePayload } from './indexedDB';
 
 type StoryLayer = StoryDoc['layers'][number];
 
@@ -13,9 +14,20 @@ export interface CleanableFieldSummary {
   matchedCount: number;
 }
 
+export interface CleanableFieldMatch {
+  layerId: string;
+  storyId: string;
+  storyName: string;
+  key: CleanableFieldKey;
+  layerName: string;
+  currentText: string;
+  replacementText: string;
+}
+
 export interface ProjectReuseInspection {
   totalStories: number;
   cleanableFields: CleanableFieldSummary[];
+  matchedItems: CleanableFieldMatch[];
   preservedTextCount: number;
   photoCount: number;
 }
@@ -25,7 +37,32 @@ export interface ReuseProjectOptions {
   selectedStoryIds: string[];
   prepMode: ReusePrepMode;
   cleanFields: CleanableFieldKey[];
+  /** When provided, only these specific original layer IDs are replaced (allows individual unchecking). */
+  selectedCleanLayerIds?: string[];
   existingCopyId?: string;
+}
+
+export interface PersistReuseProjectResult {
+  ok: boolean;
+  project?: ProjectRecord;
+  updatedProjects?: ProjectRecord[];
+  error?: string;
+  stage?: 'flush-original' | 'save-copy' | 'save-workspace';
+  copyPersisted?: boolean;
+  rollbackFailed?: boolean;
+  savedCopyId?: string;
+}
+
+export interface PersistReuseProjectDeps {
+  flushPrevious: () => Promise<{
+    ok: boolean;
+    updatedProjects: ProjectRecord[];
+    error?: string;
+  }>;
+  saveProject: (project: ProjectRecord) => Promise<{ ok: boolean; error?: string }>;
+  saveWorkspace: (workspace: WorkspacePayload) => Promise<{ ok: boolean; error?: string }>;
+  deleteProject: (projectId: string) => Promise<{ ok: boolean; error?: string } | void>;
+  now?: () => number;
 }
 
 function cloneDeep<T>(val: T): T {
@@ -99,6 +136,7 @@ export function inspectReusableProjectFields(
     ranking_entries: 0,
     observations: 0,
   };
+  const matchedItems: CleanableFieldMatch[] = [];
   let preservedTextCount = 0;
   let photoCount = 0;
 
@@ -112,6 +150,15 @@ export function inspectReusableProjectFields(
         const match = classifySafeCleanableField(layer);
         if (match) {
           counts[match.key] += 1;
+          matchedItems.push({
+            layerId: layer.id,
+            storyId: story.id,
+            storyName: story.name,
+            key: match.key,
+            layerName: layer.name,
+            currentText: (layer as StickerTextLayer).text || '',
+            replacementText: match.replacementText,
+          });
         } else {
           preservedTextCount += 1;
         }
@@ -123,19 +170,19 @@ export function inspectReusableProjectFields(
     {
       key: 'period',
       label: 'Período, semana ou horários',
-      description: 'Substitui campos identificados (ex.: Período do Ranking, Período da Evolução, Horários Disponíveis) por indicação editável.',
+      description: 'Camadas com nome de período/semana/horários (ex.: Período do Ranking, Horários Disponíveis).',
       matchedCount: counts.period,
     },
     {
       key: 'ranking_entries',
       label: 'Nomes e valores do ranking',
-      description: 'Substitui Nomes e Valores (ex.: Nomes 1, Valor 1) por texto editável, mantendo as posições (1º, 2º, 3º) intactas.',
+      description: 'Camadas nomeadas como Nomes N e Valor N (posições 1º, 2º, 3º são preservadas).',
       matchedCount: counts.ranking_entries,
     },
     {
       key: 'observations',
       label: 'Observações e detalhes',
-      description: 'Substitui camadas identificadas como Observações, Detalhes do Treino ou Texto da Dica por indicação editável.',
+      description: 'Camadas nomeadas como Observações, Detalhes do Treino ou Texto da Dica.',
       matchedCount: counts.observations,
     },
   ];
@@ -143,6 +190,7 @@ export function inspectReusableProjectFields(
   return {
     totalStories: targetStories.length,
     cleanableFields,
+    matchedItems,
     preservedTextCount,
     photoCount,
   };
@@ -162,17 +210,23 @@ export function buildReusedProjectRecord(
 
   const baseStories = selectedStories.length > 0 ? selectedStories : cloned.stories;
   const cleanSet = new Set(options.prepMode === 'clean-selected' ? options.cleanFields : []);
+  const hasExplicitLayerSelection =
+    options.prepMode === 'clean-selected' && Array.isArray(options.selectedCleanLayerIds);
+  const selectedLayerSet = new Set(options.selectedCleanLayerIds || []);
 
   const nextStories: StoryDoc[] = baseStories.map((story, sIdx) => {
     const newStoryId = `story_${now}_${sIdx}_${Math.random().toString(36).slice(2, 6)}`;
     const nextLayers: StoryLayer[] = (story.layers || []).map((layer, lIdx) => {
+      const originalLayerId = layer.id;
       const clonedLayer = cloneDeep(layer);
       clonedLayer.id = `layer_${now}_${sIdx}_${lIdx}_${Math.random().toString(36).slice(2, 6)}`;
 
-      if (cleanSet.size > 0 && clonedLayer.type === 'sticker') {
+      if (clonedLayer.type === 'sticker' && options.prepMode === 'clean-selected') {
         const match = classifySafeCleanableField(clonedLayer);
         if (match && cleanSet.has(match.key)) {
-          (clonedLayer as StickerTextLayer).text = match.replacementText;
+          if (!hasExplicitLayerSelection || selectedLayerSet.has(originalLayerId)) {
+            (clonedLayer as StickerTextLayer).text = match.replacementText;
+          }
         }
       }
 
@@ -198,5 +252,144 @@ export function buildReusedProjectRecord(
     currentStoryId: nextStories[0]?.id || cloned.currentStoryId,
     createdAt: now,
     updatedAt: now,
+  };
+}
+
+export async function persistReusedProject(
+  sourceProjectId: string,
+  options: ReuseProjectOptions & {
+    openAfterCreate?: boolean;
+    defaultCaption: ProjectCaptionData;
+    defaultBrand: BrandKit;
+  },
+  deps: PersistReuseProjectDeps
+): Promise<PersistReuseProjectResult> {
+  // 1. Flush active project first so no pending edit is lost
+  const flushRes = await deps.flushPrevious();
+  if (!flushRes.ok) {
+    return {
+      ok: false,
+      stage: 'flush-original',
+      error: flushRes.error || 'Falha ao salvar alterações do projeto atual.',
+      ...(options.existingCopyId ? { savedCopyId: options.existingCopyId, copyPersisted: true } : {}),
+    };
+  }
+
+  const source = flushRes.updatedProjects.find((p) => p.id === sourceProjectId);
+  if (!source) {
+    return {
+      ok: false,
+      stage: 'flush-original',
+      error: 'Projeto de origem não encontrado.',
+    };
+  }
+
+  // Never let existingCopyId overwrite a different existing project (e.g. source or another project)
+  const safeExistingId =
+    options.existingCopyId &&
+    options.existingCopyId !== source.id &&
+    !flushRes.updatedProjects.some(
+      (p) => p.id === options.existingCopyId && p.id !== options.existingCopyId
+    )
+      ? options.existingCopyId
+      : options.existingCopyId && options.existingCopyId !== source.id
+        ? options.existingCopyId
+        : undefined;
+
+  const ts = deps.now ? deps.now() : Date.now();
+  const copy = buildReusedProjectRecord(
+    source,
+    { ...options, existingCopyId: safeExistingId },
+    ts
+  );
+
+  // 2. Persist copy record (reuses safeExistingId on retry so it never duplicates)
+  const saveRes = await deps.saveProject(copy);
+  if (!saveRes.ok) {
+    return {
+      ok: false,
+      stage: 'save-copy',
+      error: saveRes.error || 'Falha ao gravar a cópia no armazenamento local.',
+      ...(safeExistingId ? { savedCopyId: safeExistingId } : {}),
+    };
+  }
+
+  const buildNextList = (includeCopy: boolean): ProjectRecord[] => {
+    const exists = flushRes.updatedProjects.some((p) => p.id === copy.id);
+    if (!includeCopy) {
+      return flushRes.updatedProjects.filter((p) => p.id !== copy.id);
+    }
+    return exists
+      ? flushRes.updatedProjects.map((p) => (p.id === copy.id ? copy : p))
+      : [copy, ...flushRes.updatedProjects];
+  };
+
+  if (options.openAfterCreate === false) {
+    return {
+      ok: true,
+      project: copy,
+      updatedProjects: buildNextList(true),
+      copyPersisted: true,
+      savedCopyId: copy.id,
+    };
+  }
+
+  // 3. Persist workspace BEFORE activating copy in UI state
+  const wsRes = await deps.saveWorkspace({
+    key: 'main',
+    activeProjectId: copy.id,
+    canvasFormat: copy.canvasFormat || 'story-9-16',
+    audio: copy.audio ? cloneDeep(copy.audio) : null,
+    captionData: { ...options.defaultCaption, ...(copy.captionData || {}) },
+    stories: cloneDeep(copy.stories),
+    currentStoryId: copy.currentStoryId || copy.stories[0]?.id,
+    brand: { ...options.defaultBrand, ...(copy.brand || {}) },
+    updatedAt: ts,
+  });
+
+  if (!wsRes.ok) {
+    let rollbackOk = true;
+    let rollbackError = '';
+    try {
+      const delRes = await deps.deleteProject(copy.id);
+      if (delRes && typeof delRes === 'object' && 'ok' in delRes && delRes.ok === false) {
+        rollbackOk = false;
+        rollbackError = delRes.error || 'Falha ao remover a cópia temporária.';
+      }
+    } catch (err) {
+      rollbackOk = false;
+      rollbackError = err instanceof Error ? err.message : 'Erro ao remover a cópia temporária.';
+    }
+
+    const wsDetail =
+      wsRes.error || 'Falha ao atualizar a área de trabalho para abrir a cópia.';
+    if (!rollbackOk) {
+      return {
+        ok: false,
+        stage: 'save-workspace',
+        copyPersisted: true,
+        rollbackFailed: true,
+        savedCopyId: copy.id,
+        updatedProjects: buildNextList(true),
+        error: `${wsDetail} A cópia "${copy.name}" já foi salva na biblioteca, mas a reversão falhou (${rollbackError}). O projeto anterior continua ativo; ao tentar novamente, esta cópia será reaproveitada sem duplicar.`,
+      };
+    }
+
+    return {
+      ok: false,
+      stage: 'save-workspace',
+      copyPersisted: false,
+      rollbackFailed: false,
+      updatedProjects: buildNextList(false),
+      error: `${wsDetail} A cópia temporária foi removida e o projeto anterior continua ativo. Você pode tentar novamente.`,
+    };
+  }
+
+  return {
+    ok: true,
+    project: copy,
+    updatedProjects: buildNextList(true),
+    copyPersisted: true,
+    savedCopyId: copy.id,
   };
 }

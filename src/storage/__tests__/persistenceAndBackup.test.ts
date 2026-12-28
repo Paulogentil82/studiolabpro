@@ -32,6 +32,7 @@ import {
 import {
   buildReusedProjectRecord,
   inspectReusableProjectFields,
+  persistReusedProject,
 } from '../projectReuse';
 import {
   applyFramingDragDelta,
@@ -4100,6 +4101,195 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     const validation = validateBackupJson(JSON.stringify(payload), { expectedKind: 'full-backup' });
     assert.equal(validation.valid, true);
     assert.equal(validation.normalized?.projects.length, 2);
+  });
+
+  it('P14.3 — persistReusedProject: falhas em flush/saveCopy/saveWorkspace (+ reversão), retry sem duplicar ou sobrescrever e desmarcação individual de camada personalizada', async () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#10B981', '#F59E0B', '#FFFFFF', '#0F172A'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+    const rankingStories = buildQuickCreateStories(
+      {
+        layoutId: 'ranking-semanal',
+        rankingFormat: 'story-9-16',
+        rankingStyle: 'podio',
+        headline: 'Ranking de Frequência',
+        subtext: '10 a 16 de Março',
+        rankingNotes: 'Texto personalizado em camada Observações',
+        accentColor: '#845EF7',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+        rankingRows: [{ position: '1º', names: 'Aluno Exemplo', value: '6 treinos' }],
+      },
+      brand
+    ).stories;
+
+    const srcProj: ProjectRecord = {
+      id: 'proj_src_p143',
+      name: 'Origem PH',
+      canvasFormat: 'story-9-16',
+      brand,
+      stories: rankingStories,
+      currentStoryId: rankingStories[0].id,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const defaultCaption = {
+      caption: '',
+      hashtags: '',
+    };
+
+    // A) Prévia e desmarcação individual: camada com nome "Observações" mas conteúdo personalizado é desmarcada
+    const inspection = inspectReusableProjectFields(srcProj.stories);
+    const obsMatch = inspection.matchedItems.find((m) => m.key === 'observations');
+    const periodMatch = inspection.matchedItems.find((m) => m.key === 'period');
+    assert.ok(obsMatch && periodMatch);
+
+    const selectiveClean = buildReusedProjectRecord(srcProj, {
+      name: 'Cópia Seletiva',
+      selectedStoryIds: [rankingStories[0].id],
+      prepMode: 'clean-selected',
+      cleanFields: ['period', 'observations'],
+      selectedCleanLayerIds: [periodMatch.layerId], // desmarcou obsMatch individualmente!
+    });
+    const getTxt = (s: StoryDoc, name: string) =>
+      (s.layers.find((l) => l.name === name) as { text?: string } | undefined)?.text;
+    assert.equal(getTxt(selectiveClean.stories[0], 'Período do Ranking'), 'Informe o período');
+    assert.equal(
+      getTxt(selectiveClean.stories[0], 'Observações'),
+      'Texto personalizado em camada Observações'
+    );
+    assert.equal(getTxt(srcProj.stories[0], 'Período do Ranking'), '10 a 16 de Março');
+
+    // B) Falha ao salvar projeto atual (flushPrevious) -> aborta antes de salvar cópia ou workspace
+    let savedCopyCalled = false;
+    let savedWsCalled = false;
+    const failFlush = await persistReusedProject(
+      srcProj.id,
+      {
+        name: 'Cópia Abortada',
+        selectedStoryIds: [rankingStories[0].id],
+        prepMode: 'keep',
+        cleanFields: [],
+        defaultCaption,
+        defaultBrand: brand,
+      },
+      {
+        flushPrevious: async () => ({ ok: false, updatedProjects: [srcProj], error: 'Disco cheio ao salvar atual' }),
+        saveProject: async () => { savedCopyCalled = true; return { ok: true }; },
+        saveWorkspace: async () => { savedWsCalled = true; return { ok: true }; },
+        deleteProject: async () => ({ ok: true }),
+      }
+    );
+    assert.equal(failFlush.ok, false);
+    assert.equal(failFlush.stage, 'flush-original');
+    assert.equal(savedCopyCalled, false);
+    assert.equal(savedWsCalled, false);
+
+    // C) Falha ao salvar a cópia (saveProject) -> não chama saveWorkspace
+    const failCopy = await persistReusedProject(
+      srcProj.id,
+      {
+        name: 'Cópia Falha Gravação',
+        selectedStoryIds: [rankingStories[0].id],
+        prepMode: 'keep',
+        cleanFields: [],
+        defaultCaption,
+        defaultBrand: brand,
+      },
+      {
+        flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj] }),
+        saveProject: async () => ({ ok: false, error: 'Erro ao gravar cópia' }),
+        saveWorkspace: async () => { savedWsCalled = true; return { ok: true }; },
+        deleteProject: async () => ({ ok: true }),
+      }
+    );
+    assert.equal(failCopy.ok, false);
+    assert.equal(failCopy.stage, 'save-copy');
+    assert.equal(savedWsCalled, false);
+
+    // D) Falha ao salvar workspace + reversão bem-sucedida
+    let deletedId = '';
+    const failWsRollbackOk = await persistReusedProject(
+      srcProj.id,
+      {
+        name: 'Cópia Rollback OK',
+        selectedStoryIds: [rankingStories[0].id],
+        prepMode: 'keep',
+        cleanFields: [],
+        defaultCaption,
+        defaultBrand: brand,
+      },
+      {
+        flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj] }),
+        saveProject: async () => ({ ok: true }),
+        saveWorkspace: async () => ({ ok: false, error: 'Falha no workspace' }),
+        deleteProject: async (id) => { deletedId = id; return { ok: true }; },
+      }
+    );
+    assert.equal(failWsRollbackOk.ok, false);
+    assert.equal(failWsRollbackOk.stage, 'save-workspace');
+    assert.equal(failWsRollbackOk.copyPersisted, false);
+    assert.equal(failWsRollbackOk.rollbackFailed, false);
+    assert.ok(deletedId.startsWith('proj_'));
+    assert.equal(failWsRollbackOk.updatedProjects?.length, 1);
+
+    // E) Falha dupla (saveWorkspace falha e deleteProject falha) + Retry reaproveitando savedCopyId sem duplicar nem sobrescrever origem
+    const storedProjects = new Map<string, ProjectRecord>([[srcProj.id, srcProj]]);
+    const failWsDouble = await persistReusedProject(
+      srcProj.id,
+      {
+        name: 'Cópia Falha Dupla',
+        selectedStoryIds: [rankingStories[0].id],
+        prepMode: 'keep',
+        cleanFields: [],
+        defaultCaption,
+        defaultBrand: brand,
+      },
+      {
+        flushPrevious: async () => ({ ok: true, updatedProjects: Array.from(storedProjects.values()) }),
+        saveProject: async (p) => { storedProjects.set(p.id, p); return { ok: true }; },
+        saveWorkspace: async () => ({ ok: false, error: 'Falha no workspace' }),
+        deleteProject: async () => ({ ok: false, error: 'Erro ao reverter' }),
+      }
+    );
+    assert.equal(failWsDouble.ok, false);
+    assert.equal(failWsDouble.stage, 'save-workspace');
+    assert.equal(failWsDouble.copyPersisted, true);
+    assert.equal(failWsDouble.rollbackFailed, true);
+    assert.ok(failWsDouble.savedCopyId);
+    assert.match(failWsDouble.error || '', /já foi salva/);
+    assert.match(failWsDouble.error || '', /reversão falhou/);
+    assert.equal(storedProjects.size, 2);
+
+    // Retry com savedCopyId -> reaproveita o mesmo ID sem duplicar e sem sobrescrever srcProj
+    const retryOk = await persistReusedProject(
+      srcProj.id,
+      {
+        name: 'Cópia Falha Dupla',
+        selectedStoryIds: [rankingStories[0].id],
+        prepMode: 'keep',
+        cleanFields: [],
+        existingCopyId: failWsDouble.savedCopyId,
+        defaultCaption,
+        defaultBrand: brand,
+      },
+      {
+        flushPrevious: async () => ({ ok: true, updatedProjects: Array.from(storedProjects.values()) }),
+        saveProject: async (p) => { storedProjects.set(p.id, p); return { ok: true }; },
+        saveWorkspace: async () => ({ ok: true }),
+        deleteProject: async () => ({ ok: true }),
+      }
+    );
+    assert.equal(retryOk.ok, true);
+    assert.equal(retryOk.project?.id, failWsDouble.savedCopyId);
+    assert.equal(storedProjects.size, 2, 'Retry não deve duplicar projetos');
+    assert.equal(storedProjects.get(srcProj.id)?.name, 'Origem PH', 'Projeto de origem não deve ser sobrescrito');
   });
 });
 
