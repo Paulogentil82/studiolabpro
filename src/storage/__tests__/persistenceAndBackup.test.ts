@@ -3166,6 +3166,234 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       assert.equal((posLayers.find((l) => l.name === 'Posição 6') as any)?.text, '1°');
     }
   });
+
+  it('P12.1 — Criador de Comparativos de Evolução: 4 composições em 9:16 e 4:5, enquadramento/filtro independentes, omissão de vazios e zero dados inventados', () => {
+    const brandWithLogo = makeBrand('logo_ph_evolucao');
+    const brandNoLogo = makeBrand(undefined);
+    const compositions = ['divisoria', 'lado-a-lado', 'empilhado', 'capa-carrossel'] as const;
+    const formats = ['story-9-16', 'feed-4-5'] as const;
+
+    for (const fmt of formats) {
+      const specH = fmt === 'feed-4-5' ? 1350 : 1920;
+      for (const comp of compositions) {
+        const bundle = buildQuickCreateStories(
+          {
+            layoutId: 'antes-depois',
+            photoAssetId: 'img_antes_real',
+            afterPhotoAssetId: 'img_depois_real',
+            beforeAfterComposition: comp,
+            beforeAfterFormat: fmt,
+            beforeLabel: 'INÍCIO',
+            afterLabel: 'ATUAL',
+            beforeAfterPeriod: 'Ciclo informado',
+            beforeAfterSplitPercent: 38,
+            beforeAfterOrientation: 'horizontal',
+            beforeFraming: {
+              fitMode: 'contain',
+              letterboxMode: 'solid',
+              letterboxColor: '#111827',
+              cropZoom: 1.4,
+              cropX: -18,
+              cropY: 12,
+              filterPreset: 'gym-natural',
+              filterIntensity: 65,
+            },
+            afterFraming: {
+              fitMode: 'cover',
+              cropZoom: 1.15,
+              cropX: 10,
+              cropY: -8,
+              filterPreset: 'original',
+              filterIntensity: 80,
+            },
+            headline: 'EVOLUÇÃO',
+            subtext: 'Registro manual de acompanhamento.',
+            accentColor: '#14B8A6',
+            textColor: '#FFFFFF',
+            fontFamily: 'Plus Jakarta Sans',
+            textStyle: 'clean',
+            includeBrandLogo: true,
+          },
+          brandWithLogo
+        );
+
+        assert.equal(bundle.format, fmt);
+        assert.equal(bundle.stories.length, 1);
+        const story = bundle.stories[0];
+
+        // Logo do Kit de Marca presente
+        assert.ok(story.layers.some((l) => l.type === 'image' && l.assetId === 'logo_ph_evolucao'));
+
+        // Todas as camadas cabem dentro do formato escolhido
+        for (const layer of story.layers) {
+          assert.ok(layer.y + layer.h / 2 <= specH + 5, `Camada ${layer.name} ultrapassou altura de ${fmt}`);
+        }
+
+        if (comp === 'divisoria') {
+          const ba = story.layers.find((l) => l.type === 'before-after');
+          assert.ok(ba && ba.type === 'before-after');
+          assert.equal(ba.splitPercent, 38);
+          assert.equal(ba.orientation, 'horizontal');
+          assert.equal(ba.beforeFitMode, 'contain');
+          assert.equal(ba.afterFitMode, 'cover');
+          assert.equal(ba.beforeGrading?.filterPreset, 'gym-natural');
+          assert.equal(ba.afterGrading, undefined, 'Foto Depois sem filtro não deve receber grading');
+        } else {
+          const imgAntes = story.layers.find((l) => l.type === 'image' && l.name === 'Foto Antes');
+          const imgDepois = story.layers.find((l) => l.type === 'image' && l.name === 'Foto Depois');
+          assert.ok(imgAntes && imgAntes.type === 'image');
+          assert.ok(imgDepois && imgDepois.type === 'image');
+          assert.equal(imgAntes.fitMode, 'contain');
+          assert.equal(imgAntes.cropZoom, 1.4);
+          assert.equal(imgAntes.grading?.filterPreset, 'gym-natural');
+          assert.equal(imgDepois.fitMode, 'cover');
+          assert.equal(imgDepois.cropZoom, 1.15);
+          assert.equal(imgDepois.grading, undefined);
+        }
+      }
+    }
+
+    // Campos opcionais vazios devem ser omitidos e sem logo/placeholder quando desativados
+    const emptyBundle = buildQuickCreateStories(
+      {
+        layoutId: 'antes-depois',
+        photoAssetId: 'img_a',
+        afterPhotoAssetId: '',
+        beforeAfterComposition: 'lado-a-lado',
+        beforeAfterFormat: 'story-9-16',
+        beforeLabel: '',
+        afterLabel: '',
+        beforeAfterPeriod: '',
+        headline: '',
+        subtext: '',
+        accentColor: '#14B8A6',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+        includeBrandLogoPlaceholder: false,
+      },
+      brandNoLogo
+    );
+    const emptyLayers = emptyBundle.stories[0].layers;
+    assert.equal(emptyLayers.some((l) => l.name === 'Título Antes & Depois'), false);
+    assert.equal(emptyLayers.some((l) => l.name === 'Período da Evolução'), false);
+    assert.equal(emptyLayers.some((l) => l.name === 'Card Observação'), false);
+    assert.equal(emptyLayers.some((l) => l.name === 'Observação do Período'), false);
+    assert.equal(emptyLayers.some((l) => l.name.startsWith('Rótulo ')), false);
+    assert.equal(emptyLayers.some((l) => l.name === 'Texto Espaço do Logo'), false);
+    // Foto Depois ausente gera aviso claro na arte sem inventar foto externa
+    assert.ok(
+      emptyLayers.some((l) => l.type === 'sticker' && l.text.includes('SELECIONE FOTO DEPOIS'))
+    );
+  });
+
+  it('P12.2 — Comparativo Antes & Depois com beforeGrading/afterGrading e legado sem grading preservam integridade no backup e restauração', () => {
+    const assetA = {
+      id: 'ba_asset_a',
+      name: 'antes.png',
+      dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      width: 100,
+      height: 100,
+      createdAt: Date.now(),
+    };
+    const assetB = {
+      id: 'ba_asset_b',
+      name: 'depois.png',
+      dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      width: 100,
+      height: 100,
+      createdAt: Date.now(),
+    };
+
+    const modernStory = buildQuickCreateStory(
+      {
+        layoutId: 'antes-depois',
+        photoAssetId: assetA.id,
+        afterPhotoAssetId: assetB.id,
+        beforeAfterComposition: 'divisoria',
+        beforeFraming: { fitMode: 'contain', filterPreset: 'gym-pele', filterIntensity: 70 },
+        afterFraming: { fitMode: 'cover', filterPreset: 'original' },
+        headline: 'COMPARATIVO',
+        subtext: 'Observação salva',
+        accentColor: '#14B8A6',
+        textColor: '#FFFFFF',
+        fontFamily: 'Plus Jakarta Sans',
+        textStyle: 'clean',
+        includeBrandLogo: false,
+      },
+      makeBrand(undefined)
+    );
+    const legacyStory = createDefaultStory('Legado BA');
+    legacyStory.layers = [
+      {
+        id: 'ba_legacy_1',
+        type: 'before-after',
+        name: 'Comparativo Legado',
+        beforeAssetId: assetA.id,
+        afterAssetId: assetB.id,
+        splitPercent: 50,
+        orientation: 'vertical',
+        beforeLabel: 'ANTES',
+        afterLabel: 'DEPOIS',
+        radius: 28,
+        dividerColor: '#14B8A6',
+        x: 540,
+        y: 960,
+        w: 900,
+        h: 900,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'soft',
+        shadowBlur: 18,
+        visible: true,
+        locked: false,
+      },
+    ];
+
+    const project = {
+      id: 'proj_evolucao_1',
+      name: 'Projeto Evolução',
+      stories: [modernStory, legacyStory],
+      currentStoryId: modernStory.id,
+      canvasFormat: 'story-9-16' as const,
+      audio: null,
+      captionData: { headline: '', description: '', hashtags: '' },
+      brand: makeBrand(undefined),
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+
+    const payload = buildSingleProjectExportPayload(project, {
+      [assetA.id]: assetA.dataUrl,
+      [assetB.id]: assetB.dataUrl,
+    });
+    const validated = validateBackupJson(JSON.stringify(payload), { expectedKind: 'single-project' });
+    assert.equal(validated.valid, true, validated.errors.join('; '));
+    assert.ok(validated.normalized);
+
+    const plan = planMergedRestore(validated.normalized, {
+      projects: [],
+      stickers: [],
+      templates: [],
+      knownAssets: new Map(),
+    });
+    assert.equal(plan.restoredProjects.length, 1);
+
+    const restored = plan.restoredProjects[0];
+    const restoredBa = restored.stories[0].layers.find((l) => l.type === 'before-after');
+    assert.ok(restoredBa && restoredBa.type === 'before-after');
+    assert.equal(restoredBa.beforeGrading?.filterPreset, 'gym-pele');
+    assert.equal(restoredBa.beforeGrading?.filterIntensity, 70);
+    assert.equal(restoredBa.afterGrading, undefined);
+
+    const restoredLegacyBa = restored.stories[1].layers.find((l) => l.type === 'before-after');
+    assert.ok(restoredLegacyBa && restoredLegacyBa.type === 'before-after');
+    assert.equal(restoredLegacyBa.beforeGrading, undefined);
+    assert.equal(restoredLegacyBa.afterGrading, undefined);
+  });
 });
 
 

@@ -1289,6 +1289,7 @@ function drawBeforeAfterLayer(
     fitModeRaw: BeforeAfterLayer['beforeFitMode'],
     letterboxModeRaw: BeforeAfterLayer['beforeLetterboxMode'],
     letterboxColorRaw: BeforeAfterLayer['beforeLetterboxColor'],
+    photoGrading: BeforeAfterLayer['beforeGrading'],
     fallbackBg: string,
     fallbackText: string
   ) => {
@@ -1314,7 +1315,17 @@ function drawBeforeAfterLayer(
           ctx.fillRect(-w / 2, -h / 2, w, h);
         }
       }
-      drawFilteredImageIntoRect(ctx, img, rect.drawX, rect.drawY, rect.drawW, rect.drawH, story, bypassFilters);
+      drawFilteredImageIntoRect(
+        ctx,
+        img,
+        rect.drawX,
+        rect.drawY,
+        rect.drawW,
+        rect.drawH,
+        story,
+        bypassFilters,
+        photoGrading
+      );
     } else {
       ctx.fillStyle = fallbackBg;
       ctx.fillRect(-w / 2, -h / 2, w, h);
@@ -1339,6 +1350,7 @@ function drawBeforeAfterLayer(
     layer.afterFitMode,
     layer.afterLetterboxMode,
     layer.afterLetterboxColor,
+    layer.afterGrading,
     '#1E293B',
     'FOTO DEPOIS'
   );
@@ -1362,6 +1374,7 @@ function drawBeforeAfterLayer(
     layer.beforeFitMode,
     layer.beforeLetterboxMode,
     layer.beforeLetterboxColor,
+    layer.beforeGrading,
     '#0F172A',
     'FOTO ANTES'
   );

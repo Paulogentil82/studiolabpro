@@ -304,6 +304,8 @@ export interface BeforeAfterLayer extends BaseLayer {
   afterCropZoom?: number; // 1.0 to 3.0
   afterCropX?: number; // -1 to 1
   afterCropY?: number; // -1 to 1
+  beforeGrading?: PhotoGradingConfig;
+  afterGrading?: PhotoGradingConfig;
 }
 
 export interface GridCell {

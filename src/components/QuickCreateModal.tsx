@@ -20,6 +20,8 @@ import {
   QUICK_CREATE_FONTS,
   QUICK_CREATE_LAYOUTS,
   QUICK_RANKING_CATEGORIES,
+  QuickCreateBeforeAfterComposition,
+  QuickCreateBeforeAfterPhotoConfig,
   QuickCreateConfig,
   QuickCreateLayoutId,
   QuickCreateRankingCategory,
@@ -28,7 +30,7 @@ import {
   QuickCreateRankingVisualStyle,
   QuickCreateTextStyle,
 } from '../canvasEngine/quickCreate';
-import { renderStoryCanvas } from '../canvasEngine/renderer';
+import { FILTER_PRESETS, renderStoryCanvas } from '../canvasEngine/renderer';
 import { adaptStoryToFormat } from '../canvasEngine/magicResize';
 import { storyHasContent } from '../canvasEngine/templates';
 import { getCanvasFormatSpec } from '../types/studio';
@@ -68,6 +70,33 @@ export const QuickCreateModal: React.FC = () => {
   const [photoFitMode, setPhotoFitMode] = useState<'cover' | 'contain'>('cover');
   const [photoLetterboxMode, setPhotoLetterboxMode] = useState<'blur' | 'solid'>('blur');
   const [photoLetterboxColor, setPhotoLetterboxColor] = useState<string>('#0F172A');
+  const DEFAULT_PHOTO_FRAMING: QuickCreateBeforeAfterPhotoConfig = {
+    fitMode: 'cover',
+    letterboxMode: 'blur',
+    letterboxColor: '#0F172A',
+    cropZoom: 1,
+    cropX: 0,
+    cropY: 0,
+    filterPreset: 'original',
+    filterIntensity: 80,
+  };
+
+  const [beforeAfterComposition, setBeforeAfterComposition] =
+    useState<QuickCreateBeforeAfterComposition>('divisoria');
+  const [beforeAfterFormat, setBeforeAfterFormat] =
+    useState<QuickCreateRankingFormat>('story-9-16');
+  const [beforeLabel, setBeforeLabel] = useState<string>('ANTES');
+  const [afterLabel, setAfterLabel] = useState<string>('DEPOIS');
+  const [beforeAfterPeriod, setBeforeAfterPeriod] = useState<string>('');
+  const [beforeAfterSplitPercent, setBeforeAfterSplitPercent] = useState<number>(50);
+  const [beforeAfterOrientation, setBeforeAfterOrientation] =
+    useState<'vertical' | 'horizontal'>('vertical');
+  const [beforeFraming, setBeforeFraming] =
+    useState<QuickCreateBeforeAfterPhotoConfig>(DEFAULT_PHOTO_FRAMING);
+  const [afterFraming, setAfterFraming] =
+    useState<QuickCreateBeforeAfterPhotoConfig>(DEFAULT_PHOTO_FRAMING);
+  const [activePhotoEditorSide, setActivePhotoEditorSide] =
+    useState<'before' | 'after'>('before');
   const [rankingRows, setRankingRows] = useState<QuickCreateRankingRow[]>(() =>
     DEFAULT_QUICK_RANKING_ROWS.map((r) => ({ ...r }))
   );
@@ -124,6 +153,34 @@ export const QuickCreateModal: React.FC = () => {
       setPhotoFitMode('cover');
       setPhotoLetterboxMode('blur');
       setPhotoLetterboxColor('#0F172A');
+      setBeforeAfterComposition('divisoria');
+      setBeforeAfterFormat(canvasFormat === 'feed-4-5' ? 'feed-4-5' : 'story-9-16');
+      setBeforeLabel('ANTES');
+      setAfterLabel('DEPOIS');
+      setBeforeAfterPeriod('');
+      setBeforeAfterSplitPercent(50);
+      setBeforeAfterOrientation('vertical');
+      setBeforeFraming({
+        fitMode: 'cover',
+        letterboxMode: 'blur',
+        letterboxColor: '#0F172A',
+        cropZoom: 1,
+        cropX: 0,
+        cropY: 0,
+        filterPreset: 'original',
+        filterIntensity: 80,
+      });
+      setAfterFraming({
+        fitMode: 'cover',
+        letterboxMode: 'blur',
+        letterboxColor: '#0F172A',
+        cropZoom: 1,
+        cropX: 0,
+        cropY: 0,
+        filterPreset: 'original',
+        filterIntensity: 80,
+      });
+      setActivePhotoEditorSide('before');
       setRankingRows(DEFAULT_QUICK_RANKING_ROWS.map((r) => ({ ...r })));
       setRankingCategory('frequencia');
       setRankingStyle('lista');
@@ -137,7 +194,7 @@ export const QuickCreateModal: React.FC = () => {
           ? QUICK_RANKING_CATEGORIES[0].defaultTitle
           : meta.defaultHeadline
       );
-      setSubtext(meta.defaultSubtext);
+      setSubtext(meta.id === 'antes-depois' ? '' : meta.defaultSubtext);
       setAccentColor(brand.colors[0] || meta.defaultAccent);
       setTextColor('#FFFFFF');
       setFontFamily('Plus Jakarta Sans');
@@ -154,6 +211,15 @@ export const QuickCreateModal: React.FC = () => {
       photoFitMode,
       photoLetterboxMode,
       photoLetterboxColor,
+      beforeAfterComposition,
+      beforeAfterFormat,
+      beforeLabel,
+      afterLabel,
+      beforeAfterPeriod,
+      beforeAfterSplitPercent,
+      beforeAfterOrientation,
+      beforeFraming,
+      afterFraming,
       rankingRows,
       rankingCategory,
       rankingStyle,
@@ -175,6 +241,15 @@ export const QuickCreateModal: React.FC = () => {
       photoFitMode,
       photoLetterboxMode,
       photoLetterboxColor,
+      beforeAfterComposition,
+      beforeAfterFormat,
+      beforeLabel,
+      afterLabel,
+      beforeAfterPeriod,
+      beforeAfterSplitPercent,
+      beforeAfterOrientation,
+      beforeFraming,
+      afterFraming,
       rankingRows,
       rankingCategory,
       rankingStyle,
@@ -193,7 +268,12 @@ export const QuickCreateModal: React.FC = () => {
 
   const previewBundle = useMemo(() => buildQuickCreateStories(config, brand), [config, brand]);
   const previewStories = previewBundle.stories;
-  const activeFormat = layoutId === 'ranking-semanal' ? rankingFormat : canvasFormat;
+  const activeFormat =
+    layoutId === 'ranking-semanal'
+      ? rankingFormat
+      : layoutId === 'antes-depois'
+      ? beforeAfterFormat
+      : canvasFormat;
   const formatSpec = getCanvasFormatSpec(activeFormat);
   const safePreviewIdx = Math.max(0, Math.min(previewStories.length - 1, previewPageIdx));
   const previewStory = previewStories[safePreviewIdx] || previewStories[0];
@@ -225,7 +305,7 @@ export const QuickCreateModal: React.FC = () => {
     if (!octx) return;
 
     const adaptedPreview =
-      layoutId === 'ranking-semanal'
+      layoutId === 'ranking-semanal' || layoutId === 'antes-depois'
         ? previewStory
         : canvasFormat === 'story-9-16'
         ? previewStory
@@ -256,7 +336,7 @@ export const QuickCreateModal: React.FC = () => {
         );
       }
       if (!subtext.trim() || (prevMeta && subtext === prevMeta.defaultSubtext)) {
-        setSubtext(nextMeta.defaultSubtext);
+        setSubtext(nextId === 'antes-depois' ? '' : nextMeta.defaultSubtext);
       }
       setAccentColor(nextMeta.defaultAccent);
     }
@@ -438,31 +518,313 @@ export const QuickCreateModal: React.FC = () => {
                   )}
                 </div>
                 {layoutId === 'antes-depois' ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <label className="min-h-[42px] px-3 py-2 rounded-xl accent-grad hover:opacity-95 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer transition">
-                      <Upload className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{uploadingPhoto ? 'Carregando...' : `Foto Antes${photoLabel ? ` (${photoLabel})` : ''}`}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={uploadingPhoto}
-                        onChange={(e) => handlePhotoUpload(e, 'main')}
-                        className="hidden"
-                        aria-label="Escolher foto Antes"
-                      />
-                    </label>
-                    <label className="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer transition">
-                      <Upload className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{uploadingPhoto ? 'Carregando...' : `Foto Depois${afterPhotoLabel ? ` (${afterPhotoLabel})` : ''}`}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={uploadingPhoto}
-                        onChange={(e) => handlePhotoUpload(e, 'after')}
-                        className="hidden"
-                        aria-label="Escolher foto Depois"
-                      />
-                    </label>
+                  <div className="space-y-3" data-testid="before-after-photos-panel">
+                    {/* Clear status indicator for missing/incomplete photos */}
+                    {(!photoAssetId || !afterPhotoAssetId) ? (
+                      <div className="px-2.5 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-[11px] font-semibold text-amber-200">
+                        {!photoAssetId && !afterPhotoAssetId
+                          ? 'Faltam Foto Antes e Foto Depois — selecione as duas imagens abaixo.'
+                          : !photoAssetId
+                          ? 'Falta Foto Antes — selecione a imagem inicial.'
+                          : 'Falta Foto Depois — selecione a imagem atual.'}
+                      </div>
+                    ) : (
+                      <div className="px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-400/30 text-[10.5px] font-medium text-emerald-200">
+                        2 fotos selecionadas · Processamento 100% local neste aparelho.
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <label className="min-h-[42px] px-3 py-2 rounded-xl accent-grad hover:opacity-95 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer transition">
+                          <Upload className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{uploadingPhoto ? 'Carregando...' : `Foto Antes${photoLabel ? ` (${photoLabel})` : ''}`}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            disabled={uploadingPhoto}
+                            onChange={(e) => handlePhotoUpload(e, 'main')}
+                            className="hidden"
+                            aria-label="Escolher foto Antes"
+                          />
+                        </label>
+                        {photoAssetId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPhotoAssetId(undefined);
+                              setPhotoLabel('');
+                            }}
+                            className="w-full min-h-[32px] px-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-[10.5px] font-semibold text-slate-300 transition"
+                          >
+                            Remover Foto Antes
+                          </button>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        <label className="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white flex items-center justify-center gap-1.5 cursor-pointer transition">
+                          <Upload className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{uploadingPhoto ? 'Carregando...' : `Foto Depois${afterPhotoLabel ? ` (${afterPhotoLabel})` : ''}`}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            disabled={uploadingPhoto}
+                            onChange={(e) => handlePhotoUpload(e, 'after')}
+                            className="hidden"
+                            aria-label="Escolher foto Depois"
+                          />
+                        </label>
+                        {afterPhotoAssetId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAfterPhotoAssetId(undefined);
+                              setAfterPhotoLabel('');
+                            }}
+                            className="w-full min-h-[32px] px-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-[10.5px] font-semibold text-slate-300 transition"
+                          >
+                            Remover Foto Depois
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Independent framing & optional filter selector */}
+                    <div className="pt-2 border-t border-white/10 space-y-2.5">
+                      <div className="grid grid-cols-2 gap-1.5" role="tablist" aria-label="Selecionar foto para ajustar">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activePhotoEditorSide === 'before'}
+                          onClick={() => setActivePhotoEditorSide('before')}
+                          className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-bold border transition ${
+                            activePhotoEditorSide === 'before'
+                              ? 'bg-[#845EF7] border-[#845EF7] text-white'
+                              : 'bg-[#090D18] border-white/10 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          Ajustar Foto Antes
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activePhotoEditorSide === 'after'}
+                          onClick={() => setActivePhotoEditorSide('after')}
+                          className={`min-h-[36px] px-2.5 rounded-lg text-[11px] font-bold border transition ${
+                            activePhotoEditorSide === 'after'
+                              ? 'bg-emerald-600 border-emerald-500 text-white'
+                              : 'bg-[#090D18] border-white/10 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          Ajustar Foto Depois
+                        </button>
+                      </div>
+
+                      {(() => {
+                        const isBefore = activePhotoEditorSide === 'before';
+                        const activeFraming = isBefore ? beforeFraming : afterFraming;
+                        const updateFraming = (patch: Partial<QuickCreateBeforeAfterPhotoConfig>) => {
+                          if (isBefore) {
+                            setBeforeFraming((prev) => ({ ...prev, ...patch }));
+                          } else {
+                            setAfterFraming((prev) => ({ ...prev, ...patch }));
+                          }
+                        };
+                        const sideLabel = isBefore ? 'Foto Antes' : 'Foto Depois';
+                        return (
+                          <div className="p-2.5 rounded-xl bg-[#090D18] border border-white/10 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-slate-200">
+                                Editando apenas: <span className={isBefore ? 'text-purple-300' : 'text-emerald-300'}>{sideLabel}</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateFraming({
+                                    cropZoom: 1,
+                                    cropX: 0,
+                                    cropY: 0,
+                                  })
+                                }
+                                className="min-h-[28px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-semibold text-slate-300 transition"
+                              >
+                                Restaurar enquadramento
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-1.5" role="group" aria-label={`Modo de ajuste ${sideLabel}`}>
+                              <button
+                                type="button"
+                                onClick={() => updateFraming({ fitMode: 'cover' })}
+                                aria-pressed={(activeFraming.fitMode || 'cover') === 'cover'}
+                                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                                  (activeFraming.fitMode || 'cover') === 'cover'
+                                    ? 'bg-[#845EF7] text-white'
+                                    : 'bg-[#0B1020] border border-white/10 text-slate-300 hover:bg-slate-800'
+                                }`}
+                              >
+                                Preencher
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateFraming({ fitMode: 'contain' })}
+                                aria-pressed={activeFraming.fitMode === 'contain'}
+                                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                                  activeFraming.fitMode === 'contain'
+                                    ? 'bg-[#845EF7] text-white'
+                                    : 'bg-[#0B1020] border border-white/10 text-slate-300 hover:bg-slate-800'
+                                }`}
+                              >
+                                Foto inteira
+                              </button>
+                            </div>
+
+                            {activeFraming.fitMode === 'contain' && (
+                              <div className="space-y-1.5">
+                                <p className="text-[10px] text-slate-400">
+                                  Mostra a foto completa sem cortar bordas; escolha o fundo para áreas livres:
+                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateFraming({ letterboxMode: 'blur' })}
+                                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                                      (activeFraming.letterboxMode || 'blur') === 'blur'
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    Fundo desfocado
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateFraming({ letterboxMode: 'solid' })}
+                                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                                      activeFraming.letterboxMode === 'solid'
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                                    }`}
+                                  >
+                                    Cor sólida
+                                  </button>
+                                  {activeFraming.letterboxMode === 'solid' && (
+                                    <input
+                                      type="color"
+                                      value={activeFraming.letterboxColor || '#0F172A'}
+                                      aria-label={`Cor de fundo ${sideLabel}`}
+                                      onChange={(e) => updateFraming({ letterboxColor: e.target.value })}
+                                      className="w-8 h-8 rounded-lg bg-transparent border border-white/25 cursor-pointer"
+                                    />
+                                  )}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <div>
+                                <div className="flex justify-between text-[10px] text-slate-400">
+                                  <span>Zoom</span>
+                                  <span>{Math.round((activeFraming.cropZoom ?? 1) * 100)}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={1}
+                                  max={3}
+                                  step={0.05}
+                                  aria-label={`Zoom ${sideLabel}`}
+                                  value={activeFraming.cropZoom ?? 1}
+                                  onChange={(e) => updateFraming({ cropZoom: Number(e.target.value) })}
+                                  className="w-full accent-[#845EF7]"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[10px] text-slate-400">
+                                  <span>Posição H</span>
+                                  <span>{activeFraming.cropX ?? 0}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={-100}
+                                  max={100}
+                                  step={2}
+                                  aria-label={`Posição horizontal ${sideLabel}`}
+                                  value={activeFraming.cropX ?? 0}
+                                  onChange={(e) => updateFraming({ cropX: Number(e.target.value) })}
+                                  className="w-full accent-[#845EF7]"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[10px] text-slate-400">
+                                  <span>Posição V</span>
+                                  <span>{activeFraming.cropY ?? 0}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={-100}
+                                  max={100}
+                                  step={2}
+                                  aria-label={`Posição vertical ${sideLabel}`}
+                                  value={activeFraming.cropY ?? 0}
+                                  onChange={(e) => updateFraming({ cropY: Number(e.target.value) })}
+                                  className="w-full accent-[#845EF7]"
+                                />
+                              </div>
+                            </div>
+
+                            {/* Optional reversible filter for this specific photo */}
+                            <div className="pt-1.5 border-t border-white/10 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="text-[10.5px] font-semibold text-slate-300">
+                                  Filtro opcional ({sideLabel})
+                                </label>
+                                {activeFraming.filterPreset && activeFraming.filterPreset !== 'original' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateFraming({ filterPreset: 'original', filterIntensity: 80 })}
+                                    className="text-[10px] text-rose-300 hover:text-rose-200 font-semibold"
+                                  >
+                                    Remover filtro
+                                  </button>
+                                )}
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                                <select
+                                  value={activeFraming.filterPreset || 'original'}
+                                  aria-label={`Filtro opcional ${sideLabel}`}
+                                  onChange={(e) => updateFraming({ filterPreset: e.target.value })}
+                                  className="w-full min-h-[36px] bg-[#0B1020] border border-white/15 rounded-lg px-2 text-xs text-white outline-none focus:border-[#845EF7]"
+                                >
+                                  <option value="original">Sem filtro (Original)</option>
+                                  {FILTER_PRESETS.filter((p) => p.id !== 'original').map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                {activeFraming.filterPreset && activeFraming.filterPreset !== 'original' && (
+                                  <div>
+                                    <div className="flex justify-between text-[10px] text-slate-400">
+                                      <span>Intensidade</span>
+                                      <span>{activeFraming.filterIntensity ?? 80}%</span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min={0}
+                                      max={100}
+                                      step={5}
+                                      aria-label={`Intensidade do filtro ${sideLabel}`}
+                                      value={activeFraming.filterIntensity ?? 80}
+                                      onChange={(e) => updateFraming({ filterIntensity: Number(e.target.value) })}
+                                      className="w-full accent-[#845EF7]"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
                   </div>
                 ) : (
                   <>
@@ -517,7 +879,7 @@ export const QuickCreateModal: React.FC = () => {
                   </>
                 )}
 
-                {(photoAssetId || layoutId === 'antes-depois') && (
+                {photoAssetId && layoutId !== 'antes-depois' && (
                   <div className="pt-2 border-t border-white/10 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-slate-300">Ajuste da foto</span>
@@ -643,6 +1005,162 @@ export const QuickCreateModal: React.FC = () => {
                 aria-label="Complemento do Story"
                 className="w-full bg-[#090D18] border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#845EF7] resize-none"
               />
+
+              {layoutId === 'antes-depois' && (
+                <div className="pt-2 border-t border-white/10 space-y-3" data-testid="before-after-creator-panel">
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-bold text-slate-200 block">
+                      Composição do comparativo
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: 'divisoria', label: 'Divisória' },
+                          { id: 'lado-a-lado', label: 'Lado a lado' },
+                          { id: 'empilhado', label: 'Acima / Abaixo' },
+                          { id: 'capa-carrossel', label: 'Capa Carrossel' },
+                        ] as const
+                      ).map((comp) => (
+                        <button
+                          key={comp.id}
+                          type="button"
+                          onClick={() => setBeforeAfterComposition(comp.id)}
+                          aria-pressed={beforeAfterComposition === comp.id}
+                          className={`min-h-[36px] px-2 py-1.5 rounded-lg border text-[11px] font-bold transition ${
+                            beforeAfterComposition === comp.id
+                              ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
+                              : 'bg-[#090D18] border-white/10 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {comp.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <span className="text-[10.5px] text-slate-400 block">Formato de saída</span>
+                      <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="Formato do comparativo">
+                        <button
+                          type="button"
+                          onClick={() => setBeforeAfterFormat('story-9-16')}
+                          aria-pressed={beforeAfterFormat === 'story-9-16'}
+                          className={`min-h-[36px] rounded-lg border text-[11px] font-bold transition ${
+                            beforeAfterFormat === 'story-9-16'
+                              ? 'bg-[#845EF7] border-[#845EF7] text-white'
+                              : 'bg-[#090D18] border-white/10 text-slate-300'
+                          }`}
+                        >
+                          Story 9:16
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBeforeAfterFormat('feed-4-5')}
+                          aria-pressed={beforeAfterFormat === 'feed-4-5'}
+                          className={`min-h-[36px] rounded-lg border text-[11px] font-bold transition ${
+                            beforeAfterFormat === 'feed-4-5'
+                              ? 'bg-[#845EF7] border-[#845EF7] text-white'
+                              : 'bg-[#090D18] border-white/10 text-slate-300'
+                          }`}
+                        >
+                          Feed 4:5
+                        </button>
+                      </div>
+                    </div>
+
+                    {beforeAfterComposition === 'divisoria' && (
+                      <div className="space-y-1">
+                        <span className="text-[10.5px] text-slate-400 block">Orientação da divisória</span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setBeforeAfterOrientation('vertical')}
+                            aria-pressed={beforeAfterOrientation === 'vertical'}
+                            className={`min-h-[36px] rounded-lg border text-[11px] font-bold transition ${
+                              beforeAfterOrientation === 'vertical'
+                                ? 'bg-emerald-600 border-emerald-500 text-white'
+                                : 'bg-[#090D18] border-white/10 text-slate-300'
+                            }`}
+                          >
+                            Vertical
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBeforeAfterOrientation('horizontal')}
+                            aria-pressed={beforeAfterOrientation === 'horizontal'}
+                            className={`min-h-[36px] rounded-lg border text-[11px] font-bold transition ${
+                              beforeAfterOrientation === 'horizontal'
+                                ? 'bg-emerald-600 border-emerald-500 text-white'
+                                : 'bg-[#090D18] border-white/10 text-slate-300'
+                            }`}
+                          >
+                            Horizontal
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {beforeAfterComposition === 'divisoria' && (
+                    <div>
+                      <div className="flex justify-between text-[10.5px] text-slate-400">
+                        <span>Posição da divisória</span>
+                        <span>{beforeAfterSplitPercent}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={90}
+                        step={1}
+                        aria-label="Posição da divisória"
+                        value={beforeAfterSplitPercent}
+                        onChange={(e) => setBeforeAfterSplitPercent(Number(e.target.value))}
+                        className="w-full accent-[#845EF7]"
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div>
+                      <label className="text-[10px] text-slate-400 block mb-0.5">Rótulo Antes (opcional)</label>
+                      <input
+                        type="text"
+                        value={beforeLabel}
+                        onChange={(e) => setBeforeLabel(e.target.value)}
+                        placeholder="Ex.: ANTES"
+                        aria-label="Rótulo da foto Antes"
+                        className="w-full min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-2.5 text-xs text-white outline-none focus:border-[#845EF7]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-slate-400 block mb-0.5">Rótulo Depois (opcional)</label>
+                      <input
+                        type="text"
+                        value={afterLabel}
+                        onChange={(e) => setAfterLabel(e.target.value)}
+                        placeholder="Ex.: DEPOIS"
+                        aria-label="Rótulo da foto Depois"
+                        className="w-full min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-2.5 text-xs text-white outline-none focus:border-[#845EF7]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-slate-400 block mb-0.5">Período (opcional)</label>
+                      <input
+                        type="text"
+                        value={beforeAfterPeriod}
+                        onChange={(e) => setBeforeAfterPeriod(e.target.value)}
+                        placeholder="Informe se desejar"
+                        aria-label="Período do comparativo"
+                        className="w-full min-h-[36px] bg-[#090D18] border border-white/15 rounded-lg px-2.5 text-xs text-white outline-none focus:border-[#845EF7]"
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-slate-400">
+                    Campos vazios são omitidos da arte. Nenhum dado é inventado ou alterado automaticamente.
+                  </p>
+                </div>
+              )}
 
               {layoutId === 'ranking-semanal' && (
                 <div className="pt-2 border-t border-white/10 space-y-3" data-testid="ranking-creator-panel">
@@ -940,7 +1458,7 @@ export const QuickCreateModal: React.FC = () => {
                   </button>
                 ) : (
                   <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-                    {layoutId === 'ranking-semanal' ? (
+                    {layoutId === 'ranking-semanal' || layoutId === 'antes-depois' ? (
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"

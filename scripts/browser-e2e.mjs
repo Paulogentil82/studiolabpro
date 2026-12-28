@@ -4038,6 +4038,231 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B36 — Criador de Comparativos de Evolução PH Personal (Desktop: 4 composições, 9:16 & 4:5, filtro/enquadramento independentes, omissão de vazios, PNG e preservação)
+  // -------------------------------------------------------------------------
+  it('B36 — Criador de Comparativos de Evolução: troca e enquadramento independentes, filtro opcional, omissão de vazios, preservação e PNG 9:16 e 4:5', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-evolucao-b36-'));
+    tmpDirs.push(tmpDir);
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForTimeout(800);
+
+      // Generate synthetic horizontal (240x120), vertical (120x240), and square (180x180) PNGs locally in browser
+      const { horizDataUrl, vertDataUrl, sqDataUrl } = await page.evaluate(() => {
+        const make = (w, h, c1, c2) => {
+          const c = document.createElement('canvas');
+          c.width = w;
+          c.height = h;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = c1;
+          ctx.fillRect(0, 0, w, h);
+          ctx.fillStyle = c2;
+          ctx.fillRect(w * 0.25, h * 0.25, w * 0.5, h * 0.5);
+          return c.toDataURL('image/png');
+        };
+        return {
+          horizDataUrl: make(240, 120, '#0EA5E9', '#F8FAFC'),
+          vertDataUrl: make(120, 240, '#10B981', '#FDE047'),
+          sqDataUrl: make(180, 180, '#F97316', '#FFFFFF'),
+        };
+      });
+      const horizFile = path.join(tmpDir, 'horiz.png');
+      const vertFile = path.join(tmpDir, 'vert.png');
+      const sqFile = path.join(tmpDir, 'sq.png');
+      fs.writeFileSync(horizFile, Buffer.from(horizDataUrl.split(',')[1], 'base64'));
+      fs.writeFileSync(vertFile, Buffer.from(vertDataUrl.split(',')[1], 'base64'));
+      fs.writeFileSync(sqFile, Buffer.from(sqDataUrl.split(',')[1], 'base64'));
+
+      // 1. Create an initial persisted story so workspace[0] exists in IDB and projectHasContent is true
+      await page.getByRole('button', { name: 'Criar Rápido', exact: true }).click();
+      const qcInit = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qcInit.waitFor({ state: 'visible' });
+      await qcInit.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qcInit.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      const storesBefore = await readAllRawIDBStores(page);
+      const initialPages = storesBefore.workspace[0].stories.length;
+
+      // 2. Open via 1-tap "Evolução" button in TopBar
+      await page.locator('button[title="Abrir Criador de Comparativos de Evolução"]').click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+
+      // Upload horizontal photo as Antes, vertical as Depois, then swap Antes to square without changing Depois
+      await qc.locator('input[aria-label="Escolher foto Antes"]').setInputFiles(horizFile);
+      await page.waitForTimeout(250);
+      await qc.locator('input[aria-label="Escolher foto Depois"]').setInputFiles(vertFile);
+      await page.waitForTimeout(250);
+      await qc.locator('input[aria-label="Escolher foto Antes"]').setInputFiles(sqFile);
+      await page.waitForTimeout(250);
+
+      // Independent framing: Foto Antes = Foto inteira + Cor sólida + Zoom 1.5; Foto Depois = Preencher + Filtro Academia Natural
+      await qc.getByRole('tab', { name: 'Ajustar Foto Antes' }).click();
+      await qc.getByRole('button', { name: 'Foto inteira', exact: true }).click();
+      await qc.getByRole('button', { name: 'Cor sólida', exact: true }).click();
+      await qc.getByLabel('Zoom Foto Antes').fill('1.5');
+      await qc.getByLabel('Filtro opcional Foto Antes').selectOption('original');
+
+      await qc.getByRole('tab', { name: 'Ajustar Foto Depois' }).click();
+      await qc.getByRole('button', { name: 'Preencher', exact: true }).click();
+      await qc.getByLabel('Filtro opcional Foto Depois').selectOption('gym-natural');
+
+      // Select Lado a lado + Feed 4:5, clear optional Period & Subtext to verify omission
+      await qc.getByRole('button', { name: 'Lado a lado', exact: true }).click();
+      await qc.getByRole('button', { name: 'Feed 4:5', exact: true }).click();
+      await qc.getByLabel('Frase principal do Story').fill('EVOLUÇÃO 4:5');
+      await qc.getByLabel('Complemento do Story').fill('');
+      await qc.getByLabel('Período do comparativo').fill('');
+      await qc.getByLabel('Rótulo da foto Antes').fill('INÍCIO');
+      await qc.getByLabel('Rótulo da foto Depois').fill('ATUAL');
+
+      // Add as new page (preserving existing page)
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo', exact: true }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      const stFeed = await readAllRawIDBStores(page);
+      assert.equal(stFeed.workspace[0].stories.length, initialPages + 1, 'Deve preservar página anterior e adicionar comparativo');
+      const addedFeed = stFeed.workspace[0].stories[stFeed.workspace[0].stories.length - 1];
+      assert.equal(addedFeed.layers.some((l) => l.name === 'Card Observação'), false, 'Observação vazia deve ser omitida');
+      assert.equal(addedFeed.layers.some((l) => l.name === 'Período da Evolução'), false, 'Período vazio deve ser omitido');
+      const feedAntes = addedFeed.layers.find((l) => l.type === 'image' && l.name === 'Foto Antes');
+      const feedDepois = addedFeed.layers.find((l) => l.type === 'image' && l.name === 'Foto Depois');
+      assert.ok(feedAntes && feedDepois);
+      assert.equal(feedAntes.fitMode, 'contain');
+      assert.equal(feedAntes.grading, undefined);
+      assert.equal(feedDepois.fitMode, 'cover');
+      assert.equal(feedDepois.grading?.filterPreset, 'gym-natural');
+
+      // 3. Reopen Evolução, choose Divisória Horizontal in Story 9:16, test confirmation before replacing, export PNG 1080x1920
+      await page.locator('button[title="Abrir Criador de Comparativos de Evolução"]').click();
+      await qc.waitFor({ state: 'visible' });
+      await qc.locator('input[aria-label="Escolher foto Antes"]').setInputFiles(horizFile);
+      await page.waitForTimeout(200);
+      await qc.locator('input[aria-label="Escolher foto Depois"]').setInputFiles(vertFile);
+      await page.waitForTimeout(200);
+      await qc.getByRole('button', { name: 'Divisória', exact: true }).click();
+      await qc.getByRole('button', { name: 'Horizontal', exact: true }).click();
+      await qc.getByLabel('Posição da divisória').fill('40');
+      await qc.getByRole('button', { name: 'Story 9:16', exact: true }).click();
+      await qc.getByLabel('Período do comparativo').fill('Ciclo 1');
+
+      await qc.getByRole('button', { name: 'Substituir atual', exact: true }).click();
+      await qc.getByRole('button', { name: 'Confirmar substituição', exact: true }).waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Confirmar substituição', exact: true }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      const st916 = await readAllRawIDBStores(page);
+      assert.equal(st916.workspace[0].canvasFormat, 'story-9-16');
+      const active916 = st916.workspace[0].stories.find((s) => s.id === st916.workspace[0].currentStoryId);
+      const ba916 = active916.layers.find((l) => l.type === 'before-after');
+      assert.ok(ba916 && ba916.splitPercent === 40 && ba916.orientation === 'horizontal');
+
+      const [dl916] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar HD' }).click(),
+      ]);
+      const png916 = path.join(tmpDir, 'b36-916.png');
+      await dl916.saveAs(png916);
+      const dim916 = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+        return { w: img.naturalWidth, h: img.naturalHeight };
+      }, fs.readFileSync(png916).toString('base64'));
+      assert.deepEqual(dim916, { w: 1080, h: 1920 });
+
+      // Reload & confirm persistence
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForTimeout(800);
+      const stReload = await readAllRawIDBStores(page);
+      const reloadedActive = stReload.workspace[0].stories.find((s) => s.id === stReload.workspace[0].currentStoryId);
+      assert.ok(reloadedActive.layers.some((l) => l.type === 'before-after' && l.splitPercent === 40));
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B37 — Criador de Comparativos de Evolução no Celular (390x844 e altura reduzida 390x460)
+  // -------------------------------------------------------------------------
+  it('B37 — Criador de Comparativos no celular (390x844 e 390x460): aviso de foto ausente, composições, rolagem e persistência', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-evolucao-b37-'));
+    tmpDirs.push(tmpDir);
+    const photoA = path.join(tmpDir, 'm-antes.png');
+    const photoB = path.join(tmpDir, 'm-depois.png');
+    fs.writeFileSync(photoA, Buffer.from(PNG_RED.split(',')[1], 'base64'));
+    fs.writeFileSync(photoB, Buffer.from(PNG_GREEN.split(',')[1], 'base64'));
+
+    const ctxMobile = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+    try {
+      const mpage = await ctxMobile.newPage();
+      await mpage.goto(baseUrl, { waitUntil: 'load' });
+      await mpage.waitForSelector('header', { timeout: 15000 });
+      await mpage.waitForTimeout(800);
+
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Rápido' }).click();
+      const qc = mpage.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: /Antes & Depois/ }).click();
+
+      // Remove Foto Depois and confirm missing photo indicator appears
+      await qc.getByRole('button', { name: 'Remover Foto Depois' }).click();
+      await qc.getByText('Falta Foto Depois', { exact: false }).waitFor({ state: 'visible' });
+
+      // Upload both photos and choose Capa Carrossel in Feed 4:5
+      await qc.locator('input[aria-label="Escolher foto Antes"]').setInputFiles(photoA);
+      await mpage.waitForTimeout(200);
+      await qc.locator('input[aria-label="Escolher foto Depois"]').setInputFiles(photoB);
+      await mpage.waitForTimeout(200);
+      await qc.getByRole('button', { name: 'Capa Carrossel', exact: true }).click();
+      await qc.getByRole('button', { name: 'Feed 4:5', exact: true }).click();
+
+      // Reduced height 390x460: confirm primary button remains reachable via scroll
+      await mpage.setViewportSize({ width: 390, height: 460 });
+      await mpage.waitForTimeout(200);
+      const replaceBtnMob = qc.getByRole('button', { name: 'Substituir atual', exact: true });
+      if (await replaceBtnMob.count()) {
+        await replaceBtnMob.scrollIntoViewIfNeeded();
+        assert.equal(await replaceBtnMob.isVisible(), true);
+        await replaceBtnMob.click();
+        const confirmMob = qc.getByRole('button', { name: 'Confirmar substituição', exact: true });
+        await confirmMob.scrollIntoViewIfNeeded();
+        await confirmMob.click();
+      } else {
+        const applyBtn = qc.getByRole('button', { name: 'Abrir no Editor Completo' });
+        await applyBtn.scrollIntoViewIfNeeded();
+        assert.equal(await applyBtn.isVisible(), true);
+        await applyBtn.click();
+      }
+      await qc.waitFor({ state: 'hidden' });
+      await mpage.waitForTimeout(900);
+
+      const stMob = await readAllRawIDBStores(mpage);
+      assert.equal(stMob.workspace[0].canvasFormat, 'feed-4-5');
+      const activeMob = stMob.workspace[0].stories.find((s) => s.id === stMob.workspace[0].currentStoryId);
+      assert.ok(activeMob.layers.some((l) => l.name === 'Chamada Carrossel'));
+
+      await mpage.reload({ waitUntil: 'load' });
+      await mpage.waitForSelector('header', { timeout: 15000 });
+      await mpage.waitForTimeout(800);
+      const stMobReload = await readAllRawIDBStores(mpage);
+      assert.equal(stMobReload.workspace[0].canvasFormat, 'feed-4-5');
+    } finally {
+      await ctxMobile.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 

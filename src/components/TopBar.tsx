@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  SplitSquareHorizontal,
   Trophy,
   Undo2,
   X,
@@ -182,6 +183,19 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
         >
           <Trophy className="w-3.5 h-3.5 text-amber-400" />
           <span className="hidden md:inline">Ranking</span>
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent('slp:open-quick-create', { detail: { layout: 'antes-depois' } })
+            )
+          }
+          title="Abrir Criador de Comparativos de Evolução"
+          className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/30 border border-teal-400/40 text-xs font-bold text-teal-200 flex items-center gap-1 transition whitespace-nowrap shrink-0"
+        >
+          <SplitSquareHorizontal className="w-3.5 h-3.5 text-teal-400" />
+          <span className="hidden md:inline">Evolução</span>
         </button>
         {saveStatus === 'saving' && (
           <span

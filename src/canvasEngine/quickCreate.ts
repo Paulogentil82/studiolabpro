@@ -154,6 +154,23 @@ export const QUICK_CREATE_FONTS = [
   'DM Serif Display',
 ] as const;
 
+export type QuickCreateBeforeAfterComposition =
+  | 'divisoria'
+  | 'lado-a-lado'
+  | 'empilhado'
+  | 'capa-carrossel';
+
+export interface QuickCreateBeforeAfterPhotoConfig {
+  fitMode?: PhotoFitMode;
+  letterboxMode?: PhotoLetterboxMode;
+  letterboxColor?: string;
+  cropZoom?: number;
+  cropX?: number;
+  cropY?: number;
+  filterPreset?: string;
+  filterIntensity?: number;
+}
+
 export interface QuickCreateConfig {
   layoutId: QuickCreateLayoutId;
   photoAssetId?: string;
@@ -161,6 +178,15 @@ export interface QuickCreateConfig {
   photoFitMode?: PhotoFitMode;
   photoLetterboxMode?: PhotoLetterboxMode;
   photoLetterboxColor?: string;
+  beforeAfterComposition?: QuickCreateBeforeAfterComposition;
+  beforeAfterFormat?: QuickCreateRankingFormat;
+  beforeLabel?: string;
+  afterLabel?: string;
+  beforeAfterPeriod?: string;
+  beforeAfterSplitPercent?: number;
+  beforeAfterOrientation?: 'vertical' | 'horizontal';
+  beforeFraming?: QuickCreateBeforeAfterPhotoConfig;
+  afterFraming?: QuickCreateBeforeAfterPhotoConfig;
   rankingRows?: QuickCreateRankingRow[];
   rankingCategory?: QuickCreateRankingCategory;
   rankingStyle?: QuickCreateRankingVisualStyle;
@@ -593,102 +619,7 @@ export function buildQuickCreateStory(
       })
     );
   } else if (config.layoutId === 'antes-depois') {
-    const beforeId = config.photoAssetId || 'demo_cafe_manha';
-    const afterId = config.afterPhotoAssetId || config.photoAssetId || 'demo_editorial_bistro';
-    const baLayer: BeforeAfterLayer = {
-      id: makeId('ba'),
-      type: 'before-after',
-      name: 'Comparativo Antes & Depois',
-      beforeAssetId: beforeId,
-      afterAssetId: afterId,
-      splitPercent: 50,
-      orientation: 'vertical',
-      beforeLabel: 'ANTES',
-      afterLabel: 'DEPOIS',
-      radius: 32,
-      dividerColor: accent,
-      x: 540,
-      y: 940,
-      w: 920,
-      h: 980,
-      scale: 100,
-      rotation: 0,
-      opacity: 100,
-      blend: 'source-over',
-      shadowPreset: 'soft',
-      shadowBlur: 22,
-      visible: true,
-      locked: false,
-      ...(config.photoFitMode === 'contain'
-        ? {
-            beforeFitMode: 'contain' as const,
-            beforeLetterboxMode: config.photoLetterboxMode || 'blur',
-            beforeLetterboxColor: config.photoLetterboxColor || '#0F172A',
-            afterFitMode: 'contain' as const,
-            afterLetterboxMode: config.photoLetterboxMode || 'blur',
-            afterLetterboxColor: config.photoLetterboxColor || '#0F172A',
-          }
-        : {}),
-    };
-    layers.push(
-      makeText({
-        name: 'Título Antes & Depois',
-        text: headline,
-        fontSize: 74,
-        y: 345,
-        w: 900,
-        h: 110,
-      }),
-      baLayer,
-      makeShape({
-        name: 'Card Observação',
-        x: 540,
-        y: 1585,
-        w: 920,
-        h: 170,
-        fillColor: '#0F1C2E',
-        strokeColor: accent,
-        strokeWidth: 3,
-        opacity: 96,
-        radius: 26,
-      })
-    );
-    if (subtext) {
-      layers.push(
-        makeText({
-          name: 'Observação do Período',
-          text: subtext,
-          fontFamily: 'Plus Jakarta Sans',
-          fontSize: 32,
-          fontWeight: 600,
-          effect: 'clean',
-          outlineWidth: 0,
-          color: '#E2E8F0',
-          lineHeight: 1.38,
-          x: 540,
-          y: 1585,
-          w: 840,
-          h: 115,
-        })
-      );
-    }
-    if (brand.handle) {
-      layers.push(
-        makeText({
-          name: 'Perfil',
-          text: brand.handle,
-          fontFamily: 'JetBrains Mono',
-          fontSize: 28,
-          effect: 'clean',
-          outlineWidth: 0,
-          color: accent,
-          x: 540,
-          y: 1745,
-          w: 720,
-          h: 56,
-        })
-      );
-    }
+    return buildQuickCreateBeforeAfterStory(config, brand, storyName);
   } else if (config.layoutId === 'ranking-semanal') {
     return buildQuickCreateRankingStories(config, brand).stories[0];
   }
@@ -1320,12 +1251,585 @@ function buildQuickCreateRankingStories(
   return { format, stories };
 }
 
+function buildQuickCreateBeforeAfterStory(
+  config: QuickCreateConfig,
+  brand: BrandKit,
+  storyName?: string
+): StoryDoc {
+  const format: CanvasFormatId = config.beforeAfterFormat || 'story-9-16';
+  const spec = getCanvasFormatSpec(format);
+  const H = spec.height;
+  const isFeed = format === 'feed-4-5';
+  const composition: QuickCreateBeforeAfterComposition =
+    config.beforeAfterComposition || 'divisoria';
+  const accent = config.accentColor || '#14B8A6';
+  const textColor = config.textColor || '#FFFFFF';
+  const fontFamily = config.fontFamily || 'Plus Jakarta Sans';
+  const fx = mapQuickTextEffect(config.textStyle || 'clean');
+
+  const headline = config.headline.trim();
+  const subtext = config.subtext.trim();
+  const periodText = (config.beforeAfterPeriod || '').trim();
+  const beforeLabel = (config.beforeLabel ?? 'ANTES').trim();
+  const afterLabel = (config.afterLabel ?? 'DEPOIS').trim();
+  const beforeId = config.photoAssetId || '';
+  const afterId = config.afterPhotoAssetId || '';
+
+  const makeId = (prefix: string) =>
+    `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  const resolvePhotoConfig = (framing?: QuickCreateBeforeAfterPhotoConfig) => {
+    const fitMode: PhotoFitMode = framing?.fitMode ?? config.photoFitMode ?? 'cover';
+    const letterboxMode: PhotoLetterboxMode =
+      framing?.letterboxMode ?? config.photoLetterboxMode ?? 'blur';
+    const letterboxColor =
+      framing?.letterboxColor ?? config.photoLetterboxColor ?? '#0F172A';
+    const cropZoom = Math.max(1, Math.min(3, framing?.cropZoom ?? 1));
+    const cropX = Math.max(-100, Math.min(100, framing?.cropX ?? 0));
+    const cropY = Math.max(-100, Math.min(100, framing?.cropY ?? 0));
+    const filterPreset =
+      framing?.filterPreset && framing.filterPreset !== 'original'
+        ? framing.filterPreset
+        : undefined;
+    const filterIntensity = Math.max(0, Math.min(100, framing?.filterIntensity ?? 80));
+    const grading = filterPreset
+      ? { filterPreset, filterIntensity }
+      : undefined;
+    return {
+      fitMode,
+      letterboxMode,
+      letterboxColor,
+      cropZoom,
+      cropX,
+      cropY,
+      grading,
+    };
+  };
+
+  const beforeCfg = resolvePhotoConfig(config.beforeFraming);
+  const afterCfg = resolvePhotoConfig(config.afterFraming);
+
+  const story = createDefaultStory(storyName || 'Rápido · Comparativo de Evolução');
+  story.bg = '#0B1120';
+
+  const makeShape = (partial: Partial<ShapeLayer> & { name: string }): ShapeLayer => ({
+    id: makeId('shp'),
+    type: 'shape',
+    shapeKind: 'rect',
+    fillMode: 'solid',
+    fillColor: '#0F172A',
+    fillColor2: accent,
+    strokeColor: accent,
+    strokeWidth: 0,
+    radius: 24,
+    x: 540,
+    y: H / 2,
+    w: 920,
+    h: 120,
+    scale: 100,
+    rotation: 0,
+    opacity: 96,
+    blend: 'source-over',
+    shadowPreset: 'none',
+    shadowBlur: 0,
+    visible: true,
+    locked: false,
+    ...partial,
+  });
+
+  const makeText = (
+    partial: Partial<StickerTextLayer> & { text: string; name: string }
+  ): StickerTextLayer => ({
+    id: makeId('stk'),
+    type: 'sticker',
+    x: 540,
+    y: H / 2,
+    w: 880,
+    h: 80,
+    scale: 100,
+    rotation: 0,
+    opacity: 100,
+    blend: 'source-over',
+    shadowPreset: fx.shadowPreset,
+    shadowBlur: fx.shadowBlur,
+    visible: true,
+    locked: false,
+    fontFamily,
+    fontSize: 48,
+    fontWeight: 700,
+    align: 'center',
+    letterSpacing: 0.6,
+    lineHeight: 1.2,
+    color: textColor,
+    color2: accent,
+    effect: fx.effect,
+    curveRadius: 0,
+    maxWidth: 840,
+    outlineColor: '#090D16',
+    outlineWidth: fx.outlineWidth,
+    ...partial,
+  });
+
+  const layers: StudioLayer[] = [
+    makeShape({
+      name: 'Moldura de Fundo',
+      x: 540,
+      y: H / 2,
+      w: 1000,
+      h: H - (isFeed ? 48 : 130),
+      fillColor: '#0F172A',
+      strokeColor: accent,
+      strokeWidth: 2,
+      opacity: 42,
+      radius: 38,
+    }),
+  ];
+
+  const hasBrandLogo = Boolean(config.includeBrandLogo && brand.logoAssetId);
+  const hasLogoPlaceholder = Boolean(!hasBrandLogo && config.includeBrandLogoPlaceholder);
+  const hasTopLogo = hasBrandLogo || hasLogoPlaceholder;
+
+  if (hasBrandLogo && brand.logoAssetId) {
+    layers.push({
+      id: makeId('img'),
+      type: 'image',
+      name: brand.logoName ? `Logo · ${brand.logoName}` : 'Logo da Marca',
+      assetId: brand.logoAssetId,
+      x: 540,
+      y: isFeed ? 82 : 140,
+      w: 230,
+      h: 76,
+      scale: 100,
+      rotation: 0,
+      opacity: 100,
+      blend: 'source-over',
+      shadowPreset: 'none',
+      shadowBlur: 0,
+      visible: true,
+      locked: false,
+      shape: 'none',
+      radius: 0,
+      fitMode: 'contain',
+      letterboxMode: 'solid',
+      letterboxColor: 'transparent',
+    });
+  } else if (hasLogoPlaceholder) {
+    const logoY = isFeed ? 82 : 140;
+    layers.push(
+      makeShape({
+        name: 'Espaço do Logo',
+        x: 540,
+        y: logoY,
+        w: 250,
+        h: 64,
+        fillColor: '#0F1C2E',
+        strokeColor: accent,
+        strokeWidth: 2,
+        opacity: 90,
+        radius: 16,
+      }),
+      makeText({
+        name: 'Texto Espaço do Logo',
+        text: 'SEU LOGO AQUI',
+        fontFamily: 'Montserrat',
+        fontSize: 21,
+        fontWeight: 800,
+        effect: 'clean',
+        outlineWidth: 0,
+        color: '#94A3B8',
+        x: 540,
+        y: logoY,
+        w: 230,
+        h: 40,
+      })
+    );
+  }
+
+  if (headline) {
+    const titleY = isFeed
+      ? hasTopLogo
+        ? 176
+        : 118
+      : hasTopLogo
+        ? 258
+        : 196;
+    layers.push(
+      makeText({
+        name: 'Título Antes & Depois',
+        text: headline,
+        fontSize: headline.length > 26 ? (isFeed ? 46 : 52) : isFeed ? 58 : 68,
+        fontWeight: 800,
+        x: 540,
+        y: titleY,
+        w: 900,
+        maxWidth: 880,
+        h: isFeed ? 92 : 108,
+      })
+    );
+  }
+
+  if (periodText) {
+    const periodY = isFeed
+      ? headline
+        ? hasTopLogo
+          ? 248
+          : 192
+        : hasTopLogo
+          ? 162
+          : 102
+      : headline
+        ? hasTopLogo
+          ? 344
+          : 282
+        : hasTopLogo
+          ? 226
+          : 166;
+    const pillW = Math.min(820, Math.max(280, periodText.length * 16 + 72));
+    layers.push(
+      makeShape({
+        name: 'Badge Período',
+        x: 540,
+        y: periodY,
+        w: pillW,
+        h: 48,
+        fillColor: accent,
+        strokeWidth: 0,
+        opacity: 22,
+        radius: 24,
+      }),
+      makeText({
+        name: 'Período da Evolução',
+        text: periodText,
+        fontFamily: 'Montserrat',
+        fontSize: 25,
+        fontWeight: 700,
+        effect: 'clean',
+        outlineWidth: 0,
+        color: '#E2E8F0',
+        x: 540,
+        y: periodY,
+        w: pillW - 24,
+        maxWidth: pillW - 24,
+        h: 40,
+      })
+    );
+  }
+
+  const photoTop = isFeed
+    ? headline
+      ? periodText
+        ? hasTopLogo
+          ? 294
+          : 240
+        : hasTopLogo
+          ? 240
+          : 186
+      : periodText
+        ? hasTopLogo
+          ? 210
+          : 152
+        : hasTopLogo
+          ? 142
+          : 88
+    : headline
+      ? periodText
+        ? hasTopLogo
+          ? 398
+          : 336
+        : hasTopLogo
+          ? 336
+          : 274
+      : periodText
+        ? hasTopLogo
+          ? 276
+          : 216
+        : hasTopLogo
+          ? 210
+          : 156;
+
+  const obsHeight = subtext.length > 75 ? (isFeed ? 128 : 158) : isFeed ? 104 : 132;
+  const obsY = isFeed ? H - 150 : H - 255;
+  const photoBottom = subtext
+    ? obsY - obsHeight / 2 - 26
+    : brand.handle
+      ? H - (isFeed ? 102 : 178)
+      : H - (isFeed ? 68 : 128);
+
+  const photoAreaH = Math.max(380, photoBottom - photoTop);
+  const photoCenterY = Math.round((photoTop + photoBottom) / 2);
+
+  const addFrameSlot = (
+    side: 'before' | 'after',
+    assetId: string,
+    cfg: ReturnType<typeof resolvePhotoConfig>,
+    labelText: string,
+    cx: number,
+    cy: number,
+    fw: number,
+    fh: number,
+    radius = 28
+  ) => {
+    const slotTitle = side === 'before' ? 'Foto Antes' : 'Foto Depois';
+    if (assetId) {
+      const imgLayer: ImageLayer = {
+        id: makeId('img'),
+        type: 'image',
+        name: slotTitle,
+        assetId,
+        x: cx,
+        y: cy,
+        w: fw,
+        h: fh,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'soft',
+        shadowBlur: 18,
+        visible: true,
+        locked: false,
+        shape: 'none',
+        radius,
+        cropZoom: cfg.cropZoom,
+        cropX: cfg.cropX,
+        cropY: cfg.cropY,
+        fitMode: cfg.fitMode,
+        letterboxMode: cfg.letterboxMode,
+        letterboxColor: cfg.letterboxColor,
+        ...(cfg.grading ? { grading: cfg.grading } : {}),
+      };
+      layers.push(imgLayer);
+    } else {
+      layers.push(
+        makeShape({
+          name: `Espaço ${slotTitle}`,
+          x: cx,
+          y: cy,
+          w: fw,
+          h: fh,
+          fillColor: side === 'before' ? '#0F172A' : '#1E293B',
+          strokeColor: '#475569',
+          strokeWidth: 3,
+          opacity: 96,
+          radius,
+        }),
+        makeText({
+          name: `Aviso ${slotTitle}`,
+          text: side === 'before' ? 'SELECIONE FOTO ANTES' : 'SELECIONE FOTO DEPOIS',
+          fontFamily: 'Montserrat',
+          fontSize: fw < 500 ? 22 : 28,
+          fontWeight: 800,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: '#94A3B8',
+          x: cx,
+          y: cy,
+          w: Math.max(180, fw - 36),
+          h: 80,
+        })
+      );
+    }
+
+    if (labelText) {
+      const upper = labelText.toUpperCase();
+      const badgeW = Math.min(fw - 28, Math.max(118, upper.length * 15 + 42));
+      const badgeH = 42;
+      const badgeX = cx - fw / 2 + badgeW / 2 + 18;
+      const badgeY = cy - fh / 2 + badgeH / 2 + 18;
+      layers.push(
+        makeShape({
+          name: `Tag ${slotTitle}`,
+          x: badgeX,
+          y: badgeY,
+          w: badgeW,
+          h: badgeH,
+          fillColor: side === 'after' ? accent : '#090D16',
+          strokeWidth: 0,
+          opacity: side === 'after' ? 94 : 84,
+          radius: 14,
+        }),
+        makeText({
+          name: `Rótulo ${slotTitle}`,
+          text: upper,
+          fontFamily: 'Montserrat',
+          fontSize: 21,
+          fontWeight: 800,
+          effect: 'clean',
+          outlineWidth: 0,
+          color: side === 'after' ? '#090D16' : '#FFFFFF',
+          x: badgeX,
+          y: badgeY,
+          w: badgeW - 16,
+          h: 34,
+        })
+      );
+    }
+  };
+
+  if (composition === 'divisoria') {
+    const split = Math.max(10, Math.min(90, config.beforeAfterSplitPercent ?? 50));
+    const baLayer: BeforeAfterLayer = {
+      id: makeId('ba'),
+      type: 'before-after',
+      name: 'Comparativo Antes & Depois',
+      beforeAssetId: beforeId,
+      afterAssetId: afterId,
+      splitPercent: split,
+      orientation: config.beforeAfterOrientation || 'vertical',
+      beforeLabel,
+      afterLabel,
+      radius: 32,
+      dividerColor: accent,
+      x: 540,
+      y: photoCenterY,
+      w: 920,
+      h: photoAreaH,
+      scale: 100,
+      rotation: 0,
+      opacity: 100,
+      blend: 'source-over',
+      shadowPreset: 'soft',
+      shadowBlur: 22,
+      visible: true,
+      locked: false,
+      beforeCropZoom: beforeCfg.cropZoom,
+      beforeCropX: beforeCfg.cropX,
+      beforeCropY: beforeCfg.cropY,
+      beforeFitMode: beforeCfg.fitMode,
+      beforeLetterboxMode: beforeCfg.letterboxMode,
+      beforeLetterboxColor: beforeCfg.letterboxColor,
+      ...(beforeCfg.grading ? { beforeGrading: beforeCfg.grading } : {}),
+      afterCropZoom: afterCfg.cropZoom,
+      afterCropX: afterCfg.cropX,
+      afterCropY: afterCfg.cropY,
+      afterFitMode: afterCfg.fitMode,
+      afterLetterboxMode: afterCfg.letterboxMode,
+      afterLetterboxColor: afterCfg.letterboxColor,
+      ...(afterCfg.grading ? { afterGrading: afterCfg.grading } : {}),
+    };
+    layers.push(baLayer);
+  } else if (composition === 'lado-a-lado') {
+    const gap = 20;
+    const colW = 450;
+    addFrameSlot('before', beforeId, beforeCfg, beforeLabel, 540 - colW / 2 - gap / 2, photoCenterY, colW, photoAreaH, 28);
+    addFrameSlot('after', afterId, afterCfg, afterLabel, 540 + colW / 2 + gap / 2, photoCenterY, colW, photoAreaH, 28);
+  } else if (composition === 'empilhado') {
+    const gap = 20;
+    const rowH = Math.max(180, Math.floor((photoAreaH - gap) / 2));
+    const topY = photoTop + rowH / 2;
+    const bottomY = photoTop + rowH + gap + rowH / 2;
+    addFrameSlot('before', beforeId, beforeCfg, beforeLabel, 540, topY, 920, rowH, 28);
+    addFrameSlot('after', afterId, afterCfg, afterLabel, 540, bottomY, 920, rowH, 28);
+  } else {
+    // 'capa-carrossel'
+    const barH = 74;
+    const innerH = Math.max(300, photoAreaH - barH - 18);
+    const innerY = photoTop + innerH / 2 + 6;
+    const colW = 446;
+    const gap = 22;
+    layers.push(
+      makeShape({
+        name: 'Card Capa Carrossel',
+        x: 540,
+        y: photoCenterY,
+        w: 944,
+        h: photoAreaH,
+        fillColor: '#0F1C2E',
+        strokeColor: accent,
+        strokeWidth: 3,
+        opacity: 94,
+        radius: 34,
+        shadowPreset: 'soft',
+        shadowBlur: 24,
+      })
+    );
+    addFrameSlot('before', beforeId, beforeCfg, beforeLabel, 540 - colW / 2 - gap / 2, innerY, colW, innerH, 24);
+    addFrameSlot('after', afterId, afterCfg, afterLabel, 540 + colW / 2 + gap / 2, innerY, colW, innerH, 24);
+    layers.push(
+      makeText({
+        name: 'Chamada Carrossel',
+        text: 'DESLIZE PARA VER A EVOLUÇÃO →',
+        fontFamily: 'Montserrat',
+        fontSize: 22,
+        fontWeight: 800,
+        effect: 'clean',
+        outlineWidth: 0,
+        color: accent,
+        x: 540,
+        y: photoBottom - barH / 2 + 4,
+        w: 860,
+        h: 42,
+      })
+    );
+  }
+
+  if (subtext) {
+    layers.push(
+      makeShape({
+        name: 'Card Observação',
+        x: 540,
+        y: obsY,
+        w: 920,
+        h: obsHeight,
+        fillColor: '#0F1C2E',
+        strokeColor: accent,
+        strokeWidth: 3,
+        opacity: 96,
+        radius: 26,
+      }),
+      makeText({
+        name: 'Observação do Período',
+        text: subtext,
+        fontFamily: 'Plus Jakarta Sans',
+        fontSize: subtext.length > 90 ? 27 : 31,
+        fontWeight: 600,
+        effect: 'clean',
+        outlineWidth: 0,
+        color: '#E2E8F0',
+        lineHeight: 1.35,
+        x: 540,
+        y: obsY,
+        w: 840,
+        maxWidth: 840,
+        h: obsHeight - 28,
+      })
+    );
+  }
+
+  if (brand.handle) {
+    layers.push(
+      makeText({
+        name: 'Perfil',
+        text: brand.handle,
+        fontFamily: 'JetBrains Mono',
+        fontSize: 26,
+        effect: 'clean',
+        outlineWidth: 0,
+        color: accent,
+        x: 540,
+        y: isFeed ? H - 52 : H - 120,
+        w: 720,
+        h: 48,
+      })
+    );
+  }
+
+  story.layers = layers;
+  return story;
+}
+
 export function buildQuickCreateStories(
   config: QuickCreateConfig,
   brand: BrandKit
 ): { format: CanvasFormatId; stories: StoryDoc[] } {
   if (config.layoutId === 'ranking-semanal') {
     return buildQuickCreateRankingStories(config, brand);
+  }
+  if (config.layoutId === 'antes-depois') {
+    return {
+      format: config.beforeAfterFormat || 'story-9-16',
+      stories: [buildQuickCreateBeforeAfterStory(config, brand)],
+    };
   }
   return {
     format: 'story-9-16',
