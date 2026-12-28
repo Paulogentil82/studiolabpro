@@ -43,6 +43,7 @@ import {
   StoragePersistenceError,
 } from '../storage/indexedDB';
 import { persistNewQuickProject } from '../storage/quickCreateProject';
+import { shareImageFileSafely } from '../storage/exportManager';
 import {
   BackupSummary,
   buildActiveProjectSnapshot,
@@ -277,6 +278,8 @@ interface StudioContextValue {
   setTemplateLibraryOpen: (open: boolean) => void;
   quickCreateOpen: boolean;
   setQuickCreateOpen: (open: boolean) => void;
+  exportModalOpen: boolean;
+  setExportModalOpen: (open: boolean) => void;
   applyBuiltInTemplate: (
     id: BuiltInTemplateId,
     opts?: { mode?: 'replace' | 'new-story'; includeBrandLogo?: boolean }
@@ -311,6 +314,8 @@ interface StudioContextValue {
   exportAllStoriesZip: () => Promise<void>;
   exportCarouselStripPng: () => void;
   exportMultiFormatZip: () => Promise<void>;
+  renderStoryToOffscreenCanvas: (story: StoryDoc, formatOverride?: CanvasFormatId) => HTMLCanvasElement;
+  triggerBlobDownload: (blob: Blob, fileName: string) => void;
   shareCurrentStory: () => Promise<void>;
   copyCurrentStoryPng: () => Promise<void>;
   exportIsolatedLayerPng: (layerId: string, mode: 'copy' | 'download') => Promise<void>;
@@ -415,6 +420,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
   const [templateLibraryOpen, setTemplateLibraryOpen] = useState(false);
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   const canvasFormatSpec = useMemo(() => getCanvasFormatSpec(canvasFormat), [canvasFormat]);
 
@@ -2416,6 +2422,21 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     []
   );
 
+  const triggerBlobDownload = useCallback((blob: Blob, fileName: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    window.setTimeout(() => {
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, 10000);
+  }, []);
+
   const triggerCanvasPngDownload = useCallback(
     async (canvas: HTMLCanvasElement, fileName: string): Promise<boolean> => {
       const triggerAnchor = (href: string, revokeAfter = false) => {
@@ -4400,6 +4421,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setTemplateLibraryOpen,
     quickCreateOpen,
     setQuickCreateOpen,
+    exportModalOpen,
+    setExportModalOpen,
     applyBuiltInTemplate,
     createBlankStory,
     applyQuickCreateStory,
@@ -4419,6 +4442,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     exportAllStoriesZip,
     exportCarouselStripPng,
     exportMultiFormatZip,
+    renderStoryToOffscreenCanvas: renderCleanOffscreen,
+    triggerBlobDownload,
     shareCurrentStory,
     copyCurrentStoryPng,
     exportIsolatedLayerPng,

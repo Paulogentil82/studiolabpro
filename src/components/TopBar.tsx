@@ -62,6 +62,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
     setProjectsModalOpen,
     setTemplateLibraryOpen,
     setQuickCreateOpen,
+    setExportModalOpen,
     saveStatus,
     saveErrorMessage,
   } = useStudio();
@@ -453,6 +454,25 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
               </div>
 
               <div className="space-y-1 border-t border-white/10 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPackMenuOpen(false);
+                    setExportModalOpen(true);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#845EF7]/15 hover:bg-[#845EF7]/25 border border-[#845EF7]/30 text-left flex items-start gap-2 transition mb-1"
+                >
+                  <FolderArchive className="w-4 h-4 text-[#A78BFA] shrink-0 mt-0.5" />
+                  <div>
+                    <span className="block font-bold text-white">
+                      Exportação Organizada
+                    </span>
+                    <span className="block text-[10px] text-slate-300">
+                      Selecionar páginas, prévia, ZIP numerado e compartilhar
+                    </span>
+                  </div>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleZip}

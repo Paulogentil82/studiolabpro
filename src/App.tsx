@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { CanvasStage } from './components/CanvasStage/CanvasStage';
+import { ExportModal } from './components/ExportModal';
 import { FeedPlannerModal } from './components/FeedPlannerModal';
 import { RightInspector } from './components/Inspector/RightInspector';
 import { MagicCutoutModal } from './components/MagicCutoutModal';
@@ -44,6 +45,7 @@ const StudioWorkspace: React.FC = () => {
       <QuickEditModal />
       <TemplateLibraryModal />
       <QuickCreateModal />
+      <ExportModal />
       <StoryPreviewModal />
       <ProjectsModal />
       <RestoreConfirmModal />

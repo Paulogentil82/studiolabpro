@@ -7,6 +7,7 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
 import { chromium } from 'playwright';
+import JSZip from 'jszip';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4463,6 +4464,169 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       );
     } finally {
       await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B40 — Exportação Organizada PH Personal: página atual, seleção parcial, ZIP numerado, adaptação 9:16/4:5, falha e fallback de compartilhamento
+  // -------------------------------------------------------------------------
+  it('B40 — Exportação Organizada: página atual, seleção parcial, ZIP numerado (JSZip), adaptação 4:5 sem alterar projeto, fallback de compartilhamento e erro real', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-export-b40-'));
+    tmpDirs.push(tmpDir);
+    const photoA = path.join(tmpDir, 'a.png');
+    const photoB = path.join(tmpDir, 'b.png');
+    fs.writeFileSync(photoA, Buffer.from(PNG_RED.split(',')[1], 'base64'));
+    fs.writeFileSync(photoB, Buffer.from(PNG_GREEN.split(',')[1], 'base64'));
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForTimeout(800);
+
+      // 1. Create a 3-page project: Evolução (Lado a lado 2 fotos) + Ranking (com empate) + 3rd page
+      await page.locator('button[title="Abrir Criador de Comparativos de Evolução"]').click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.locator('input[aria-label="Escolher foto Antes"]').setInputFiles(photoA);
+      await qc.locator('input[aria-label="Escolher foto Depois"]').setInputFiles(photoB);
+      await qc.getByRole('button', { name: 'Lado a lado', exact: true }).click();
+      await qc.getByRole('button', { name: 'Story 9:16', exact: true }).click();
+      await qc.getByRole('button', { name: 'Substituir atual', exact: true }).click();
+      await qc.getByRole('button', { name: 'Confirmar substituição', exact: true }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(600);
+
+      // Add 2nd page: Ranking com empate
+      await page.locator('button[title="Abrir Criador de Rankings PH Personal"]').click();
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo', exact: true }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(600);
+
+      // Add 3rd page via Quick Create Foto com título
+      await page.getByRole('button', { name: 'Criar Rápido', exact: true }).click();
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo', exact: true }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      // 2. Open Exportação Organizada from Revisar & Lote dropdown
+      await page.getByRole('button', { name: /Revisar & Lote/ }).click();
+      await page.getByRole('button', { name: /Exportação Organizada/ }).click();
+      const em = page.locator('div[role="dialog"][aria-label="Exportação Organizada"]');
+      await em.waitFor({ state: 'visible' });
+
+      // 3. Single page ("Página atual") -> Baixar PNG -> 1080x1920
+      await em.getByRole('button', { name: 'Página atual', exact: true }).click();
+      const [dlSingle] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        em.getByRole('button', { name: 'Baixar PNG', exact: true }).click(),
+      ]);
+      const singlePng = path.join(tmpDir, 'b40-single.png');
+      await dlSingle.saveAs(singlePng);
+      const singleDim = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+        return { w: img.naturalWidth, h: img.naturalHeight };
+      }, fs.readFileSync(singlePng).toString('base64'));
+      assert.deepEqual(singleDim, { w: 1080, h: 1920 });
+
+      // 4. Share unsupported fallback -> clear message + Baixar PNG agora
+      await em.evaluate(() => {
+        Object.defineProperty(navigator, 'canShare', { value: () => false, configurable: true });
+      });
+      await em.getByRole('button', { name: 'Compartilhar', exact: true }).click();
+      await em.getByTestId('export-modal-status').waitFor({ state: 'visible' });
+      assert.match(await em.getByTestId('export-modal-status').innerText(), /Compartilhamento nativo/);
+      await em.getByRole('button', { name: 'Baixar PNG agora', exact: true }).waitFor({ state: 'visible' });
+
+      // 5. Partial selection (uncheck page 2, keep pages 1 and 3) -> Baixar ZIP (2) -> verify exact 2 entries in JSZip
+      await em.getByRole('button', { name: 'Marcar todas', exact: true }).click();
+      await em.locator('button', { hasText: '02 ·' }).first().click();
+      const [dlZip916] = await Promise.all([
+        page.waitForEvent('download', { timeout: 20000 }),
+        em.getByRole('button', { name: 'Baixar ZIP (2)', exact: true }).click(),
+      ]);
+      const zipPath916 = path.join(tmpDir, 'b40-916.zip');
+      await dlZip916.saveAs(zipPath916);
+      const zip916 = await JSZip.loadAsync(fs.readFileSync(zipPath916));
+      const files916 = Object.keys(zip916.files).sort();
+      assert.equal(files916.length, 2, 'ZIP parcial deve conter exatamente 2 páginas');
+      assert.ok(files916[0].startsWith('01_') && files916[1].startsWith('02_'));
+
+      // 6. Select Feed 4:5 output format -> warning visible -> Baixar ZIP (2) -> verify 1080x1350 PNGs inside ZIP & original project untouched
+      await em.getByRole('button', { name: /4:5/ }).click();
+      await em.getByTestId('export-format-adapt-warning').waitFor({ state: 'visible' });
+      const [dlZip45] = await Promise.all([
+        page.waitForEvent('download', { timeout: 20000 }),
+        em.getByRole('button', { name: 'Baixar ZIP (2)', exact: true }).click(),
+      ]);
+      const zipPath45 = path.join(tmpDir, 'b40-45.zip');
+      await dlZip45.saveAs(zipPath45);
+      const zip45 = await JSZip.loadAsync(fs.readFileSync(zipPath45));
+      const first45B64 = await zip45.file(Object.keys(zip45.files).sort()[0]).async('base64');
+      const dim45 = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+        return { w: img.naturalWidth, h: img.naturalHeight };
+      }, first45B64);
+      assert.deepEqual(dim45, { w: 1080, h: 1350 });
+
+      // 7. Simulated export error (toBlob -> null) shows real error without false success
+      await em.getByRole('button', { name: 'Página atual', exact: true }).click();
+      await page.evaluate(() => {
+        window.__origToBlob = HTMLCanvasElement.prototype.toBlob;
+        HTMLCanvasElement.prototype.toBlob = function (cb) { cb(null); };
+      });
+      await em.getByRole('button', { name: 'Baixar PNG', exact: true }).click();
+      await em.getByTestId('export-modal-error').waitFor({ state: 'visible' });
+      await page.evaluate(() => {
+        if (window.__origToBlob) HTMLCanvasElement.prototype.toBlob = window.__origToBlob;
+      });
+
+      // Original project format & pages remain untouched
+      const stAfter = await readAllRawIDBStores(page);
+      assert.equal(stAfter.workspace[0].canvasFormat, 'story-9-16');
+      assert.equal(stAfter.workspace[0].stories.length, 3);
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B41 — Exportação Organizada no Celular (390x844) e Offline
+  // -------------------------------------------------------------------------
+  it('B41 — Exportação Organizada no celular (390x844) e em modo offline: abre pela barra móvel e exporta PNG', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-export-b41-'));
+    tmpDirs.push(tmpDir);
+    const ctxMobile = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+    try {
+      const mpage = await ctxMobile.newPage();
+      await mpage.goto(baseUrl, { waitUntil: 'load' });
+      await mpage.waitForSelector('header', { timeout: 15000 });
+      await mpage.waitForTimeout(1000);
+
+      // Go offline and open Exportação Organizada via mobile bottom bar "Exportar"
+      await ctxMobile.setOffline(true);
+      await mpage.locator('nav[aria-label="Navegação do editor no celular"]').getByRole('button', { name: 'Exportar' }).click();
+      const em = mpage.locator('div[role="dialog"][aria-label="Exportação Organizada"]');
+      await em.waitFor({ state: 'visible' });
+      await em.getByRole('button', { name: 'Página atual', exact: true }).click();
+      const [dlOffline] = await Promise.all([
+        mpage.waitForEvent('download', { timeout: 15000 }),
+        em.getByRole('button', { name: 'Baixar PNG', exact: true }).click(),
+      ]);
+      const pngOffline = path.join(tmpDir, 'b41-offline.png');
+      await dlOffline.saveAs(pngOffline);
+      assert.ok(fs.statSync(pngOffline).size > 1000);
+    } finally {
+      await ctxMobile.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

@@ -47,6 +47,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenMobileLaye
     setActiveTab,
     setQuickCreateOpen,
     setTemplateLibraryOpen,
+    setExportModalOpen,
     saveNow,
     copyCurrentStoryPng,
     shareCurrentStory,
@@ -241,6 +242,17 @@ export const RightInspector: React.FC<RightInspectorProps> = ({ onOpenMobileLaye
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => {
+            setMobileSheetOpen(false);
+            setExportModalOpen(true);
+          }}
+          className="min-w-[60px] min-h-[44px] px-2 py-1 rounded-xl flex flex-col items-center justify-center gap-0.5 text-emerald-200 bg-emerald-500/15 border border-emerald-400/35 shrink-0"
+        >
+          <FolderArchive className="w-4 h-4 text-emerald-400" />
+          <span className="text-[10px] font-bold whitespace-nowrap">Exportar</span>
+        </button>
       </nav>
     </>
   );

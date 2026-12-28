@@ -48,6 +48,14 @@ import {
 } from '../libraryPreferences';
 import { persistNewQuickProject } from '../quickCreateProject';
 import {
+  buildOrganizedExportFileName,
+  buildOrganizedZipBlob,
+  resolveSelectedStoriesForExport,
+  sanitizeExportFilename,
+  shareImageFileSafely,
+} from '../exportManager';
+import JSZip from 'jszip';
+import {
   BrandKit,
   ProjectRecord,
   SavedSticker,
@@ -3541,6 +3549,107 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(retryAfterDoubleFail.newProject?.id, doubleFailReturn.orphanProjectId);
     assert.equal(savedProjectsMap.size, 2, 'Retry após falha dupla não deve criar projeto duplicado');
     assert.equal(retryAfterDoubleFail.updatedProjects?.length, 2, 'Lista final de projetos não deve conter duplicata do ID reaproveitado');
+  });
+
+  it('P13.1 — Exportação Organizada: nomes seguros com acentos, seleção parcial em ordem e ZIP numerado real', async () => {
+    assert.equal(sanitizeExportFilename('Evolução PH · Treino & Ação!!'), 'evolucao-ph-treino-acao');
+    assert.equal(sanitizeExportFilename('   '), 'arte-ph');
+
+    assert.equal(buildOrganizedExportFileName(0, 'Avaliação Física #1', 1), 'avaliacao-fisica-1.png');
+    assert.equal(
+      buildOrganizedExportFileName(0, 'Avaliação Física #1', 3),
+      '01_avaliacao-fisica-1.png'
+    );
+    assert.equal(
+      buildOrganizedExportFileName(1, 'Avaliação Física #1', 3),
+      '02_avaliacao-fisica-1.png'
+    );
+
+    const s1 = createDefaultStory('Capa');
+    const s2 = createDefaultStory('Meio');
+    const s3 = createDefaultStory('Fim');
+    const all = [s1, s2, s3];
+
+    assert.deepEqual(
+      resolveSelectedStoriesForExport(all, 'current', s2.id, []).map((s) => s.id),
+      [s2.id]
+    );
+    // Seleção passada fora de ordem [s3, s1] deve preservar a ordem original do projeto [s1, s3] e excluir s2
+    assert.deepEqual(
+      resolveSelectedStoriesForExport(all, 'selected', s1.id, [s3.id, s1.id]).map((s) => s.id),
+      [s1.id, s3.id]
+    );
+    assert.deepEqual(
+      resolveSelectedStoriesForExport(all, 'all', s1.id, []).map((s) => s.id),
+      [s1.id, s2.id, s3.id]
+    );
+
+    // ZIP com entradas numeradas e verificação real de conteúdo
+    const emptyZip = await buildOrganizedZipBlob([]);
+    assert.equal(emptyZip.ok, false);
+
+    const zipRes = await buildOrganizedZipBlob([
+      {
+        fileName: buildOrganizedExportFileName(0, 'Carrossel Evolução', 2),
+        blob: new Blob(['png-1'], { type: 'image/png' }),
+      },
+      {
+        fileName: buildOrganizedExportFileName(1, 'Carrossel Evolução', 2),
+        blob: new Blob(['png-2'], { type: 'image/png' }),
+      },
+    ]);
+    assert.equal(zipRes.ok, true);
+    assert.ok(zipRes.blob);
+
+    const loaded = await JSZip.loadAsync(await zipRes.blob.arrayBuffer());
+    const names = Object.keys(loaded.files).sort();
+    assert.deepEqual(names, ['01_carrossel-evolucao.png', '02_carrossel-evolucao.png']);
+  });
+
+  it('P13.2 — Compartilhamento nativo seguro: trata ausência de suporte, cancelamento (AbortError) e sucesso sem falso positivo', async () => {
+    const prevNav = globalThis.navigator;
+    const file = new File([new Uint8Array([1, 2, 3])], 'teste.png', { type: 'image/png' });
+
+    try {
+      // Sem navigator.share -> unsupported
+      Object.defineProperty(globalThis, 'navigator', {
+        value: {},
+        configurable: true,
+      });
+      const unsup = await shareImageFileSafely(file, 'Teste');
+      assert.equal(unsup.status, 'unsupported');
+
+      // Usuário cancela (AbortError) -> cancelled
+      Object.defineProperty(globalThis, 'navigator', {
+        value: {
+          canShare: () => true,
+          share: async () => {
+            const err = new Error('User cancelled');
+            err.name = 'AbortError';
+            throw err;
+          },
+        },
+        configurable: true,
+      });
+      const cancelled = await shareImageFileSafely(file, 'Teste');
+      assert.equal(cancelled.status, 'cancelled');
+
+      // Sucesso -> shared
+      Object.defineProperty(globalThis, 'navigator', {
+        value: {
+          canShare: () => true,
+          share: async () => {},
+        },
+        configurable: true,
+      });
+      const ok = await shareImageFileSafely(file, 'Teste');
+      assert.equal(ok.status, 'shared');
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', {
+        value: prevNav,
+        configurable: true,
+      });
+    }
   });
 });
 

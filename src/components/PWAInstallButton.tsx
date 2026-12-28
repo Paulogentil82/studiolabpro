@@ -101,7 +101,7 @@ export const OfflineIndicator: React.FC = () => {
 
   return (
     <div
-      className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-full bg-amber-500/90 backdrop-blur-md px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-xl border border-amber-300/60"
+      className="fixed bottom-20 lg:bottom-4 left-4 right-4 sm:right-auto z-40 pointer-events-none flex items-center gap-2 rounded-full bg-amber-500/90 backdrop-blur-md px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-xl border border-amber-300/60"
       title="Edição e salvamento locais ativos. Fontes externas do Google usam cache prévio ou fontes do sistema."
     >
       <WifiOff className="w-3.5 h-3.5" />
