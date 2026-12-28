@@ -46,6 +46,7 @@ import {
   saveLibraryPreferences,
   toggleFavoriteTemplate,
 } from '../libraryPreferences';
+import { persistNewQuickProject } from '../quickCreateProject';
 import {
   BrandKit,
   ProjectRecord,
@@ -3393,6 +3394,85 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.ok(restoredLegacyBa && restoredLegacyBa.type === 'before-after');
     assert.equal(restoredLegacyBa.beforeGrading, undefined);
     assert.equal(restoredLegacyBa.afterGrading, undefined);
+  });
+
+  it('P12.3 — persistNewQuickProject: trata falhas simuladas em cada etapa (projeto anterior, novo projeto e workspace com rollback) e permite nova tentativa com sucesso', async () => {
+    const story = createDefaultStory('Novo Comparativo');
+    const prevProject: ProjectRecord = {
+      id: 'proj_anterior_916',
+      name: 'Projeto Anterior',
+      canvasFormat: 'story-9-16',
+      audio: null,
+      captionData: { caption: '', hashtags: '' },
+      stories: [createDefaultStory('Página Anterior')],
+      currentStoryId: 'prev_story',
+      brand: makeBrand(undefined),
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const input = {
+      stories: [story],
+      format: 'feed-4-5' as const,
+      formatShortLabel: '4:5',
+      brand: makeBrand(undefined),
+      defaultCaption: { caption: '', hashtags: '' },
+    };
+
+    // 1. Falha ao salvar projeto anterior -> aborta sem chamar saveProject/saveWorkspace
+    let savedProjCalls = 0;
+    let savedWsCalls = 0;
+    const failFlush = await persistNewQuickProject(input, {
+      flushPrevious: async () => ({ ok: false, updatedProjects: [prevProject], error: 'Cota excedida no projeto anterior' }),
+      saveProject: async () => { savedProjCalls++; return { ok: true }; },
+      saveWorkspace: async () => { savedWsCalls++; return { ok: true }; },
+      deleteProject: async () => {},
+    });
+    assert.equal(failFlush.ok, false);
+    assert.match(failFlush.error || '', /Cota excedida/);
+    assert.equal(savedProjCalls, 0);
+    assert.equal(savedWsCalls, 0);
+
+    // 2. Falha ao gravar novo projeto -> aborta sem chamar saveWorkspace
+    savedWsCalls = 0;
+    const failSaveProj = await persistNewQuickProject(input, {
+      flushPrevious: async () => ({ ok: true, updatedProjects: [prevProject] }),
+      saveProject: async () => ({ ok: false, error: 'Falha ao gravar novo projeto' }),
+      saveWorkspace: async () => { savedWsCalls++; return { ok: true }; },
+      deleteProject: async () => {},
+    });
+    assert.equal(failSaveProj.ok, false);
+    assert.match(failSaveProj.error || '', /Falha ao gravar novo projeto/);
+    assert.equal(savedWsCalls, 0);
+
+    // 3. Falha ao gravar workspace -> executa rollback apagando projeto órfão criado
+    const deletedIds: string[] = [];
+    const savedIds: string[] = [];
+    const failWs = await persistNewQuickProject(input, {
+      flushPrevious: async () => ({ ok: true, updatedProjects: [prevProject] }),
+      saveProject: async (p) => { savedIds.push(p.id); return { ok: true }; },
+      saveWorkspace: async () => ({ ok: false, error: 'Falha ao gravar workspace' }),
+      deleteProject: async (id) => { deletedIds.push(id); },
+      now: () => 2000,
+    });
+    assert.equal(failWs.ok, false);
+    assert.match(failWs.error || '', /Falha ao gravar workspace/);
+    assert.equal(savedIds.length, 1);
+    assert.deepEqual(deletedIds, savedIds, 'Projeto órfão deve ser removido em rollback quando saveWorkspace falhar');
+
+    // 4. Nova tentativa após falha -> sucesso completo preservando projeto anterior
+    const retryOk = await persistNewQuickProject(input, {
+      flushPrevious: async () => ({ ok: true, updatedProjects: [prevProject] }),
+      saveProject: async () => ({ ok: true }),
+      saveWorkspace: async () => ({ ok: true }),
+      deleteProject: async () => {},
+      now: () => 3000,
+    });
+    assert.equal(retryOk.ok, true);
+    assert.ok(retryOk.newProject);
+    assert.equal(retryOk.newProject.canvasFormat, 'feed-4-5');
+    assert.equal(retryOk.updatedProjects?.length, 2);
+    assert.ok(retryOk.updatedProjects?.some((p) => p.id === prevProject.id && p.canvasFormat === 'story-9-16'));
   });
 });
 

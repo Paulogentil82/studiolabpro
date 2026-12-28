@@ -4376,6 +4376,96 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B39 — Falha simulada ao criar novo projeto na Criação Rápida: mantém modal/ajustes abertos, exibe erro e permite tentar novamente sem duplicar
+  // -------------------------------------------------------------------------
+  it('B39 — Criação Rápida (novo projeto): falha de armazenamento mantém modal e ajustes intactos, exibe erro e retry funciona sem duplicar', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-fail-retry-b39-'));
+    tmpDirs.push(tmpDir);
+    const photoA = path.join(tmpDir, 'a.png');
+    const photoB = path.join(tmpDir, 'b.png');
+    fs.writeFileSync(photoA, Buffer.from(PNG_RED.split(',')[1], 'base64'));
+    fs.writeFileSync(photoB, Buffer.from(PNG_GREEN.split(',')[1], 'base64'));
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForTimeout(800);
+
+      // 1. Create initial 9:16 project with content
+      await page.getByRole('button', { name: 'Criar Rápido', exact: true }).click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+      const storesBefore = await readAllRawIDBStores(page);
+      const projCountBefore = storesBefore.projects.length;
+      const prevProjId = storesBefore.workspace[0].activeProjectId;
+
+      // 2. Open Evolução in Feed 4:5 with custom headline and photos
+      await page.locator('button[title="Abrir Criador de Comparativos de Evolução"]').click();
+      await qc.waitFor({ state: 'visible' });
+      await qc.locator('input[aria-label="Escolher foto Antes"]').setInputFiles(photoA);
+      await qc.locator('input[aria-label="Escolher foto Depois"]').setInputFiles(photoB);
+      await qc.getByRole('button', { name: 'Lado a lado', exact: true }).click();
+      await qc.getByRole('button', { name: 'Feed 4:5', exact: true }).click();
+      await qc.getByLabel('Frase principal do Story').fill('TITULO PRESERVADO APOS FALHA');
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo', exact: true }).click();
+      await qc.getByTestId('quick-create-format-conflict').waitFor({ state: 'visible' });
+
+      // 3. Simulate storage failure (IDB put + localStorage setItem)
+      await page.evaluate(() => {
+        window.__origIdbPut = IDBObjectStore.prototype.put;
+        window.__origLsSetItem = Storage.prototype.setItem;
+        IDBObjectStore.prototype.put = function () {
+          throw new DOMException('Falha simulada de gravação', 'QuotaExceededError');
+        };
+        Storage.prototype.setItem = function () {
+          throw new DOMException('Falha simulada no localStorage', 'QuotaExceededError');
+        };
+      });
+
+      const createBtn = qc.getByRole('button', { name: /Criar novo projeto em Feed Retrato \(4:5\)/ });
+      await createBtn.click();
+      await qc.getByTestId('quick-create-error').waitFor({ state: 'visible', timeout: 10000 });
+
+      // Modal must remain open with user headline and conflict dialog intact
+      assert.equal(await qc.isVisible(), true);
+      assert.equal(await qc.getByLabel('Frase principal do Story').inputValue(), 'TITULO PRESERVADO APOS FALHA');
+
+      // Previous 9:16 project must remain intact
+      const storesDuringErr = await readAllRawIDBStores(page);
+      assert.equal(storesDuringErr.workspace[0].canvasFormat, 'story-9-16');
+      assert.equal(storesDuringErr.workspace[0].activeProjectId, prevProjId);
+
+      // 4. Restore storage and retry (including rapid double-click check -> only 1 new project created)
+      await page.evaluate(() => {
+        if (window.__origIdbPut) IDBObjectStore.prototype.put = window.__origIdbPut;
+        if (window.__origLsSetItem) Storage.prototype.setItem = window.__origLsSetItem;
+      });
+
+      await createBtn.dblclick();
+      await qc.waitFor({ state: 'hidden', timeout: 10000 });
+      await page.waitForTimeout(900);
+
+      const storesAfterRetry = await readAllRawIDBStores(page);
+      assert.equal(storesAfterRetry.workspace[0].canvasFormat, 'feed-4-5');
+      assert.equal(storesAfterRetry.projects.length, projCountBefore + 1, 'Não deve duplicar projetos em clique repetido');
+      assert.ok(storesAfterRetry.projects.some((p) => p.id === prevProjId && p.canvasFormat === 'story-9-16'));
+      const newStory = storesAfterRetry.workspace[0].stories[0];
+      assert.ok(
+        newStory.layers.some((l) => l.type === 'sticker' && l.text === 'TITULO PRESERVADO APOS FALHA'),
+        'Título preservado após falha deve estar no novo projeto criado'
+      );
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 

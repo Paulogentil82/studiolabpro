@@ -42,6 +42,7 @@ import {
   saveWorkspaceDB,
   StoragePersistenceError,
 } from '../storage/indexedDB';
+import { persistNewQuickProject } from '../storage/quickCreateProject';
 import {
   BackupSummary,
   buildActiveProjectSnapshot,
@@ -286,7 +287,7 @@ interface StudioContextValue {
     rawStories: StoryDoc[],
     sourceFormat?: CanvasFormatId,
     mode?: 'replace' | 'new-story' | 'new-project'
-  ) => Promise<void> | void;
+  ) => Promise<{ ok: boolean; error?: string }>;
   replaceImageLayerPhoto: (layerId: string, file: File) => Promise<boolean>;
   applySequencePack: (
     packId: SequencePackId,
@@ -3608,71 +3609,68 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [demoPhotos, flushActiveProjectSnapshot, activateProjectRecord, showToast, reportStorageError]
   );
 
+  const applyingQuickCreateRef = useRef(false);
+
   const applyQuickCreateStories = useCallback(
     async (
       rawStories: StoryDoc[],
       sourceFormat: CanvasFormatId = 'story-9-16',
       mode: 'replace' | 'new-story' | 'new-project' = 'new-story'
-    ) => {
-      if (!rawStories.length) return;
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!rawStories.length) {
+        return { ok: false, error: 'Nenhuma página foi gerada para abrir.' };
+      }
+      if (applyingQuickCreateRef.current) {
+        return { ok: false, error: 'Operação já em andamento. Aguarde...' };
+      }
       const fmt = stateRef.current.canvasFormat;
 
       if (mode === 'new-project') {
+        applyingQuickCreateRef.current = true;
         setSaveStatus('saving');
-        const flushRes = await flushActiveProjectSnapshot();
-        if (!flushRes.ok) {
-          const msg = flushRes.error || 'Falha ao salvar projeto atual.';
+        try {
+          const spec = getCanvasFormatSpec(sourceFormat);
+          const res = await persistNewQuickProject(
+            {
+              stories: rawStories,
+              format: sourceFormat,
+              formatShortLabel: spec.shortLabel,
+              brand: stateRef.current.brand,
+              defaultCaption: DEFAULT_CAPTION,
+            },
+            {
+              flushPrevious: flushActiveProjectSnapshot,
+              saveProject: saveProjectDB,
+              saveWorkspace: saveWorkspaceDB,
+              deleteProject: deleteProjectDB,
+            }
+          );
+
+          if (!res.ok || !res.newProject || !res.updatedProjects) {
+            const msg = res.error || 'Falha ao salvar o novo projeto no armazenamento local.';
+            setSaveStatus('error');
+            setSaveErrorMessage(msg);
+            showToast(`Não foi possível criar novo projeto: ${msg}`);
+            return { ok: false, error: msg };
+          }
+
+          stateRef.current.projects = res.updatedProjects;
+          setProjects(res.updatedProjects);
+          activateProjectRecord(res.newProject);
+          pushSnapshot(res.newProject.stories, res.newProject.currentStoryId, null);
+          setSaveStatus('saved');
+          setSaveErrorMessage(null);
+          showToast(`Novo projeto criado em ${spec.label}!`);
+          return { ok: true };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Erro ao criar novo projeto.';
           setSaveStatus('error');
           setSaveErrorMessage(msg);
           showToast(`Não foi possível criar novo projeto: ${msg}`);
-          return;
+          return { ok: false, error: msg };
+        } finally {
+          applyingQuickCreateRef.current = false;
         }
-
-        const now = Date.now();
-        const spec = getCanvasFormatSpec(sourceFormat);
-        const firstTitle = rawStories[0]?.name?.trim() || 'Criação Rápida';
-        const name = `${firstTitle} (${spec.shortLabel})`;
-        const newProj: ProjectRecord = {
-          id: `proj_${now}_${Math.random().toString(36).slice(2, 5)}`,
-          name,
-          canvasFormat: sourceFormat,
-          audio: null,
-          captionData: { ...DEFAULT_CAPTION },
-          stories: clone(rawStories),
-          currentStoryId: rawStories[0].id,
-          brand: clone(stateRef.current.brand),
-          createdAt: now,
-          updatedAt: now,
-        };
-        const saveRes = await saveProjectDB(newProj);
-        if (!saveRes.ok) {
-          reportStorageError(saveRes.error);
-          return;
-        }
-        const nextProjects = [newProj, ...flushRes.updatedProjects];
-        stateRef.current.projects = nextProjects;
-        setProjects(nextProjects);
-        activateProjectRecord(newProj);
-        pushSnapshot(rawStories, rawStories[0].id, null);
-        const wsRes = await saveWorkspaceDB({
-          key: 'main',
-          activeProjectId: newProj.id,
-          canvasFormat: newProj.canvasFormat,
-          audio: null,
-          captionData: { ...DEFAULT_CAPTION },
-          stories: clone(newProj.stories),
-          currentStoryId: newProj.currentStoryId,
-          brand: clone(newProj.brand),
-          updatedAt: now,
-        });
-        if (wsRes.ok) {
-          setSaveStatus('saved');
-          setSaveErrorMessage(null);
-        } else {
-          reportStorageError(wsRes.error);
-        }
-        showToast(`Novo projeto criado em ${spec.label}!`);
-        return;
       }
 
       if (mode === 'replace') {
@@ -3687,7 +3685,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             ? `${rawStories.length} páginas criadas no editor completo!`
             : 'Arte criada no editor completo!'
         );
-        return;
+        return { ok: true };
       }
 
       const adapted = rawStories.map((st) =>
@@ -3706,12 +3704,12 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? `${adapted.length} páginas adicionadas ao projeto!`
           : 'Página adicionada ao projeto!'
       );
+      return { ok: true };
     },
     [
       activateProjectRecord,
       flushActiveProjectSnapshot,
       pushSnapshot,
-      reportStorageError,
       setSelectionIds,
       showToast,
     ]

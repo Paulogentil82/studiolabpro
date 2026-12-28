@@ -116,11 +116,14 @@ export const QuickCreateModal: React.FC = () => {
   const [textStyle, setTextStyle] = useState<QuickCreateTextStyle>('clean');
   const [includeBrandLogo, setIncludeBrandLogo] = useState<boolean>(Boolean(brand.logoAssetId));
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [isApplying, setIsApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
   const [previewTick, setPreviewTick] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const uploadGeneration = useRef(0);
   const uploadInProgress = useRef(false);
+  const applyingRef = useRef(false);
   const pendingInitialLayout = useRef<QuickCreateLayoutId | null>(null);
 
   useEffect(() => {
@@ -191,6 +194,9 @@ export const QuickCreateModal: React.FC = () => {
       setPreviewPageIdx(0);
       setConfirmReplaceOpen(false);
       setConfirmFormatConflictOpen(false);
+      setIsApplying(false);
+      setApplyError(null);
+      applyingRef.current = false;
       setHeadline(
         meta.id === 'ranking-semanal'
           ? QUICK_RANKING_CATEGORIES[0].defaultTitle
@@ -422,13 +428,34 @@ export const QuickCreateModal: React.FC = () => {
   const hasFormatConflict = projectHasContent && activeFormat !== canvasFormat;
 
   const handleOpenInEditor = async (forcedMode?: 'replace' | 'new-story' | 'new-project') => {
-    if (uploadInProgress.current) return;
-    const mode = forcedMode || (projectHasContent ? 'new-story' : 'replace');
-    const bundle = buildQuickCreateStories(config, brand);
-    await applyQuickCreateStories(bundle.stories, bundle.format, mode);
-    setConfirmReplaceOpen(false);
-    setConfirmFormatConflictOpen(false);
-    setQuickCreateOpen(false);
+    if (uploadInProgress.current || applyingRef.current) return;
+    applyingRef.current = true;
+    setIsApplying(true);
+    setApplyError(null);
+    try {
+      const mode = forcedMode || (projectHasContent ? 'new-story' : 'replace');
+      const bundle = buildQuickCreateStories(config, brand);
+      const res = await applyQuickCreateStories(bundle.stories, bundle.format, mode);
+      if (!res?.ok) {
+        setApplyError(
+          res?.error ||
+            'Não foi possível salvar a alteração. Seus textos, fotos e ajustes foram mantidos; tente novamente.'
+        );
+        return;
+      }
+      setConfirmReplaceOpen(false);
+      setConfirmFormatConflictOpen(false);
+      setQuickCreateOpen(false);
+    } catch (err) {
+      setApplyError(
+        err instanceof Error
+          ? err.message
+          : 'Erro inesperado ao salvar projeto. Seus ajustes foram mantidos; tente novamente.'
+      );
+    } finally {
+      applyingRef.current = false;
+      setIsApplying(false);
+    }
   };
 
   const paletteSwatches = Array.from(new Set([...(brand.colors || []), ...ACCENT_PRESETS])).slice(0, 8);
@@ -1511,6 +1538,24 @@ export const QuickCreateModal: React.FC = () => {
 
         {/* Footer Actions */}
         <div className="px-4 py-3 border-t border-white/10 bg-[#090D18] shrink-0 space-y-2">
+          {applyError && (
+            <div
+              role="alert"
+              data-testid="quick-create-error"
+              className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/45 text-xs text-rose-100 flex flex-wrap items-center justify-between gap-2"
+            >
+              <span>
+                <strong>Erro ao salvar:</strong> {applyError} Seus textos, fotos e ajustes foram mantidos; tente novamente.
+              </span>
+              <button
+                type="button"
+                onClick={() => setApplyError(null)}
+                className="px-2 py-1 rounded bg-rose-500/20 hover:bg-rose-500/35 text-[11px] font-semibold text-rose-100"
+              >
+                Dispensar
+              </button>
+            </div>
+          )}
           {confirmReplaceOpen && projectHasContent ? (
             <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs">
               <span className="text-amber-100 font-semibold">
@@ -1521,17 +1566,19 @@ export const QuickCreateModal: React.FC = () => {
               <div className="flex items-center gap-2 ml-auto">
                 <button
                   type="button"
+                  disabled={isApplying}
                   onClick={() => setConfirmReplaceOpen(false)}
-                  className="min-h-[38px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200"
+                  className="min-h-[38px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 disabled:opacity-50"
                 >
                   Voltar
                 </button>
                 <button
                   type="button"
+                  disabled={isApplying}
                   onClick={() => handleOpenInEditor('replace')}
-                  className="min-h-[38px] px-3.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold"
+                  className="min-h-[38px] px-3.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold disabled:opacity-50 disabled:cursor-wait"
                 >
-                  Confirmar substituição
+                  {isApplying ? 'Salvando...' : 'Confirmar substituição'}
                 </button>
               </div>
             </div>
@@ -1546,22 +1593,25 @@ export const QuickCreateModal: React.FC = () => {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={isApplying}
                   onClick={() => handleOpenInEditor('new-story')}
-                  className="min-h-[38px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-xs font-bold text-white transition"
+                  className="min-h-[38px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-xs font-bold text-white transition disabled:opacity-50"
                 >
                   Adicionar ao projeto atual (adaptar para {projectFormatSpec.label})
                 </button>
                 <button
                   type="button"
+                  disabled={isApplying}
                   onClick={() => handleOpenInEditor('new-project')}
-                  className="min-h-[38px] px-3.5 rounded-lg accent-grad hover:opacity-95 text-xs font-extrabold text-white shadow-lg shadow-[#845EF7]/25 transition"
+                  className="min-h-[38px] px-3.5 rounded-lg accent-grad hover:opacity-95 text-xs font-extrabold text-white shadow-lg shadow-[#845EF7]/25 transition disabled:opacity-50 disabled:cursor-wait"
                 >
-                  Criar novo projeto em {formatSpec.label}
+                  {isApplying ? 'Salvando...' : `Criar novo projeto em ${formatSpec.label}`}
                 </button>
                 <button
                   type="button"
+                  disabled={isApplying}
                   onClick={() => setConfirmFormatConflictOpen(false)}
-                  className="min-h-[38px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-slate-300 ml-auto transition"
+                  className="min-h-[38px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-slate-300 ml-auto transition disabled:opacity-50"
                 >
                   Cancelar
                 </button>
@@ -1577,8 +1627,9 @@ export const QuickCreateModal: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
+                  disabled={isApplying}
                   onClick={handleCancel}
-                  className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition"
+                  className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition disabled:opacity-50"
                 >
                   Cancelar
                 </button>
@@ -1586,11 +1637,12 @@ export const QuickCreateModal: React.FC = () => {
                   {projectHasContent && (
                     <button
                       type="button"
+                      disabled={isApplying}
                       onClick={() => {
                         setConfirmFormatConflictOpen(false);
                         setConfirmReplaceOpen(true);
                       }}
-                      className="min-h-[44px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-bold text-slate-200 transition"
+                      className="min-h-[44px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-bold text-slate-200 transition disabled:opacity-50"
                     >
                       Substituir atual
                     </button>
@@ -1605,11 +1657,13 @@ export const QuickCreateModal: React.FC = () => {
                         handleOpenInEditor(projectHasContent ? 'new-story' : 'replace');
                       }
                     }}
-                    disabled={uploadingPhoto}
+                    disabled={uploadingPhoto || isApplying}
                     className="min-h-[44px] px-5 rounded-xl accent-grad hover:opacity-95 text-xs font-extrabold text-white shadow-lg shadow-[#845EF7]/25 transition disabled:opacity-50 disabled:cursor-wait"
                   >
                     {uploadingPhoto
                       ? 'Carregando foto...'
+                      : isApplying
+                      ? 'Salvando...'
                       : 'Abrir no Editor Completo'}
                   </button>
                 </div>
