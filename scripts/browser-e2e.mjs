@@ -4123,8 +4123,10 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await qc.getByLabel('Rótulo da foto Antes').fill('INÍCIO');
       await qc.getByLabel('Rótulo da foto Depois').fill('ATUAL');
 
-      // Add as new page (preserving existing page)
+      // Add as new page (project is Story 9:16, comparison is Feed 4:5 -> conflict dialog must appear)
       await qc.getByRole('button', { name: 'Abrir no Editor Completo', exact: true }).click();
+      await qc.getByTestId('quick-create-format-conflict').waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: /Adicionar ao projeto atual \(adaptar para Story \/ Reels \(9:16\)\)/ }).click();
       await qc.waitFor({ state: 'hidden' });
       await page.waitForTimeout(900);
 
@@ -4260,6 +4262,117 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       assert.equal(stMobReload.workspace[0].canvasFormat, 'feed-4-5');
     } finally {
       await ctxMobile.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B38 — Fidelidade de formato no Criador de Evolução e Ranking (9:16 <-> 4:5): criar novo projeto, adaptar, PNG exato, reload e celular
+  // -------------------------------------------------------------------------
+  it('B38 — Fidelidade de formato (9:16 <-> 4:5) no Criador de Evolução e Ranking: novo projeto preserva anterior, PNG exato, reload e celular', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-fmt-conflict-b38-'));
+    tmpDirs.push(tmpDir);
+    const photoA = path.join(tmpDir, 'a.png');
+    const photoB = path.join(tmpDir, 'b.png');
+    fs.writeFileSync(photoA, Buffer.from(PNG_RED.split(',')[1], 'base64'));
+    fs.writeFileSync(photoB, Buffer.from(PNG_GREEN.split(',')[1], 'base64'));
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForTimeout(800);
+
+      // 1. Ensure initial 9:16 project has content
+      await page.getByRole('button', { name: 'Criar Rápido', exact: true }).click();
+      const qc = page.locator('div[role="dialog"][aria-label="Modo de Criação Rápida de Story"]');
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo' }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+      const initialStores = await readAllRawIDBStores(page);
+      const initialProjId = initialStores.workspace[0].activeProjectId;
+
+      // 2. Open Evolução in Feed 4:5 -> conflict prompt -> Criar novo projeto em Feed 4:5 -> PNG 1080x1350
+      await page.locator('button[title="Abrir Criador de Comparativos de Evolução"]').click();
+      await qc.waitFor({ state: 'visible' });
+      await qc.locator('input[aria-label="Escolher foto Antes"]').setInputFiles(photoA);
+      await qc.locator('input[aria-label="Escolher foto Depois"]').setInputFiles(photoB);
+      await qc.getByRole('button', { name: 'Lado a lado', exact: true }).click();
+      await qc.getByRole('button', { name: 'Feed 4:5', exact: true }).click();
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo', exact: true }).click();
+      await qc.getByTestId('quick-create-format-conflict').waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: /Criar novo projeto em Feed Retrato \(4:5\)/ }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      const stAfter45 = await readAllRawIDBStores(page);
+      assert.equal(stAfter45.workspace[0].canvasFormat, 'feed-4-5');
+      assert.notEqual(stAfter45.workspace[0].activeProjectId, initialProjId);
+      const preserved916 = stAfter45.projects.find((p) => p.id === initialProjId);
+      assert.ok(preserved916 && preserved916.canvasFormat === 'story-9-16', 'Projeto anterior 9:16 deve permanecer preservado');
+
+      const [dl45] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar HD' }).click(),
+      ]);
+      const png45 = path.join(tmpDir, 'b38-45.png');
+      await dl45.saveAs(png45);
+      const dim45 = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+        return { w: img.naturalWidth, h: img.naturalHeight };
+      }, fs.readFileSync(png45).toString('base64'));
+      assert.deepEqual(dim45, { w: 1080, h: 1350 });
+
+      // 3. Inverse case: inside Feed 4:5 project, create Evolução in Story 9:16 -> Criar novo projeto em Story / Reels (9:16) -> PNG 1080x1920
+      const feedProjId = stAfter45.workspace[0].activeProjectId;
+      await page.locator('button[title="Abrir Criador de Comparativos de Evolução"]').click();
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Story 9:16', exact: true }).click();
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo', exact: true }).click();
+      await qc.getByTestId('quick-create-format-conflict').waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: /Criar novo projeto em Story \/ Reels \(9:16\)/ }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      const stAfter916 = await readAllRawIDBStores(page);
+      assert.equal(stAfter916.workspace[0].canvasFormat, 'story-9-16');
+      assert.ok(stAfter916.projects.some((p) => p.id === feedProjId && p.canvasFormat === 'feed-4-5'));
+
+      const [dl916] = await Promise.all([
+        page.waitForEvent('download', { timeout: 15000 }),
+        page.getByRole('button', { name: 'Exportar HD' }).click(),
+      ]);
+      const png916 = path.join(tmpDir, 'b38-916.png');
+      await dl916.saveAs(png916);
+      const dim916 = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await new Promise((res, rej) => { img.onload = res; img.onerror = rej; });
+        return { w: img.naturalWidth, h: img.naturalHeight };
+      }, fs.readFileSync(png916).toString('base64'));
+      assert.deepEqual(dim916, { w: 1080, h: 1920 });
+
+      // 4. Ranking Creator format conflict (Story 9:16 project + Feed 4:5 Ranking -> Criar novo projeto em Feed Retrato (4:5) -> PNG 1080x1350)
+      await page.locator('button[title="Abrir Criador de Rankings PH Personal"]').click();
+      await qc.waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: 'Feed 4:5', exact: true }).click();
+      await qc.getByRole('button', { name: 'Abrir no Editor Completo', exact: true }).click();
+      await qc.getByTestId('quick-create-format-conflict').waitFor({ state: 'visible' });
+      await qc.getByRole('button', { name: /Criar novo projeto em Feed Retrato \(4:5\)/ }).click();
+      await qc.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForTimeout(800);
+      const stReload = await readAllRawIDBStores(page);
+      assert.equal(stReload.workspace[0].canvasFormat, 'feed-4-5');
+    } finally {
+      await context.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

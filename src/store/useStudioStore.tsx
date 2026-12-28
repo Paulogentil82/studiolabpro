@@ -285,8 +285,8 @@ interface StudioContextValue {
   applyQuickCreateStories: (
     rawStories: StoryDoc[],
     sourceFormat?: CanvasFormatId,
-    mode?: 'replace' | 'new-story'
-  ) => void;
+    mode?: 'replace' | 'new-story' | 'new-project'
+  ) => Promise<void> | void;
   replaceImageLayerPhoto: (layerId: string, file: File) => Promise<boolean>;
   applySequencePack: (
     packId: SequencePackId,
@@ -2038,49 +2038,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [pushSnapshot, setSelectionIds, showToast]
   );
 
-  const applyQuickCreateStories = useCallback(
-    (
-      rawStories: StoryDoc[],
-      sourceFormat: CanvasFormatId = 'story-9-16',
-      mode: 'replace' | 'new-story' = 'new-story'
-    ) => {
-      if (!rawStories.length) return;
-      const fmt = stateRef.current.canvasFormat;
 
-      if (mode === 'replace') {
-        setCanvasFormat(sourceFormat);
-        setStories(rawStories);
-        setCurrentStoryId(rawStories[0].id);
-        setSelectionIds([]);
-        setActiveGridCellIdx(null);
-        pushSnapshot(rawStories, rawStories[0].id, null);
-        showToast(
-          rawStories.length > 1
-            ? `${rawStories.length} páginas criadas no editor completo!`
-            : 'Arte criada no editor completo!'
-        );
-        return;
-      }
-
-      const adapted = rawStories.map((st) =>
-        fmt !== sourceFormat ? adaptStoryToFormat(st, sourceFormat, fmt) : st
-      );
-      setStories((prev) => {
-        const next = [...prev, ...adapted];
-        pushSnapshot(next, adapted[0].id, null);
-        return next;
-      });
-      setCurrentStoryId(adapted[0].id);
-      setSelectionIds([]);
-      setActiveGridCellIdx(null);
-      showToast(
-        adapted.length > 1
-          ? `${adapted.length} páginas adicionadas ao projeto!`
-          : 'Página adicionada ao projeto!'
-      );
-    },
-    [pushSnapshot, setSelectionIds, showToast]
-  );
 
   const replaceImageLayerPhoto = useCallback(
     async (layerId: string, file: File): Promise<boolean> => {
@@ -3648,6 +3606,115 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       showToast(`Projeto "${name}" criado!`);
     },
     [demoPhotos, flushActiveProjectSnapshot, activateProjectRecord, showToast, reportStorageError]
+  );
+
+  const applyQuickCreateStories = useCallback(
+    async (
+      rawStories: StoryDoc[],
+      sourceFormat: CanvasFormatId = 'story-9-16',
+      mode: 'replace' | 'new-story' | 'new-project' = 'new-story'
+    ) => {
+      if (!rawStories.length) return;
+      const fmt = stateRef.current.canvasFormat;
+
+      if (mode === 'new-project') {
+        setSaveStatus('saving');
+        const flushRes = await flushActiveProjectSnapshot();
+        if (!flushRes.ok) {
+          const msg = flushRes.error || 'Falha ao salvar projeto atual.';
+          setSaveStatus('error');
+          setSaveErrorMessage(msg);
+          showToast(`Não foi possível criar novo projeto: ${msg}`);
+          return;
+        }
+
+        const now = Date.now();
+        const spec = getCanvasFormatSpec(sourceFormat);
+        const firstTitle = rawStories[0]?.name?.trim() || 'Criação Rápida';
+        const name = `${firstTitle} (${spec.shortLabel})`;
+        const newProj: ProjectRecord = {
+          id: `proj_${now}_${Math.random().toString(36).slice(2, 5)}`,
+          name,
+          canvasFormat: sourceFormat,
+          audio: null,
+          captionData: { ...DEFAULT_CAPTION },
+          stories: clone(rawStories),
+          currentStoryId: rawStories[0].id,
+          brand: clone(stateRef.current.brand),
+          createdAt: now,
+          updatedAt: now,
+        };
+        const saveRes = await saveProjectDB(newProj);
+        if (!saveRes.ok) {
+          reportStorageError(saveRes.error);
+          return;
+        }
+        const nextProjects = [newProj, ...flushRes.updatedProjects];
+        stateRef.current.projects = nextProjects;
+        setProjects(nextProjects);
+        activateProjectRecord(newProj);
+        pushSnapshot(rawStories, rawStories[0].id, null);
+        const wsRes = await saveWorkspaceDB({
+          key: 'main',
+          activeProjectId: newProj.id,
+          canvasFormat: newProj.canvasFormat,
+          audio: null,
+          captionData: { ...DEFAULT_CAPTION },
+          stories: clone(newProj.stories),
+          currentStoryId: newProj.currentStoryId,
+          brand: clone(newProj.brand),
+          updatedAt: now,
+        });
+        if (wsRes.ok) {
+          setSaveStatus('saved');
+          setSaveErrorMessage(null);
+        } else {
+          reportStorageError(wsRes.error);
+        }
+        showToast(`Novo projeto criado em ${spec.label}!`);
+        return;
+      }
+
+      if (mode === 'replace') {
+        setCanvasFormat(sourceFormat);
+        setStories(rawStories);
+        setCurrentStoryId(rawStories[0].id);
+        setSelectionIds([]);
+        setActiveGridCellIdx(null);
+        pushSnapshot(rawStories, rawStories[0].id, null);
+        showToast(
+          rawStories.length > 1
+            ? `${rawStories.length} páginas criadas no editor completo!`
+            : 'Arte criada no editor completo!'
+        );
+        return;
+      }
+
+      const adapted = rawStories.map((st) =>
+        fmt !== sourceFormat ? adaptStoryToFormat(st, sourceFormat, fmt) : st
+      );
+      setStories((prev) => {
+        const next = [...prev, ...adapted];
+        pushSnapshot(next, adapted[0].id, null);
+        return next;
+      });
+      setCurrentStoryId(adapted[0].id);
+      setSelectionIds([]);
+      setActiveGridCellIdx(null);
+      showToast(
+        adapted.length > 1
+          ? `${adapted.length} páginas adicionadas ao projeto!`
+          : 'Página adicionada ao projeto!'
+      );
+    },
+    [
+      activateProjectRecord,
+      flushActiveProjectSnapshot,
+      pushSnapshot,
+      reportStorageError,
+      setSelectionIds,
+      showToast,
+    ]
   );
 
   const switchProject = useCallback(

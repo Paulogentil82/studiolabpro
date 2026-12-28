@@ -107,6 +107,7 @@ export const QuickCreateModal: React.FC = () => {
   const [includeBrandLogoPlaceholder, setIncludeBrandLogoPlaceholder] = useState<boolean>(true);
   const [previewPageIdx, setPreviewPageIdx] = useState<number>(0);
   const [confirmReplaceOpen, setConfirmReplaceOpen] = useState<boolean>(false);
+  const [confirmFormatConflictOpen, setConfirmFormatConflictOpen] = useState<boolean>(false);
   const [headline, setHeadline] = useState<string>(QUICK_CREATE_LAYOUTS[0].defaultHeadline);
   const [subtext, setSubtext] = useState<string>(QUICK_CREATE_LAYOUTS[0].defaultSubtext);
   const [accentColor, setAccentColor] = useState<string>(QUICK_CREATE_LAYOUTS[0].defaultAccent);
@@ -189,6 +190,7 @@ export const QuickCreateModal: React.FC = () => {
       setIncludeBrandLogoPlaceholder(true);
       setPreviewPageIdx(0);
       setConfirmReplaceOpen(false);
+      setConfirmFormatConflictOpen(false);
       setHeadline(
         meta.id === 'ranking-semanal'
           ? QUICK_RANKING_CATEGORIES[0].defaultTitle
@@ -327,6 +329,7 @@ export const QuickCreateModal: React.FC = () => {
     const nextMeta = QUICK_CREATE_LAYOUTS.find((l) => l.id === nextId);
     setLayoutId(nextId);
     setConfirmReplaceOpen(false);
+    setConfirmFormatConflictOpen(false);
     if (nextMeta) {
       if (!headline.trim() || (prevMeta && headline === prevMeta.defaultHeadline)) {
         setHeadline(
@@ -415,12 +418,16 @@ export const QuickCreateModal: React.FC = () => {
     setQuickCreateOpen(false);
   };
 
-  const handleOpenInEditor = (forcedMode?: 'replace' | 'new-story') => {
+  const projectFormatSpec = getCanvasFormatSpec(canvasFormat);
+  const hasFormatConflict = projectHasContent && activeFormat !== canvasFormat;
+
+  const handleOpenInEditor = async (forcedMode?: 'replace' | 'new-story' | 'new-project') => {
     if (uploadInProgress.current) return;
     const mode = forcedMode || (projectHasContent ? 'new-story' : 'replace');
     const bundle = buildQuickCreateStories(config, brand);
-    applyQuickCreateStories(bundle.stories, bundle.format, mode);
+    await applyQuickCreateStories(bundle.stories, bundle.format, mode);
     setConfirmReplaceOpen(false);
+    setConfirmFormatConflictOpen(false);
     setQuickCreateOpen(false);
   };
 
@@ -1507,7 +1514,9 @@ export const QuickCreateModal: React.FC = () => {
           {confirmReplaceOpen && projectHasContent ? (
             <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs">
               <span className="text-amber-100 font-semibold">
-                Substituir o conteúdo atual do projeto por {previewStories.length === 1 ? 'esta página' : `estas ${previewStories.length} páginas`}?
+                {activeFormat !== canvasFormat
+                  ? `Substituir todas as ${stories.length} página(s) do projeto atual e alterar o formato de ${projectFormatSpec.label} para ${formatSpec.label}?`
+                  : `Substituir todas as ${stories.length} página(s) atuais do projeto por ${previewStories.length === 1 ? 'esta página' : `estas ${previewStories.length} páginas`}?`}
               </span>
               <div className="flex items-center gap-2 ml-auto">
                 <button
@@ -1526,35 +1535,84 @@ export const QuickCreateModal: React.FC = () => {
                 </button>
               </div>
             </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={handleCancel}
-                className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition"
-              >
-                Cancelar
-              </button>
-              <div className="flex items-center gap-2 ml-auto">
-                {projectHasContent && (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReplaceOpen(true)}
-                    className="min-h-[44px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-bold text-slate-200 transition"
-                  >
-                    Substituir atual
-                  </button>
-                )}
+          ) : confirmFormatConflictOpen && hasFormatConflict ? (
+            <div
+              className="p-2.5 rounded-xl bg-sky-500/15 border border-sky-400/40 text-xs space-y-2"
+              data-testid="quick-create-format-conflict"
+            >
+              <p className="text-sky-100 font-semibold">
+                Formato diferente: o projeto atual está em <strong>{projectFormatSpec.label}</strong>, mas esta arte foi criada em <strong>{formatSpec.label}</strong>. Como deseja continuar?
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleOpenInEditor(projectHasContent ? 'new-story' : 'replace')}
-                  disabled={uploadingPhoto}
-                  className="min-h-[44px] px-5 rounded-xl accent-grad hover:opacity-95 text-xs font-extrabold text-white shadow-lg shadow-[#845EF7]/25 transition disabled:opacity-50 disabled:cursor-wait"
+                  onClick={() => handleOpenInEditor('new-story')}
+                  className="min-h-[38px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 text-xs font-bold text-white transition"
                 >
-                  {uploadingPhoto
-                    ? 'Carregando foto...'
-                    : 'Abrir no Editor Completo'}
+                  Adicionar ao projeto atual (adaptar para {projectFormatSpec.label})
                 </button>
+                <button
+                  type="button"
+                  onClick={() => handleOpenInEditor('new-project')}
+                  className="min-h-[38px] px-3.5 rounded-lg accent-grad hover:opacity-95 text-xs font-extrabold text-white shadow-lg shadow-[#845EF7]/25 transition"
+                >
+                  Criar novo projeto em {formatSpec.label}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmFormatConflictOpen(false)}
+                  className="min-h-[38px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-xs font-semibold text-slate-300 ml-auto transition"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {hasFormatConflict && (
+                <p className="text-[11px] text-sky-300 font-medium">
+                  Projeto atual em {projectFormatSpec.label} · Arte selecionada em {formatSpec.label} (ao abrir, você escolherá entre adaptar ou criar novo projeto).
+                </p>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={handleCancel}
+                  className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition"
+                >
+                  Cancelar
+                </button>
+                <div className="flex items-center gap-2 ml-auto">
+                  {projectHasContent && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmFormatConflictOpen(false);
+                        setConfirmReplaceOpen(true);
+                      }}
+                      className="min-h-[44px] px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-bold text-slate-200 transition"
+                    >
+                      Substituir atual
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (hasFormatConflict) {
+                        setConfirmReplaceOpen(false);
+                        setConfirmFormatConflictOpen(true);
+                      } else {
+                        handleOpenInEditor(projectHasContent ? 'new-story' : 'replace');
+                      }
+                    }}
+                    disabled={uploadingPhoto}
+                    className="min-h-[44px] px-5 rounded-xl accent-grad hover:opacity-95 text-xs font-extrabold text-white shadow-lg shadow-[#845EF7]/25 transition disabled:opacity-50 disabled:cursor-wait"
+                  >
+                    {uploadingPhoto
+                      ? 'Carregando foto...'
+                      : 'Abrir no Editor Completo'}
+                  </button>
+                </div>
               </div>
             </div>
           )}

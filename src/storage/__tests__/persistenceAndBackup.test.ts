@@ -3360,7 +3360,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       currentStoryId: modernStory.id,
       canvasFormat: 'story-9-16' as const,
       audio: null,
-      captionData: { headline: '', description: '', hashtags: '' },
+      captionData: { caption: '', hashtags: '' },
       brand: makeBrand(undefined),
       createdAt: Date.now(),
       updatedAt: Date.now(),
