@@ -5084,6 +5084,134 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B47 — Reversão segura no IndexedDB real: limpa sem concorrência, e bloqueia reversão preservando edição de outra aba antes do rollback
+  // -------------------------------------------------------------------------
+  it('B47 — Reversão segura (IndexedDB real): remove cópia sem concorrência e preserva edição de outra aba se alterada antes do rollback', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Falha apenas em saveWorkspace (sem concorrência) -> reversão limpa remove a cópia do IndexedDB
+      await page.evaluate(() => {
+        const origPut = IDBObjectStore.prototype.put;
+        const origLS = Storage.prototype.setItem;
+        let copySaved = false;
+        window.__restoreB47Part1 = () => {
+          IDBObjectStore.prototype.put = origPut;
+          Storage.prototype.setItem = origLS;
+        };
+        IDBObjectStore.prototype.put = function (...args) {
+          if (this.name === 'projects' && args[0]?.name === 'Cópia Rollback Limpo') {
+            copySaved = true;
+          }
+          if (copySaved && this.name === 'workspace') {
+            throw new DOMException('QuotaExceededError workspace simulado', 'QuotaExceededError');
+          }
+          return origPut.apply(this, args);
+        };
+        Storage.prototype.setItem = function (k, v) {
+          if (copySaved && String(k).includes('workspace')) {
+            throw new DOMException('QuotaExceededError LS workspace simulado', 'QuotaExceededError');
+          }
+          return origLS.call(this, k, v);
+        };
+      });
+
+      await page.getByTestId('topbar-reuse-project-btn').click();
+      const rm = page.getByTestId('reuse-project-modal');
+      await rm.waitFor({ state: 'visible' });
+      await rm.getByTestId('reuse-copy-name-input').fill('Cópia Rollback Limpo');
+      await rm.getByTestId('reuse-create-and-open-btn').click();
+
+      await rm.getByTestId('reuse-error-banner').waitFor({ state: 'visible' });
+      const err1 = await rm.getByTestId('reuse-error-banner').innerText();
+      assert.match(err1, /revertida com segurança/i);
+      await page.evaluate(() => window.__restoreB47Part1?.());
+
+      const storesPart1 = await readAllRawIDBStores(page);
+      assert.equal(
+        storesPart1.projects.some((p) => p.name === 'Cópia Rollback Limpo'),
+        false,
+        'Sem concorrência, cópia temporária deve ser removida do IndexedDB'
+      );
+
+      // 2. Falha em saveWorkspace + outra aba altera a cópia no IndexedDB antes da transação de reversão -> reversão bloqueada e edição preservada
+      await page.evaluate(() => {
+        const origPut = IDBObjectStore.prototype.put;
+        const origLS = Storage.prototype.setItem;
+        const origTx = IDBDatabase.prototype.transaction;
+        let savedCopyRecord = null;
+        let workspaceFailed = false;
+        let injectedConcurrentEdit = false;
+
+        window.__restoreB47Part2 = () => {
+          IDBObjectStore.prototype.put = origPut;
+          Storage.prototype.setItem = origLS;
+          IDBDatabase.prototype.transaction = origTx;
+        };
+
+        IDBObjectStore.prototype.put = function (...args) {
+          if (this.name === 'projects' && args[0]?.name === 'Cópia Concorrente Rollback') {
+            savedCopyRecord = args[0];
+          }
+          if (savedCopyRecord && this.name === 'workspace') {
+            workspaceFailed = true;
+            throw new DOMException('QuotaExceededError workspace simulado', 'QuotaExceededError');
+          }
+          return origPut.apply(this, args);
+        };
+        Storage.prototype.setItem = function (k, v) {
+          if (savedCopyRecord && String(k).includes('workspace')) {
+            workspaceFailed = true;
+            throw new DOMException('QuotaExceededError LS workspace simulado', 'QuotaExceededError');
+          }
+          return origLS.call(this, k, v);
+        };
+        IDBDatabase.prototype.transaction = function (storeNames, mode, ...rest) {
+          // Quando a reversão abrir transação readwrite em 'projects' após a falha do workspace,
+          // dispara antes uma transação concorrente simulando outra aba alterando a cópia.
+          if (
+            workspaceFailed &&
+            !injectedConcurrentEdit &&
+            savedCopyRecord &&
+            mode === 'readwrite' &&
+            (storeNames === 'projects' || (Array.isArray(storeNames) && storeNames.includes('projects')))
+          ) {
+            injectedConcurrentEdit = true;
+            const otherTabTx = origTx.call(this, 'projects', 'readwrite');
+            origPut.call(otherTabTx.objectStore('projects'), {
+              ...savedCopyRecord,
+              name: 'Alterada Aba 2 Antes Rollback',
+              reuseAttemptToken: 'reuse_aba2_concurrent_rollback',
+              _storageRev: (savedCopyRecord._storageRev || 1) + 10,
+              updatedAt: Date.now() + 200,
+            });
+          }
+          return origTx.call(this, storeNames, mode, ...rest);
+        };
+      });
+
+      await rm.getByTestId('reuse-copy-name-input').fill('Cópia Concorrente Rollback');
+      await rm.getByTestId('reuse-create-and-open-btn').click();
+      await rm.getByTestId('reuse-error-banner').waitFor({ state: 'visible' });
+
+      const err2 = await rm.getByTestId('reuse-error-banner').innerText();
+      assert.match(err2, /alterada em outra aba/i);
+      await page.evaluate(() => window.__restoreB47Part2?.());
+
+      const storesPart2 = await readAllRawIDBStores(page);
+      assert.ok(
+        storesPart2.projects.some((p) => p.name === 'Alterada Aba 2 Antes Rollback'),
+        'Edição concorrente de outra aba antes do rollback deve ser preservada no IndexedDB'
+      );
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 

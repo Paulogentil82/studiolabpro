@@ -70,9 +70,18 @@ export interface PersistReuseProjectDeps {
     error?: string;
     collision?: boolean;
     invalidReuseTarget?: boolean;
+    revision?: number;
+    storage?: 'indexeddb' | 'localstorage';
   }>;
   saveWorkspace: (workspace: WorkspacePayload) => Promise<{ ok: boolean; error?: string }>;
-  deleteProject: (projectId: string) => Promise<{ ok: boolean; error?: string } | void>;
+  deleteProjectCopyIfUnchanged: (
+    projectId: string,
+    opts: {
+      expectedAttemptToken: string;
+      expectedRevision?: number;
+      expectedStorage?: 'indexeddb' | 'localstorage';
+    }
+  ) => Promise<{ ok: boolean; error?: string; collision?: boolean } | void>;
   now?: () => number;
 }
 
@@ -414,11 +423,17 @@ export async function persistReusedProject(
 
   if (!wsRes.ok) {
     let rollbackOk = true;
+    let rollbackCollision = false;
     let rollbackError = '';
     try {
-      const delRes = await deps.deleteProject(copy.id);
+      const delRes = await deps.deleteProjectCopyIfUnchanged(copy.id, {
+        expectedAttemptToken: attemptToken,
+        expectedRevision: saveRes.revision,
+        expectedStorage: saveRes.storage,
+      });
       if (delRes && typeof delRes === 'object' && 'ok' in delRes && delRes.ok === false) {
         rollbackOk = false;
+        rollbackCollision = Boolean(delRes.collision);
         rollbackError = delRes.error || 'Falha ao remover a cópia temporária.';
       }
     } catch (err) {
@@ -429,6 +444,16 @@ export async function persistReusedProject(
     const wsDetail =
       wsRes.error || 'Falha ao atualizar a área de trabalho para abrir a cópia.';
     if (!rollbackOk) {
+      if (rollbackCollision) {
+        return {
+          ok: false,
+          stage: 'save-workspace',
+          copyPersisted: true,
+          rollbackFailed: true,
+          invalidReuseTarget: true,
+          error: `${wsDetail} Além disso, a reversão foi bloqueada porque a cópia foi alterada em outra aba (${rollbackError}). A alteração concorrente foi preservada e o projeto anterior continua ativo.`,
+        };
+      }
       return {
         ok: false,
         stage: 'save-workspace',
@@ -437,7 +462,7 @@ export async function persistReusedProject(
         savedCopyId: copy.id,
         attemptToken,
         updatedProjects: buildNextList(true),
-        error: `${wsDetail} A cópia "${copy.name}" já foi salva na biblioteca, mas a reversão falhou (${rollbackError}). O projeto anterior continua ativo; ao tentar novamente, esta cópia será reaproveitada sem duplicar.`,
+        error: `${wsDetail} A reversão não pôde ser comprovada com segurança (${rollbackError}); a cópia "${copy.name}" foi preservada na biblioteca e o projeto anterior continua ativo.`,
       };
     }
 
@@ -447,7 +472,7 @@ export async function persistReusedProject(
       copyPersisted: false,
       rollbackFailed: false,
       updatedProjects: buildNextList(false),
-      error: `${wsDetail} A cópia temporária foi removida e o projeto anterior continua ativo. Você pode tentar novamente.`,
+      error: `${wsDetail} A cópia temporária foi revertida com segurança e o projeto anterior continua ativo.`,
     };
   }
 

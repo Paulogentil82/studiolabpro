@@ -29,6 +29,7 @@ import {
   assetStore,
   commitAtomicBackupRestoreDB,
   deleteProjectDB,
+  deleteReusedProjectCopyIfUnchangedDB,
   deleteStickerDB,
   deleteTemplateDB,
   initLocalDemoPhotos,
@@ -3865,7 +3866,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             flushPrevious: flushActiveProjectSnapshot,
             saveProjectCopy: saveReusedProjectCopyDB,
             saveWorkspace: saveWorkspaceDB,
-            deleteProject: deleteProjectDB,
+            deleteProjectCopyIfUnchanged: deleteReusedProjectCopyIfUnchangedDB,
           }
         );
 

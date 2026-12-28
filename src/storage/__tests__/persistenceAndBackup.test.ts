@@ -4,6 +4,7 @@ import {
   assetStore,
   commitAtomicBackupRestoreDB,
   deleteProjectDB,
+  deleteReusedProjectCopyIfUnchangedDB,
   deleteStickerDB,
   deleteTemplateDB,
   loadAllProjectsDB,
@@ -4184,7 +4185,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
         flushPrevious: async () => ({ ok: false, updatedProjects: [srcProj], error: 'Disco cheio ao salvar atual' }),
         saveProjectCopy: async () => { savedCopyCalled = true; return { ok: true }; },
         saveWorkspace: async () => { savedWsCalled = true; return { ok: true }; },
-        deleteProject: async () => ({ ok: true }),
+        deleteProjectCopyIfUnchanged: async () => ({ ok: true }),
       }
     );
     assert.equal(failFlush.ok, false);
@@ -4207,7 +4208,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
         flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj] }),
         saveProjectCopy: async () => ({ ok: false, error: 'Erro ao gravar cópia' }),
         saveWorkspace: async () => { savedWsCalled = true; return { ok: true }; },
-        deleteProject: async () => ({ ok: true }),
+        deleteProjectCopyIfUnchanged: async () => ({ ok: true }),
       }
     );
     assert.equal(failCopy.ok, false);
@@ -4230,7 +4231,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
         flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj] }),
         saveProjectCopy: async () => ({ ok: true }),
         saveWorkspace: async () => ({ ok: false, error: 'Falha no workspace' }),
-        deleteProject: async (id) => { deletedId = id; return { ok: true }; },
+        deleteProjectCopyIfUnchanged: async (id) => { deletedId = id; return { ok: true }; },
       }
     );
     assert.equal(failWsRollbackOk.ok, false);
@@ -4256,7 +4257,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
         flushPrevious: async () => ({ ok: true, updatedProjects: Array.from(storedProjects.values()) }),
         saveProjectCopy: async (p) => { storedProjects.set(p.id, p); return { ok: true }; },
         saveWorkspace: async () => ({ ok: false, error: 'Falha no workspace' }),
-        deleteProject: async () => ({ ok: false, error: 'Erro ao reverter' }),
+        deleteProjectCopyIfUnchanged: async () => ({ ok: false, error: 'Erro ao reverter' }),
       }
     );
     assert.equal(failWsDouble.ok, false);
@@ -4265,8 +4266,8 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(failWsDouble.rollbackFailed, true);
     assert.ok(failWsDouble.savedCopyId);
     assert.ok(failWsDouble.attemptToken);
-    assert.match(failWsDouble.error || '', /já foi salva/);
-    assert.match(failWsDouble.error || '', /reversão falhou/);
+    assert.match(failWsDouble.error || '', /preservada na biblioteca/);
+    assert.match(failWsDouble.error || '', /reversão não pôde ser comprovada/i);
     assert.equal(storedProjects.size, 2);
 
     // Retry com savedCopyId e attemptToken -> reaproveita o mesmo ID sem duplicar e sem sobrescrever srcProj
@@ -4293,7 +4294,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
           return { ok: true };
         },
         saveWorkspace: async () => ({ ok: true }),
-        deleteProject: async () => ({ ok: true }),
+        deleteProjectCopyIfUnchanged: async () => ({ ok: true }),
       }
     );
     assert.equal(retryOk.ok, true);
@@ -4361,7 +4362,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
           flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
           saveProjectCopy: saveReusedProjectCopyDB,
           saveWorkspace: async () => ({ ok: true }),
-          deleteProject: deleteProjectDB,
+          deleteProjectCopyIfUnchanged: deleteProjectDB,
         }
       );
       assert.equal(sameAsSource.ok, false);
@@ -4384,7 +4385,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
           flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
           saveProjectCopy: saveReusedProjectCopyDB,
           saveWorkspace: async () => ({ ok: true }),
-          deleteProject: deleteProjectDB,
+          deleteProjectCopyIfUnchanged: deleteProjectDB,
         }
       );
       assert.equal(sameAsOther.ok, false);
@@ -4407,7 +4408,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
           flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
           saveProjectCopy: saveReusedProjectCopyDB,
           saveWorkspace: async () => ({ ok: true }),
-          deleteProject: deleteProjectDB,
+          deleteProjectCopyIfUnchanged: deleteProjectDB,
         }
       );
       assert.equal(missingIdRes.ok, false);
@@ -4429,7 +4430,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
           flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
           saveProjectCopy: saveReusedProjectCopyDB,
           saveWorkspace: async () => ({ ok: true }),
-          deleteProject: deleteProjectDB,
+          deleteProjectCopyIfUnchanged: deleteProjectDB,
         }
       );
       assert.equal(missingTokenRes.ok, false);
@@ -4450,7 +4451,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
           flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
           saveProjectCopy: saveReusedProjectCopyDB,
           saveWorkspace: async () => ({ ok: false, error: 'Falha no workspace' }),
-          deleteProject: async () => ({ ok: false, error: 'Falha na reversão' }),
+          deleteProjectCopyIfUnchanged: async () => ({ ok: false, error: 'Falha na reversão' }),
         }
       );
       assert.equal(failWs.ok, false, failWs.error);
@@ -4482,7 +4483,7 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
           flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj, otherProj] }),
           saveProjectCopy: saveReusedProjectCopyDB,
           saveWorkspace: async () => ({ ok: true }),
-          deleteProject: deleteProjectDB,
+          deleteProjectCopyIfUnchanged: deleteProjectDB,
         }
       );
       assert.equal(retryAfterTabConflict.ok, false);
@@ -4493,6 +4494,137 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       assert.equal(allStored.find((p) => p.id === srcProj.id)?.name, 'Origem P14.4');
       assert.equal(allStored.find((p) => p.id === otherProj.id)?.name, 'Outro Projeto Existente');
       assert.equal(allStored.find((p) => p.id === failWs.savedCopyId)?.name, 'Editado por Outra Aba');
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { value: prevLS, configurable: true });
+    }
+  });
+
+  it('P14.5 — Reversão segura: comportamento conservador no fallback localStorage, bloqueio se outra aba alterar antes da reversão e reversão limpa sem concorrência', async () => {
+    const prevLS = (globalThis as { localStorage?: Storage }).localStorage;
+    const lsStore = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: {
+        getItem: (k: string) => (lsStore.has(k) ? lsStore.get(k)! : null),
+        setItem: (k: string, v: string) => { lsStore.set(k, String(v)); },
+        removeItem: (k: string) => { lsStore.delete(k); },
+        clear: () => { lsStore.clear(); },
+        key: (i: number) => Array.from(lsStore.keys())[i] ?? null,
+        get length() { return lsStore.size; },
+      },
+      configurable: true,
+    });
+    try {
+      const brand: BrandKit = {
+        handle: '@phpersonalmg',
+        colors: ['#845EF7', '#10B981', '#F59E0B', '#FFFFFF', '#0F172A'],
+        primaryFont: 'Oswald',
+        secondaryFont: 'Plus Jakarta Sans',
+      };
+      const st = createDefaultStory('Capa');
+      const srcProj: ProjectRecord = {
+        id: 'proj_p145_src',
+        name: 'Origem P14.5',
+        canvasFormat: 'story-9-16',
+        brand,
+        stories: [st],
+        currentStoryId: st.id,
+        createdAt: 1000,
+        updatedAt: 1000,
+      };
+      await saveProjectDB(srcProj);
+      const defaultCaption = { caption: '', hashtags: '' };
+
+      // 1. No fallback localStorage, saveWorkspace falha -> reversão é conservadora (não apaga sem atomicidade) e preserva cópia para retry
+      const lsFailWs = await persistReusedProject(
+        srcProj.id,
+        {
+          name: 'Cópia LS Conservadora',
+          selectedStoryIds: [st.id],
+          prepMode: 'keep',
+          cleanFields: [],
+          defaultCaption,
+          defaultBrand: brand,
+        },
+        {
+          flushPrevious: async () => ({ ok: true, updatedProjects: [srcProj] }),
+          saveProjectCopy: saveReusedProjectCopyDB,
+          saveWorkspace: async () => ({ ok: false, error: 'Falha no workspace LS' }),
+          deleteProjectCopyIfUnchanged: deleteReusedProjectCopyIfUnchangedDB,
+        }
+      );
+      assert.equal(lsFailWs.ok, false);
+      assert.equal(lsFailWs.copyPersisted, true);
+      assert.equal(lsFailWs.rollbackFailed, true);
+      assert.ok(lsFailWs.savedCopyId && lsFailWs.attemptToken);
+      assert.match(lsFailWs.error || '', /localStorage não garante reversão atômica/i);
+
+      const storedAfterLs = await loadAllProjectsDB();
+      assert.ok(storedAfterLs.some((p) => p.id === lsFailWs.savedCopyId), 'Cópia no fallback localStorage deve ser preservada');
+
+      // Tentativa posterior no fallback reaproveita a mesma cópia sem duplicar
+      const lsRetry = await persistReusedProject(
+        srcProj.id,
+        {
+          name: 'Cópia LS Conservadora',
+          selectedStoryIds: [st.id],
+          prepMode: 'keep',
+          cleanFields: [],
+          existingCopyId: lsFailWs.savedCopyId,
+          attemptToken: lsFailWs.attemptToken,
+          defaultCaption,
+          defaultBrand: brand,
+        },
+        {
+          flushPrevious: async () => ({ ok: true, updatedProjects: storedAfterLs }),
+          saveProjectCopy: saveReusedProjectCopyDB,
+          saveWorkspace: async () => ({ ok: true }),
+          deleteProjectCopyIfUnchanged: deleteReusedProjectCopyIfUnchangedDB,
+        }
+      );
+      assert.equal(lsRetry.ok, true);
+      assert.equal(lsRetry.project?.id, lsFailWs.savedCopyId);
+
+      // 2. Simula alteração concorrente entre saveProjectCopy e deleteProjectCopyIfUnchanged -> reversão bloqueada (collision: true), alteração preservada e invalidReuseTarget: true
+      const mapStore = new Map<string, ProjectRecord>([[srcProj.id, srcProj]]);
+      const concurrentRollback = await persistReusedProject(
+        srcProj.id,
+        {
+          name: 'Cópia Alterada Antes Rollback',
+          selectedStoryIds: [st.id],
+          prepMode: 'keep',
+          cleanFields: [],
+          defaultCaption,
+          defaultBrand: brand,
+        },
+        {
+          flushPrevious: async () => ({ ok: true, updatedProjects: Array.from(mapStore.values()) }),
+          saveProjectCopy: async (p) => {
+            mapStore.set(p.id, { ...p, _storageRev: 10 } as ProjectRecord);
+            return { ok: true, storage: 'indexeddb', revision: 10 };
+          },
+          saveWorkspace: async () => ({ ok: false, error: 'Falha no workspace' }),
+          deleteProjectCopyIfUnchanged: async (id, opts) => {
+            // Outra aba alterou para revisão 11 / outro nome
+            const cur = mapStore.get(id) as (ProjectRecord & { _storageRev?: number }) | undefined;
+            if (cur) {
+              cur.name = 'Editada Concorrentemente';
+              cur._storageRev = (opts.expectedRevision || 10) + 1;
+            }
+            return {
+              ok: false,
+              collision: true,
+              error: 'Reversão bloqueada: cópia alterada por outra aba.',
+            };
+          },
+        }
+      );
+      assert.equal(concurrentRollback.ok, false);
+      assert.equal(concurrentRollback.copyPersisted, true);
+      assert.equal(concurrentRollback.rollbackFailed, true);
+      assert.equal(concurrentRollback.invalidReuseTarget, true);
+      assert.match(concurrentRollback.error || '', /alterada em outra aba/i);
+      const preserved = Array.from(mapStore.values()).find((p) => p.id !== srcProj.id);
+      assert.equal(preserved?.name, 'Editada Concorrentemente');
     } finally {
       Object.defineProperty(globalThis, 'localStorage', { value: prevLS, configurable: true });
     }

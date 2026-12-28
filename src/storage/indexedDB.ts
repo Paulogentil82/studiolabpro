@@ -1438,6 +1438,139 @@ export async function saveReusedProjectCopyDB(
   };
 }
 
+/**
+ * Atomically deletes a reused project copy ONLY if it still exists in IndexedDB
+ * with the exact attempt token and revision written by this operation.
+ * In localStorage fallback (which lacks cross-tab atomic transactions), adopts a
+ * conservative approach and refuses to delete to avoid erasing concurrent edits.
+ */
+export async function deleteReusedProjectCopyIfUnchangedDB(
+  projectId: string,
+  opts: {
+    expectedAttemptToken: string;
+    expectedRevision?: number;
+    expectedStorage?: 'indexeddb' | 'localstorage';
+  }
+): Promise<StorageWriteResult> {
+  const token = (opts.expectedAttemptToken || '').trim();
+  if (!projectId || !token || typeof opts.expectedRevision !== 'number') {
+    return {
+      ok: false,
+      atomicRollback: false,
+      error: 'Não foi possível comprovar a versão da cópia para reversão segura.',
+    };
+  }
+
+  if (opts.expectedStorage === 'localstorage') {
+    return {
+      ok: false,
+      atomicRollback: false,
+      error:
+        'O fallback localStorage não garante reversão atômica entre abas; a cópia foi preservada por segurança.',
+    };
+  }
+
+  const existingLs = readLocalStorageJson<VersionedProjectRecord[]>(LS_KEYS.projects) || [];
+  const lsItem = existingLs.find((item) => item.id === projectId);
+  if (lsItem && getRecordVersion(lsItem) > opts.expectedRevision) {
+    return {
+      ok: false,
+      collision: true,
+      atomicRollback: false,
+      rolledBack: false,
+      error:
+        'Reversão bloqueada: uma versão mais recente desta cópia foi gravada no armazenamento local por outra aba.',
+    };
+  }
+
+  const db = await openStudioDB();
+  if (!db) {
+    return {
+      ok: false,
+      atomicRollback: false,
+      error:
+        'IndexedDB indisponível para comprovar reversão atômica; a cópia foi preservada por segurança.',
+    };
+  }
+
+  return new Promise<StorageWriteResult>((resolve) => {
+    let settled = false;
+    let capturedError: unknown = null;
+    let collisionError: string | null = null;
+    let delRev = 0;
+    const finish = (res: StorageWriteResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+
+    try {
+      const tx = db.transaction(STORES.projects, 'readwrite');
+      tx.oncomplete = () => {
+        if (delRev > 0) {
+          removeFromLocalStorageListIfNotNewer<VersionedProjectRecord>(LS_KEYS.projects, projectId, delRev);
+          recordTombstone('projects', projectId, delRev);
+        }
+        finish({ ok: true, storage: 'indexeddb', rolledBack: true, atomicRollback: true, revision: delRev });
+      };
+      tx.onerror = () => {
+        if (collisionError) {
+          finish({ ok: false, collision: true, atomicRollback: true, rolledBack: false, error: collisionError });
+          return;
+        }
+        if (!capturedError) capturedError = tx.error;
+        const info = classifyStorageError(capturedError, 'Falha na transação de reversão da cópia.');
+        finish({ ok: false, atomicRollback: false, rolledBack: false, ...info });
+      };
+      tx.onabort = () => {
+        if (collisionError) {
+          finish({ ok: false, collision: true, atomicRollback: true, rolledBack: false, error: collisionError });
+          return;
+        }
+        const info = classifyStorageError(
+          capturedError || tx.error,
+          'Transação de reversão abortada.'
+        );
+        finish({ ok: false, atomicRollback: false, rolledBack: false, ...info });
+      };
+
+      const store = tx.objectStore(STORES.projects);
+      const getReq = store.get(projectId);
+      getReq.onsuccess = () => {
+        const existing = getReq.result as VersionedProjectRecord | undefined;
+        if (!existing) {
+          // Already absent in IndexedDB; nothing to delete
+          return;
+        }
+        if (
+          existing.reuseAttemptToken !== token ||
+          getRecordVersion(existing) !== opts.expectedRevision
+        ) {
+          collisionError =
+            'Reversão bloqueada: a cópia foi alterada por outra aba após a gravação e foi preservada.';
+          try { tx.abort(); } catch {}
+          return;
+        }
+
+        delRev = nextStorageRevision();
+        try {
+          store.delete(projectId);
+        } catch (delErr) {
+          capturedError = delErr;
+          try { tx.abort(); } catch {}
+        }
+      };
+      getReq.onerror = () => {
+        capturedError = getReq.error;
+        try { tx.abort(); } catch {}
+      };
+    } catch (err) {
+      const info = classifyStorageError(err, 'Falha ao iniciar transação de reversão.');
+      finish({ ok: false, atomicRollback: false, rolledBack: false, ...info });
+    }
+  });
+}
+
 export async function deleteProjectDB(id: string): Promise<StorageWriteResult> {
   return deleteCollectionRecordDB<VersionedProjectRecord>(STORES.projects, LS_KEYS.projects, 'projects', id);
 }
