@@ -30,8 +30,18 @@ export interface PageStyleSyncOptions {
   logoAction: LogoSyncAction;
   logoAlign: LogoAlignmentId;
   existingLogoPolicy: ExistingLogoPolicy;
+  /** IDs of ambiguous logo-named image layers explicitly confirmed by the user to be treated as logos. */
+  confirmedAmbiguousLogoLayerIds?: string[];
   logoNaturalWidth?: number;
   logoNaturalHeight?: number;
+}
+
+export interface AmbiguousLogoItem {
+  storyId: string;
+  storyName: string;
+  layerId: string;
+  layerName: string;
+  assetId: string;
 }
 
 export interface PageSyncPreviewItem {
@@ -40,6 +50,7 @@ export interface PageSyncPreviewItem {
   isReference: boolean;
   hasExistingLogo: boolean;
   existingLogoCount: number;
+  ambiguousLogoCount: number;
   textLayerCount: number;
   shapeLayerCount: number;
   nonLogoImageCount: number;
@@ -49,6 +60,7 @@ export interface PageSyncPreviewItem {
 export interface PageStyleSyncPreview {
   targets: PageSyncPreviewItem[];
   pagesWithExistingLogoCount: number;
+  ambiguousLogos: AmbiguousLogoItem[];
   globalWarnings: string[];
   canApply: boolean;
 }
@@ -68,10 +80,8 @@ function normalizeName(name: string | undefined): string {
     .toLowerCase();
 }
 
-export function isStrictLogoLayer(layer: StudioLayer, brand: BrandKit): boolean {
-  if (layer.type !== 'image') return false;
-  if (brand.logoAssetId && layer.assetId === brand.logoAssetId) return true;
-  const norm = normalizeName(layer.name);
+function hasLogoLikeName(name: string | undefined): boolean {
+  const norm = normalizeName(name);
   return (
     norm === 'logo' ||
     norm === 'logo da marca' ||
@@ -83,6 +93,43 @@ export function isStrictLogoLayer(layer: StudioLayer, brand: BrandKit): boolean 
     norm.startsWith('logo -') ||
     norm.startsWith('logo:')
   );
+}
+
+/**
+ * Strict logo detection: ONLY matches an image whose assetId matches the Brand Kit logoAssetId.
+ * Layer names alone never authorize removing or replacing an image.
+ */
+export function isStrictLogoLayer(layer: StudioLayer, brand: BrandKit): boolean {
+  if (layer.type !== 'image') return false;
+  return Boolean(brand.logoAssetId && layer.assetId === brand.logoAssetId);
+}
+
+/**
+ * Ambiguous logo detection: image with a logo-like layer name whose assetId does NOT match
+ * the current Brand Kit logoAssetId (e.g., old logo or a regular photo renamed to "Logo").
+ * Preserved by default unless explicitly confirmed by the user.
+ */
+export function isAmbiguousLogoLayer(layer: StudioLayer, brand: BrandKit): boolean {
+  if (layer.type !== 'image') return false;
+  if (isStrictLogoLayer(layer, brand)) return false;
+  return hasLogoLikeName(layer.name);
+}
+
+function isConfirmedTargetLogoLayer(
+  layer: StudioLayer,
+  brand: BrandKit,
+  confirmedAmbiguousIds?: string[]
+): boolean {
+  if (isStrictLogoLayer(layer, brand)) return true;
+  if (
+    confirmedAmbiguousIds &&
+    confirmedAmbiguousIds.length > 0 &&
+    isAmbiguousLogoLayer(layer, brand) &&
+    confirmedAmbiguousIds.includes(layer.id)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function isLogoPlaceholderLayer(layer: StudioLayer): boolean {
@@ -244,18 +291,36 @@ export function previewPageStyleSync(
   }
 
   const targets: PageSyncPreviewItem[] = [];
+  const ambiguousLogos: AmbiguousLogoItem[] = [];
   let pagesWithExistingLogoCount = 0;
 
   for (const story of stories) {
     if (!targetSet.has(story.id)) continue;
     const strictLogos = story.layers.filter((l) => isStrictLogoLayer(l, brand));
-    const hasExistingLogo = strictLogos.length > 0;
+    const ambiguous = story.layers.filter(
+      (l): l is ImageLayer => isAmbiguousLogoLayer(l, brand)
+    );
+    const confirmedLogos = story.layers.filter((l) =>
+      isConfirmedTargetLogoLayer(l, brand, options.confirmedAmbiguousLogoLayerIds)
+    );
+
+    for (const amb of ambiguous) {
+      ambiguousLogos.push({
+        storyId: story.id,
+        storyName: story.name,
+        layerId: amb.id,
+        layerName: amb.name,
+        assetId: amb.assetId,
+      });
+    }
+
+    const hasExistingLogo = confirmedLogos.length > 0;
     if (hasExistingLogo) pagesWithExistingLogoCount += 1;
 
     const textLayerCount = story.layers.filter((l) => l.type === 'sticker' && !isLogoPlaceholderLayer(l)).length;
     const shapeLayerCount = story.layers.filter((l) => l.type === 'shape' && !isLogoPlaceholderLayer(l)).length;
     const nonLogoImageCount = story.layers.filter(
-      (l) => l.type === 'image' && !isStrictLogoLayer(l, brand)
+      (l) => l.type === 'image' && !isConfirmedTargetLogoLayer(l, brand, options.confirmedAmbiguousLogoLayerIds)
     ).length;
 
     const warnings: string[] = [];
@@ -265,7 +330,12 @@ export function previewPageStyleSync(
     if (story.layers.some((l) => l.type === 'grid' || l.type === 'before-after')) {
       warnings.push('Grades e comparativos Antes/Depois mantêm suas fotos e estrutura intactas.');
     }
-    if (hasExistingLogo && options.logoAction === 'add-or-update') {
+    if (ambiguous.length > 0 && options.logoAction !== 'none') {
+      warnings.push(
+        `${ambiguous.length} imagem(ns) com nome de logo mas asset diferente do Kit de Marca — preservada(s) por padrão.`
+      );
+    }
+    if (strictLogos.length > 0 && options.logoAction === 'add-or-update') {
       warnings.push(
         options.existingLogoPolicy === 'skip'
           ? 'Já possui logo — será mantido como está.'
@@ -278,7 +348,8 @@ export function previewPageStyleSync(
       storyName: story.name,
       isReference: story.id === options.referenceStoryId,
       hasExistingLogo,
-      existingLogoCount: strictLogos.length,
+      existingLogoCount: confirmedLogos.length,
+      ambiguousLogoCount: ambiguous.length,
       textLayerCount,
       shapeLayerCount,
       nonLogoImageCount,
@@ -295,6 +366,7 @@ export function previewPageStyleSync(
   return {
     targets,
     pagesWithExistingLogoCount,
+    ambiguousLogos,
     globalWarnings,
     canApply,
   };
@@ -402,25 +474,37 @@ export function applyPageStyleSync(
         return { ...layer, color: refStyle.accentColor };
       }
 
-      if (layer.type === 'image' && !isStrictLogoLayer(layer, brand) && options.applyColors && (layer.borderWidth ?? 0) > 0) {
+      if (
+        layer.type === 'image' &&
+        !isConfirmedTargetLogoLayer(layer, brand, options.confirmedAmbiguousLogoLayerIds) &&
+        options.applyColors &&
+        (layer.borderWidth ?? 0) > 0
+      ) {
         return { ...layer, borderColor: refStyle.lightColor };
       }
 
       return layer;
     });
 
-    // 3. Logo handling across selected pages (never touches non-logo images!)
+    // 3. Logo handling across selected pages (NEVER removes or replaces unconfirmed images!)
     if (options.logoAction === 'remove') {
-      nextLayers = nextLayers.filter((l) => !isStrictLogoLayer(l, brand));
+      nextLayers = nextLayers.filter(
+        (l) => !isConfirmedTargetLogoLayer(l, brand, options.confirmedAmbiguousLogoLayerIds)
+      );
     } else if (options.logoAction === 'add-or-update' && brand.logoAssetId) {
-      const existingLogos = nextLayers.filter((l) => isStrictLogoLayer(l, brand));
+      const existingLogos = nextLayers.filter((l) =>
+        isConfirmedTargetLogoLayer(l, brand, options.confirmedAmbiguousLogoLayerIds)
+      );
       if (existingLogos.length > 0 && options.existingLogoPolicy === 'skip') {
         // Keep existing logo untouched
       } else {
-        // Remove any logo placeholders and duplicate logos, keeping at most 1 updated logo layer
+        // Remove any logo placeholders and duplicate confirmed logos, keeping at most 1 updated logo layer
         const firstLogoId = existingLogos[0]?.id;
         nextLayers = nextLayers.filter(
-          (l) => !isLogoPlaceholderLayer(l) && (!isStrictLogoLayer(l, brand) || l.id === firstLogoId)
+          (l) =>
+            !isLogoPlaceholderLayer(l) &&
+            (!isConfirmedTargetLogoLayer(l, brand, options.confirmedAmbiguousLogoLayerIds) ||
+              l.id === firstLogoId)
         );
 
         if (firstLogoId) {

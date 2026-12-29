@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   Image as ImageIcon,
   Layers,
@@ -9,7 +10,11 @@ import {
   X,
 } from 'lucide-react';
 import { useStudio } from '../store/useStudioStore';
+import { getCanvasFormatSpec } from '../types/studio';
+import { assetStore } from '../storage/indexedDB';
+import { renderStoryCanvas } from '../canvasEngine/renderer';
 import {
+  applyPageStyleSync,
   type ExistingLogoPolicy,
   type LogoAlignmentId,
   type LogoSyncAction,
@@ -45,6 +50,8 @@ export const PageStyleSyncModal: React.FC = () => {
   const [logoAction, setLogoAction] = useState<LogoSyncAction>('none');
   const [logoAlign, setLogoAlign] = useState<LogoAlignmentId>('bottom-center');
   const [existingLogoPolicy, setExistingLogoPolicy] = useState<ExistingLogoPolicy>('replace');
+  const [confirmedAmbiguousLogoLayerIds, setConfirmedAmbiguousLogoLayerIds] = useState<string[]>([]);
+  const [previewStoryId, setPreviewStoryId] = useState<string>('');
   const [applying, setApplying] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -55,7 +62,9 @@ export const PageStyleSyncModal: React.FC = () => {
       : stories[0]?.id || '';
     setReferenceStoryId(refId);
     const otherIds = stories.filter((s) => s.id !== refId).map((s) => s.id);
-    setTargetStoryIds(otherIds.length > 0 ? otherIds : stories.map((s) => s.id));
+    const initialTargets = otherIds.length > 0 ? otherIds : stories.map((s) => s.id);
+    setTargetStoryIds(initialTargets);
+    setPreviewStoryId(initialTargets[0] || '');
     setApplyColors(true);
     setApplyFonts(true);
     setApplyTextStyles(true);
@@ -63,6 +72,7 @@ export const PageStyleSyncModal: React.FC = () => {
     setLogoAction('none');
     setLogoAlign('bottom-center');
     setExistingLogoPolicy('replace');
+    setConfirmedAmbiguousLogoLayerIds([]);
     setApplying(false);
     setErrorMsg(null);
   }, [styleSyncModalOpen, currentStoryId, stories.length]);
@@ -78,6 +88,7 @@ export const PageStyleSyncModal: React.FC = () => {
       logoAction,
       logoAlign,
       existingLogoPolicy,
+      confirmedAmbiguousLogoLayerIds,
     });
   }, [
     stories,
@@ -92,6 +103,79 @@ export const PageStyleSyncModal: React.FC = () => {
     logoAction,
     logoAlign,
     existingLogoPolicy,
+    confirmedAmbiguousLogoLayerIds,
+  ]);
+
+  const activePreviewStoryId = targetStoryIds.includes(previewStoryId)
+    ? previewStoryId
+    : targetStoryIds[0] || '';
+
+  const visualCompare = useMemo(() => {
+    if (!styleSyncModalOpen || !activePreviewStoryId) return null;
+    const beforeStory = stories.find((s) => s.id === activePreviewStoryId);
+    if (!beforeStory) return null;
+
+    const logoImg = brand.logoAssetId ? assetStore.getImage(brand.logoAssetId) : undefined;
+    const updatedStories = applyPageStyleSync(stories, brand, canvasFormat, {
+      referenceStoryId,
+      targetStoryIds: [activePreviewStoryId],
+      applyColors,
+      applyFonts,
+      applyTextStyles,
+      applyCardsAndBanners,
+      logoAction,
+      logoAlign,
+      existingLogoPolicy,
+      confirmedAmbiguousLogoLayerIds,
+      logoNaturalWidth: logoImg?.naturalWidth || undefined,
+      logoNaturalHeight: logoImg?.naturalHeight || undefined,
+    });
+    const afterStory = updatedStories.find((s) => s.id === activePreviewStoryId);
+    if (!afterStory) return null;
+
+    const renderThumb = (story: typeof beforeStory): string | null => {
+      try {
+        const spec = getCanvasFormatSpec(canvasFormat);
+        const off = document.createElement('canvas');
+        off.width = spec.width;
+        off.height = spec.height;
+        const octx = off.getContext('2d');
+        if (!octx) return null;
+        renderStoryCanvas(octx, story, { isExport: true, brand, canvasFormat });
+        const width = 180;
+        const thumbH = Math.round((width * spec.height) / spec.width);
+        const thumb = document.createElement('canvas');
+        thumb.width = width;
+        thumb.height = thumbH;
+        const tctx = thumb.getContext('2d');
+        if (!tctx) return null;
+        tctx.drawImage(off, 0, 0, width, thumbH);
+        return thumb.toDataURL('image/png');
+      } catch {
+        return null;
+      }
+    };
+
+    return {
+      storyName: beforeStory.name,
+      beforeUrl: renderThumb(beforeStory),
+      afterUrl: renderThumb(afterStory),
+    };
+  }, [
+    styleSyncModalOpen,
+    activePreviewStoryId,
+    stories,
+    brand,
+    canvasFormat,
+    referenceStoryId,
+    applyColors,
+    applyFonts,
+    applyTextStyles,
+    applyCardsAndBanners,
+    logoAction,
+    logoAlign,
+    existingLogoPolicy,
+    confirmedAmbiguousLogoLayerIds,
   ]);
 
   if (!styleSyncModalOpen) return null;
@@ -99,6 +183,12 @@ export const PageStyleSyncModal: React.FC = () => {
   const toggleTarget = (id: string) => {
     setTargetStoryIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const toggleAmbiguousLogo = (layerId: string) => {
+    setConfirmedAmbiguousLogoLayerIds((prev) =>
+      prev.includes(layerId) ? prev.filter((id) => id !== layerId) : [...prev, layerId]
     );
   };
 
@@ -117,6 +207,7 @@ export const PageStyleSyncModal: React.FC = () => {
         logoAction,
         logoAlign,
         existingLogoPolicy,
+        confirmedAmbiguousLogoLayerIds,
       });
       if (!res.ok) {
         setErrorMsg(res.error || 'Não foi possível aplicar a padronização visual.');
@@ -388,8 +479,54 @@ export const PageStyleSyncModal: React.FC = () => {
 
             {logoAction === 'remove' && (
               <p className="text-[11px] text-slate-400">
-                Remove apenas camadas identificadas como logo/marca d’água nas páginas selecionadas. Fotos e outras imagens são preservadas.
+                Remove apenas o logo oficial vinculado ao Kit de Marca (ou camadas confirmadas abaixo). Fotos e imagens não confirmadas são preservadas.
               </p>
+            )}
+
+            {logoAction !== 'none' && preview.ambiguousLogos.length > 0 && (
+              <div
+                data-testid="style-sync-ambiguous-list"
+                className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-400/35 space-y-2"
+              >
+                <div className="flex items-start gap-1.5 text-[11px] text-amber-200 font-semibold">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    Camadas com nome de logo, mas sem vínculo com o Kit de Marca (preservadas por padrão):
+                  </span>
+                </div>
+                <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                  {preview.ambiguousLogos.map((item) => {
+                    const confirmed = confirmedAmbiguousLogoLayerIds.includes(item.layerId);
+                    return (
+                      <label
+                        key={`${item.storyId}-${item.layerId}`}
+                        className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer text-[11px] transition ${
+                          confirmed
+                            ? 'bg-amber-500/20 border-amber-400 text-white'
+                            : 'bg-[#0B1020]/80 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={confirmed}
+                          disabled={applying}
+                          onChange={() => toggleAmbiguousLogo(item.layerId)}
+                          data-testid={`style-sync-ambiguous-${item.layerId}`}
+                          className="accent-amber-400 w-4 h-4 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <span className="font-semibold text-white">{item.storyName}</span>
+                          <span className="text-slate-400"> • </span>
+                          <span className="text-amber-200">&ldquo;{item.layerName}&rdquo;</span>
+                        </div>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          {confirmed ? 'Confirmada como logo' : 'Preservada'}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
 
@@ -478,6 +615,73 @@ export const PageStyleSyncModal: React.FC = () => {
               })}
             </div>
           </div>
+
+          {/* Visual Before vs. After Preview */}
+          {visualCompare && visualCompare.beforeUrl && visualCompare.afterUrl && (
+            <div
+              data-testid="style-sync-visual-compare"
+              className="p-3 rounded-xl bg-[#090D18]/90 border border-white/10 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                  5. Prévia visual (Antes e Depois)
+                </span>
+                {targetStoryIds.length > 1 ? (
+                  <select
+                    value={activePreviewStoryId}
+                    onChange={(e) => setPreviewStoryId(e.target.value)}
+                    disabled={applying}
+                    data-testid="style-sync-preview-page-select"
+                    className="bg-[#0B1020] border border-white/15 rounded-lg px-2 py-1 text-[11px] text-white outline-none focus:border-[#845EF7] max-w-[200px]"
+                  >
+                    {stories
+                      .filter((s) => targetStoryIds.includes(s.id))
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <span className="text-[11px] text-slate-400 truncate max-w-[200px]">
+                    {visualCompare.storyName}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3">
+                <div className="flex flex-col items-center gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Antes
+                  </span>
+                  <div className="rounded-lg overflow-hidden border border-white/15 bg-black/50 shadow-inner">
+                    <img
+                      src={visualCompare.beforeUrl}
+                      alt={`Antes — ${visualCompare.storyName}`}
+                      data-testid="style-sync-preview-before"
+                      className="block max-h-44 w-auto object-contain"
+                    />
+                  </div>
+                </div>
+
+                <ArrowRight className="w-4 h-4 text-[#A78BFA] shrink-0" />
+
+                <div className="flex flex-col items-center gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#A78BFA]">
+                    Depois
+                  </span>
+                  <div className="rounded-lg overflow-hidden border border-[#845EF7]/60 bg-black/50 shadow-md shadow-[#845EF7]/15">
+                    <img
+                      src={visualCompare.afterUrl}
+                      alt={`Depois — ${visualCompare.storyName}`}
+                      data-testid="style-sync-preview-after"
+                      className="block max-h-44 w-auto object-contain"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Preview Summary & Global Warnings */}
           <div

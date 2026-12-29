@@ -5382,6 +5382,156 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B50 — Proteção de foto renomeada "Logo", Prévia Visual Antes/Depois e Exportação PNG
+  // -------------------------------------------------------------------------
+  it('B50 — Proteção de foto renomeada "Logo", prévia visual Antes/Depois no modal e exportação PNG após padronização', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-stylesync-b50-'));
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Cadastra logo oficial no Kit de Marca
+      const logoB64 = await page.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 300;
+        c.height = 120;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#845EF7';
+        ctx.fillRect(0, 0, 300, 120);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 34px sans-serif';
+        ctx.fillText('PH OFICIAL', 36, 72);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const logoFile = path.join(tmpDir, 'ph-logo-oficial.png');
+      fs.writeFileSync(logoFile, Buffer.from(logoB64, 'base64'));
+      await page.getByRole('button', { name: 'Marca', exact: true }).click();
+      await page.locator('input[type="file"][accept*="image"]').first().setInputFiles(logoFile);
+      await page.waitForTimeout(450);
+
+      // 2. Adiciona sequência com múltiplas páginas
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^Sequências \(\d+\)$/ }).click();
+      await lib.locator('[data-sequence-id="ph-seq-consultoria"]').click();
+      const confirmAdd = lib.getByRole('button', { name: /Adicionar \d+ páginas/i });
+      if (await confirmAdd.count()) await confirmAdd.click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      // 3. Insere uma foto comum na página ativa e renomeia a camada como "Logo"
+      const photoB64 = await page.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 640;
+        c.height = 480;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#059669';
+        ctx.fillRect(0, 0, 640, 480);
+        ctx.fillStyle = '#FBBF24';
+        ctx.fillRect(80, 80, 480, 320);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const photoFile = path.join(tmpDir, 'foto-aluno-treino.png');
+      fs.writeFileSync(photoFile, Buffer.from(photoB64, 'base64'));
+      const photoInput = page.locator('input[type="file"][accept*="image"]').last();
+      await photoInput.setInputFiles(photoFile);
+      await page.waitForTimeout(600);
+
+      // Renomeia a foto inserida para "Logo" via IndexedDB e recarrega para simular projeto real salvo
+      const { photoAssetId, targetIdx } = await page.evaluate(async () => {
+        const db = await new Promise((resolve, reject) => {
+          const req = indexedDB.open('StoryLabStudioDB_v3');
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        const tx = db.transaction('workspace', 'readwrite');
+        const store = tx.objectStore('workspace');
+        const all = await new Promise((resolve) => {
+          const r = store.getAll();
+          r.onsuccess = () => resolve(r.result);
+        });
+        const ws = all[0];
+        const idx = Math.max(0, ws.stories.findIndex((s) => s.id === ws.currentStoryId));
+        const targetStory = ws.stories[idx];
+        const brandLogoId = ws.brand.logoAssetId;
+        const imgLayer = [...targetStory.layers].reverse().find((l) => l.type === 'image' && l.assetId !== brandLogoId);
+        if (!imgLayer) throw new Error('Foto inserida não encontrada na página ativa');
+        imgLayer.name = 'Logo';
+        store.put(ws);
+        await new Promise((resolve, reject) => {
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+        return { photoAssetId: imgLayer.assetId, targetIdx: idx };
+      });
+
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 4. Abre Padronizar Visual, seleciona página ativa e confere prévia visual + aviso ambíguo
+      await page.getByTestId('topbar-style-sync-btn').click();
+      const modal = page.getByTestId('page-style-sync-modal');
+      await modal.waitFor({ state: 'visible' });
+
+      await modal.getByRole('button', { name: 'Limpar', exact: true }).click();
+      await modal.getByTestId(`style-sync-target-${targetIdx}`).check();
+      await modal.getByTestId('style-sync-logo-apply').click();
+      await modal.getByTestId('style-sync-align-bottom-center').click();
+
+      // Prévia visual Antes/Depois renderizada no modal
+      const compareBox = modal.getByTestId('style-sync-visual-compare');
+      await compareBox.waitFor({ state: 'visible' });
+      const beforeSrc = await modal.getByTestId('style-sync-preview-before').getAttribute('src');
+      const afterSrc = await modal.getByTestId('style-sync-preview-after').getAttribute('src');
+      assert.ok(beforeSrc && beforeSrc.startsWith('data:image/png;base64,'));
+      assert.ok(afterSrc && afterSrc.startsWith('data:image/png;base64,'));
+      assert.notEqual(beforeSrc, afterSrc, 'Prévia visual Depois deve refletir as mudanças em relação ao Antes');
+
+      // Camada ambígua "Logo" aparece na lista para confirmação e permanece preservada por padrão
+      const ambigList = modal.getByTestId('style-sync-ambiguous-list');
+      await ambigList.waitFor({ state: 'visible' });
+      const ambigText = await ambigList.innerText();
+      assert.ok(ambigText.includes('Logo'));
+
+      // Aplica sem confirmar a foto renomeada como "Logo"
+      await modal.getByTestId('style-sync-confirm-btn').click();
+      await modal.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      const afterApply = await readAllRawIDBStores(page);
+      const updatedTarget = afterApply.workspace[0].stories[targetIdx];
+      const brandLogoId = afterApply.workspace[0].brand.logoAssetId;
+      assert.ok(
+        updatedTarget.layers.some((l) => l.type === 'image' && l.assetId === photoAssetId && l.name === 'Logo'),
+        'Foto comum renomeada como "Logo" deve permanecer preservada após padronização'
+      );
+      assert.equal(
+        updatedTarget.layers.filter((l) => l.type === 'image' && l.assetId === brandLogoId).length,
+        1,
+        'Logo oficial do Kit de Marca deve ser aplicado normalmente'
+      );
+
+      // 5. Exporta PNG da página padronizada e valida dimensões
+      const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
+      await page.getByRole('button', { name: /Exportar HD/i }).click();
+      const download = await downloadPromise;
+      const outPng = path.join(tmpDir, 'padronizada-b50.png');
+      await download.saveAs(outPng);
+      const pngBytes = fs.readFileSync(outPng);
+      assert.equal(pngBytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      assert.equal(pngBytes.readUInt32BE(16), 1080);
+      assert.equal(pngBytes.readUInt32BE(20), 1920);
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 

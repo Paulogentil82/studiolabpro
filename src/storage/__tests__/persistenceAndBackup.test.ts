@@ -39,6 +39,7 @@ import {
 import {
   applyPageStyleSync,
   computeLogoPlacement,
+  isAmbiguousLogoLayer,
   isStrictLogoLayer,
   previewPageStyleSync,
 } from '../../canvasEngine/pageStyleSync';
@@ -4848,6 +4849,230 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     const payload = buildFullBackupExportPayload([proj], [], [], brand, {});
     const val = validateBackupJson(JSON.stringify(payload), { expectedKind: 'full-backup' });
     assert.equal(val.valid, true);
+  });
+
+  it('P15.3 — Proteção de fotos: nome "Logo" isolado não autoriza remoção/substituição; só assetId do Kit de Marca ou confirmação explícita', () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#10B981', '#F59E0B', '#F8FAFC', '#0F172A'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+      logoAssetId: 'logo_ph_oficial',
+      logoName: 'LogoPH.png',
+    };
+    const ref = createDefaultStory('Referência Oficial');
+    ref.id = 'ref_p153';
+
+    const photoNamedLogo: StoryDoc['layers'][number] = {
+      id: 'photo_named_logo',
+      type: 'image',
+      name: 'Logo',
+      assetId: 'foto_treino_123',
+      x: 540,
+      y: 650,
+      w: 780,
+      h: 520,
+      opacity: 1,
+      shape: 'none',
+      radius: 0,
+      scale: 1,
+      blend: 'source-over',
+      borderWidth: 0,
+      borderColor: '#FFFFFF',
+      shadowPreset: 'none',
+      shadowBlur: 0,
+      visible: true,
+      locked: false,
+      rotation: 0,
+    };
+    const oldAmbiguousLogo: StoryDoc['layers'][number] = {
+      id: 'old_ambiguous_logo',
+      type: 'image',
+      name: 'Logo - Versão Antiga',
+      assetId: 'logo_antigo_999',
+      x: 200,
+      y: 1200,
+      w: 220,
+      h: 90,
+      opacity: 1,
+      shape: 'none',
+      radius: 0,
+      scale: 1,
+      blend: 'source-over',
+      borderWidth: 0,
+      borderColor: '#FFFFFF',
+      shadowPreset: 'none',
+      shadowBlur: 0,
+      visible: true,
+      locked: false,
+      rotation: 0,
+    };
+    const officialLogo: StoryDoc['layers'][number] = {
+      id: 'official_brand_logo',
+      type: 'image',
+      name: 'Identidade PH',
+      assetId: 'logo_ph_oficial',
+      x: 200,
+      y: 160,
+      w: 200,
+      h: 100,
+      opacity: 1,
+      shape: 'none',
+      radius: 0,
+      scale: 1,
+      blend: 'source-over',
+      borderWidth: 0,
+      borderColor: '#FFFFFF',
+      shadowPreset: 'none',
+      shadowBlur: 0,
+      visible: true,
+      locked: false,
+      rotation: 0,
+    };
+    const regularPhoto: StoryDoc['layers'][number] = {
+      id: 'regular_photo_layer',
+      type: 'image',
+      name: 'Foto Aluno',
+      assetId: 'foto_aluno_456',
+      x: 540,
+      y: 1000,
+      w: 600,
+      h: 400,
+      opacity: 1,
+      shape: 'none',
+      radius: 0,
+      scale: 1,
+      blend: 'source-over',
+      borderWidth: 0,
+      borderColor: '#FFFFFF',
+      shadowPreset: 'none',
+      shadowBlur: 0,
+      visible: true,
+      locked: false,
+      rotation: 0,
+    };
+
+    assert.equal(isStrictLogoLayer(photoNamedLogo, brand), false);
+    assert.equal(isAmbiguousLogoLayer(photoNamedLogo, brand), true);
+    assert.equal(isStrictLogoLayer(oldAmbiguousLogo, brand), false);
+    assert.equal(isAmbiguousLogoLayer(oldAmbiguousLogo, brand), true);
+    assert.equal(isStrictLogoLayer(officialLogo, brand), true);
+    assert.equal(isAmbiguousLogoLayer(officialLogo, brand), false);
+    assert.equal(isStrictLogoLayer(regularPhoto, brand), false);
+    assert.equal(isAmbiguousLogoLayer(regularPhoto, brand), false);
+
+    const multiImagePage = createDefaultStory('Página Multi-Imagem');
+    multiImagePage.id = 'target_multi_p153';
+    multiImagePage.layers = [photoNamedLogo, oldAmbiguousLogo, officialLogo, regularPhoto];
+
+    const preview = previewPageStyleSync([ref, multiImagePage], brand, 'story-9-16', {
+      referenceStoryId: ref.id,
+      targetStoryIds: [multiImagePage.id],
+      applyColors: false,
+      applyFonts: false,
+      applyTextStyles: false,
+      applyCardsAndBanners: false,
+      logoAction: 'remove',
+      logoAlign: 'bottom-center',
+      existingLogoPolicy: 'replace',
+    });
+
+    assert.equal(preview.ambiguousLogos.length, 2);
+    assert.ok(
+      preview.ambiguousLogos.some((a) => a.layerId === photoNamedLogo.id),
+      'Foto renomeada como "Logo" deve ser listada como ambígua'
+    );
+    assert.ok(
+      preview.ambiguousLogos.some((a) => a.layerId === oldAmbiguousLogo.id),
+      'Logo antigo sem vínculo com Kit de Marca deve ser listado como ambíguo'
+    );
+
+    // 1. Sem confirmação, remover logo remove APENAS o logo oficial do Kit de Marca
+    const afterSafeRemove = applyPageStyleSync([ref, multiImagePage], brand, 'story-9-16', {
+      referenceStoryId: ref.id,
+      targetStoryIds: [multiImagePage.id],
+      applyColors: false,
+      applyFonts: false,
+      applyTextStyles: false,
+      applyCardsAndBanners: false,
+      logoAction: 'remove',
+      logoAlign: 'bottom-center',
+      existingLogoPolicy: 'replace',
+    });
+    const safeRemovedTarget = afterSafeRemove.find((s) => s.id === multiImagePage.id)!;
+    assert.equal(
+      safeRemovedTarget.layers.some((l) => l.id === officialLogo.id),
+      false,
+      'Logo oficial do Kit de Marca deve ser removido'
+    );
+    assert.equal(
+      safeRemovedTarget.layers.some((l) => l.id === photoNamedLogo.id),
+      true,
+      'Foto renomeada como "Logo" deve ser preservada por padrão'
+    );
+    assert.equal(
+      safeRemovedTarget.layers.some((l) => l.id === oldAmbiguousLogo.id),
+      true,
+      'Logo ambíguo não confirmado deve ser preservado por padrão'
+    );
+    assert.equal(
+      safeRemovedTarget.layers.some((l) => l.id === regularPhoto.id),
+      true,
+      'Foto comum deve ser preservada'
+    );
+
+    // 2. Sem confirmação, add-or-update (replace) atualiza apenas o logo oficial e preserva fotos
+    const afterSafeReplace = applyPageStyleSync([ref, multiImagePage], brand, 'story-9-16', {
+      referenceStoryId: ref.id,
+      targetStoryIds: [multiImagePage.id],
+      applyColors: false,
+      applyFonts: false,
+      applyTextStyles: false,
+      applyCardsAndBanners: false,
+      logoAction: 'add-or-update',
+      logoAlign: 'top-center',
+      existingLogoPolicy: 'replace',
+      logoNaturalWidth: 400,
+      logoNaturalHeight: 200,
+    });
+    const safeReplacedTarget = afterSafeReplace.find((s) => s.id === multiImagePage.id)!;
+    const updatedOfficial = safeReplacedTarget.layers.find((l) => l.id === officialLogo.id);
+    assert.ok(updatedOfficial && updatedOfficial.x === 540);
+    assert.equal(
+      safeReplacedTarget.layers.some((l) => l.id === photoNamedLogo.id),
+      true,
+      'add-or-update nunca deve remover foto renomeada como "Logo"'
+    );
+
+    // 3. Confirmação explícita apenas de oldAmbiguousLogo remove somente ele e preserva photoNamedLogo
+    const afterExplicitConfirm = applyPageStyleSync([ref, multiImagePage], brand, 'story-9-16', {
+      referenceStoryId: ref.id,
+      targetStoryIds: [multiImagePage.id],
+      applyColors: false,
+      applyFonts: false,
+      applyTextStyles: false,
+      applyCardsAndBanners: false,
+      logoAction: 'remove',
+      logoAlign: 'bottom-center',
+      existingLogoPolicy: 'replace',
+      confirmedAmbiguousLogoLayerIds: [oldAmbiguousLogo.id],
+    });
+    const confirmedTarget = afterExplicitConfirm.find((s) => s.id === multiImagePage.id)!;
+    assert.equal(
+      confirmedTarget.layers.some((l) => l.id === oldAmbiguousLogo.id),
+      false,
+      'Camada ambígua explicitamente confirmada deve ser removida'
+    );
+    assert.equal(
+      confirmedTarget.layers.some((l) => l.id === officialLogo.id),
+      false
+    );
+    assert.equal(
+      confirmedTarget.layers.some((l) => l.id === photoNamedLogo.id),
+      true,
+      'Foto renomeada como "Logo" não confirmada deve continuar preservada'
+    );
+    assert.equal(confirmedTarget.layers.some((l) => l.id === regularPhoto.id), true);
   });
 });
 
