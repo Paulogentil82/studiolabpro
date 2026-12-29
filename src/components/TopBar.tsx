@@ -14,6 +14,7 @@ import {
   Layers,
   LayoutGrid,
   LayoutTemplate,
+  Palette,
   Pencil,
   Plus,
   Redo2,
@@ -63,6 +64,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
     activeProjectName,
     setProjectsModalOpen,
     setReuseModalProjectId,
+    setStyleSyncModalOpen,
     setTemplateLibraryOpen,
     setQuickCreateOpen,
     setExportModalOpen,
@@ -166,6 +168,16 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
         >
           <CopyPlus className="w-3.5 h-3.5 text-emerald-400" />
           <span className="hidden sm:inline">Reutilizar</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setStyleSyncModalOpen(true)}
+          title="Padronizar visual e logo entre páginas"
+          data-testid="topbar-style-sync-btn"
+          className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/30 border border-purple-400/35 text-xs font-bold text-purple-200 flex items-center gap-1 transition whitespace-nowrap shrink-0"
+        >
+          <Palette className="w-3.5 h-3.5 text-purple-400" />
+          <span className="hidden md:inline">Padronizar</span>
         </button>
         <button
           type="button"

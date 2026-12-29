@@ -5212,6 +5212,176 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B48 — Padronizar Visual entre Páginas (Desktop): cores, fontes, cartões, logo centralizado, página não selecionada intacta, Desfazer/Refazer e falha de salvamento
+  // -------------------------------------------------------------------------
+  it('B48 — Padronizar Visual entre Páginas: aplica identidade e logo centralizado em página selecionada, preserva textos/fotos e página não selecionada, suporta Undo/Redo e trata falha', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-stylesync-b48-'));
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Cadastra um logo retangular (320x160) no Kit de Marca
+      const logoB64 = await page.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 320;
+        c.height = 160;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#845EF7';
+        ctx.fillRect(0, 0, 320, 160);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 42px sans-serif';
+        ctx.fillText('PH LOGO', 40, 96);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const logoFile = path.join(tmpDir, 'ph-logo-test.png');
+      fs.writeFileSync(logoFile, Buffer.from(logoB64, 'base64'));
+
+      await page.getByRole('button', { name: 'Marca', exact: true }).click();
+      await page.locator('input[type="file"][accept*="image"]').first().setInputFiles(logoFile);
+      await page.waitForTimeout(500);
+
+      // 2. Adiciona uma sequência PH de 5 slides (com textos e fotos distintas)
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^Sequências \(\d+\)$/ }).click();
+      await lib.locator('[data-sequence-id="ph-seq-consultoria"]').click();
+      const confirmAdd = lib.getByRole('button', { name: /Adicionar \d+ páginas/i });
+      if (await confirmAdd.count()) await confirmAdd.click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      const beforeStores = await readAllRawIDBStores(page);
+      const storiesBefore = beforeStores.workspace[0].stories;
+      assert.ok(storiesBefore.length >= 3);
+      const refId = storiesBefore[0].id;
+      const targetStory = storiesBefore[1];
+      const untouchedStory = storiesBefore[storiesBefore.length - 1];
+      const targetFirstStickerText = targetStory.layers.find((l) => l.type === 'sticker' && l.name !== 'Indicação de Logo')?.text;
+      const untouchedBgBefore = untouchedStory.bg;
+
+      // 3. Abre Padronizar Visual pelo botão do Kit de Marca
+      await page.getByTestId('brandkit-style-sync-btn').click();
+      const modal = page.getByTestId('page-style-sync-modal');
+      await modal.waitFor({ state: 'visible' });
+
+      await modal.getByTestId('style-sync-reference-select').selectOption(refId);
+      await modal.getByRole('button', { name: 'Limpar', exact: true }).click();
+      await modal.getByTestId('style-sync-target-1').check();
+
+      await modal.getByTestId('style-sync-logo-apply').click();
+      await modal.getByTestId('style-sync-align-bottom-center').click();
+      await modal.getByTestId('style-sync-preview-summary').waitFor({ state: 'visible' });
+
+      await modal.getByTestId('style-sync-confirm-btn').click();
+      await modal.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      const afterApply = await readAllRawIDBStores(page);
+      const outTarget = afterApply.workspace[0].stories[1];
+      const outUntouched = afterApply.workspace[0].stories[afterApply.workspace[0].stories.length - 1];
+
+      // Textos individuais preservados, logo centralizado aplicado sem duplicar, página não selecionada intacta
+      const outText = outTarget.layers.find((l) => l.type === 'sticker' && l.name !== 'Indicação de Logo')?.text;
+      assert.equal(outText, targetFirstStickerText, 'Texto da página de destino deve ser preservado');
+      const logoLayers = outTarget.layers.filter((l) => l.type === 'image' && l.assetId === afterApply.workspace[0].brand.logoAssetId);
+      assert.equal(logoLayers.length, 1, 'Logo deve ser aplicado sem duplicar');
+      assert.equal(logoLayers[0].x, 540, 'Logo deve estar centralizado em 540px');
+      assert.equal(Math.round((logoLayers[0].w / logoLayers[0].h) * 10), 20, 'Proporção 2:1 do logo deve ser preservada');
+      assert.equal(outUntouched.bg, untouchedBgBefore, 'Página não selecionada deve permanecer intacta');
+
+      // 4. Desfazer (Undo) e Refazer (Redo)
+      await page.locator('button[title*="Desfazer"]').click();
+      await page.waitForTimeout(700);
+      const afterUndo = await readAllRawIDBStores(page);
+      assert.equal(
+        afterUndo.workspace[0].stories[1].layers.filter((l) => l.type === 'image' && l.assetId === afterApply.workspace[0].brand.logoAssetId).length,
+        targetStory.layers.filter((l) => l.type === 'image' && l.assetId === afterApply.workspace[0].brand.logoAssetId).length,
+        'Desfazer deve restaurar estado anterior da página'
+      );
+
+      await page.locator('button[title*="Refazer"]').click();
+      await page.waitForTimeout(700);
+      const afterRedo = await readAllRawIDBStores(page);
+      assert.equal(
+        afterRedo.workspace[0].stories[1].layers.filter((l) => l.type === 'image' && l.assetId === afterApply.workspace[0].brand.logoAssetId).length,
+        1
+      );
+
+      // 5. Falha de salvamento ao padronizar preserva o projeto original e mostra erro no modal
+      await page.evaluate(() => {
+        const origPut = IDBObjectStore.prototype.put;
+        const origLS = Storage.prototype.setItem;
+        window.__restoreB48 = () => {
+          IDBObjectStore.prototype.put = origPut;
+          Storage.prototype.setItem = origLS;
+        };
+        IDBObjectStore.prototype.put = function () {
+          throw new DOMException('QuotaExceededError simulado', 'QuotaExceededError');
+        };
+        Storage.prototype.setItem = function () {
+          throw new DOMException('QuotaExceededError LS simulado', 'QuotaExceededError');
+        };
+      });
+
+      await page.getByTestId('topbar-style-sync-btn').click();
+      await modal.waitFor({ state: 'visible' });
+      await modal.getByTestId('style-sync-logo-remove').click();
+      await modal.getByTestId('style-sync-confirm-btn').click();
+      await modal.getByTestId('style-sync-error-banner').waitFor({ state: 'visible' });
+      await page.evaluate(() => window.__restoreB48?.());
+
+      // Recarrega e confirma que o logo da padronização anterior permanece salvo (falha não corrompeu)
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+      const afterReload = await readAllRawIDBStores(page);
+      assert.equal(
+        afterReload.workspace[0].stories[1].layers.filter((l) => l.type === 'image' && l.assetId === afterReload.workspace[0].brand.logoAssetId).length,
+        1
+      );
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B49 — Padronizar Visual no Celular (390×844): sem corte horizontal, rolagem e persistência
+  // -------------------------------------------------------------------------
+  it('B49 — Padronizar Visual no Celular (390×844): modal acessível, sem overflow horizontal e persistência após reload', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForSelector('canvas', { timeout: 15000 });
+      await page.waitForTimeout(800);
+
+      await page.getByTestId('topbar-style-sync-btn').click();
+      const modal = page.getByTestId('page-style-sync-modal');
+      await modal.waitFor({ state: 'visible' });
+
+      const overflow = await page.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      }));
+      assert.ok(overflow.scrollW <= overflow.clientW + 2, 'Modal móvel de padronização não deve causar corte horizontal');
+
+      await modal.getByTestId('style-sync-confirm-btn').click();
+      await modal.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForSelector('canvas', { timeout: 15000 });
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 

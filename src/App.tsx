@@ -5,6 +5,7 @@ import { FeedPlannerModal } from './components/FeedPlannerModal';
 import { RightInspector } from './components/Inspector/RightInspector';
 import { MagicCutoutModal } from './components/MagicCutoutModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { PageStyleSyncModal } from './components/PageStyleSyncModal';
 import { ProjectsModal } from './components/ProjectsModal';
 import { QuickCreateModal } from './components/QuickCreateModal';
 import { QuickEditModal } from './components/QuickEditModal';
@@ -50,6 +51,7 @@ const StudioWorkspace: React.FC = () => {
       <StoryPreviewModal />
       <ProjectsModal />
       <ReuseProjectModal />
+      <PageStyleSyncModal />
       <RestoreConfirmModal />
       <FeedPlannerModal />
       <MagicCutoutModal />

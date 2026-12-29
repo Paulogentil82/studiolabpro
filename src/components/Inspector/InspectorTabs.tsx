@@ -3538,6 +3538,7 @@ export const MarcaTab: React.FC = () => {
     removeBrandLogo,
     insertBrandWatermark,
     applyBrandKitToCurrentStory,
+    setStyleSyncModalOpen,
     saveSelectedLayerStyleToBrand,
     applySavedBrandStyle,
     deleteSavedBrandStyle,
@@ -3613,6 +3614,17 @@ export const MarcaTab: React.FC = () => {
         >
           <Sparkles className="w-4 h-4" />
           Aplicar Kit de Marca no Story (1 Clique)
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStyleSyncModalOpen(true)}
+          data-testid="brandkit-style-sync-btn"
+          className="w-full py-2 px-3 rounded-xl bg-purple-500/15 hover:bg-purple-500/30 border border-purple-400/35 text-xs font-bold text-purple-100 flex items-center justify-center gap-2 transition"
+          title="Padronizar cores, fontes, estilos, cartões e logo entre páginas selecionadas"
+        >
+          <Palette className="w-3.5 h-3.5 text-purple-300" />
+          Padronizar Visual entre Páginas
         </button>
 
         {/* Brand Logo PNG Upload & 1-Click Watermark */}

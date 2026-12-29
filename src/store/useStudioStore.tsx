@@ -6,6 +6,7 @@ import {
   renderStoryCanvas,
 } from '../canvasEngine/renderer';
 import { adaptStoryToFormat } from '../canvasEngine/magicResize';
+import { applyPageStyleSync, type PageStyleSyncOptions } from '../canvasEngine/pageStyleSync';
 import { probeAudioFileDuration, startAudioPreview, stopAudioPreview } from '../canvasEngine/audioEngine';
 import { exportStoriesToVideo } from '../canvasEngine/videoExporter';
 import {
@@ -222,6 +223,11 @@ interface StudioContextValue {
   copyStoryStyle: () => void;
   pasteStoryStyle: () => void;
   applyStoryStyleToAll: () => void;
+  styleSyncModalOpen: boolean;
+  setStyleSyncModalOpen: (v: boolean) => void;
+  applyVisualStandardization: (
+    options: PageStyleSyncOptions
+  ) => Promise<{ ok: boolean; updatedCount: number; error?: string }>;
 
   // Multi-Project Library & Magic Cutout Modal
   projects: ProjectRecord[];
@@ -409,6 +415,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
   const [reuseModalProjectId, setReuseModalProjectId] = useState<string | null>(null);
+  const [styleSyncModalOpen, setStyleSyncModalOpen] = useState(false);
   const reuseInFlightRef = useRef(false);
   const [magicCutoutLayerId, setMagicCutoutLayerId] = useState<string | null>(null);
   const [canvasFormat, setCanvasFormat] = useState<CanvasFormatId>('story-9-16');
@@ -3510,6 +3517,45 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, []);
 
+  const applyVisualStandardization = useCallback(
+    async (
+      options: PageStyleSyncOptions
+    ): Promise<{ ok: boolean; updatedCount: number; error?: string }> => {
+      const prevStories = clone(stateRef.current.stories);
+      const br = stateRef.current.brand;
+      const fmt = stateRef.current.canvasFormat;
+      const logoImg = br.logoAssetId ? assetStore.getImage(br.logoAssetId) : undefined;
+      const nextStories = applyPageStyleSync(prevStories, br, fmt, {
+        ...options,
+        logoNaturalWidth: options.logoNaturalWidth ?? logoImg?.naturalWidth,
+        logoNaturalHeight: options.logoNaturalHeight ?? logoImg?.naturalHeight,
+      });
+
+      setSaveStatus('saving');
+      setSaveErrorMessage(null);
+      stateRef.current.stories = nextStories;
+      const flushRes = await flushActiveProjectSnapshot();
+      if (!flushRes.ok) {
+        // Revert in-memory stories to preserve original project on storage failure
+        stateRef.current.stories = prevStories;
+        setStories(prevStories);
+        const msg = flushRes.error || 'Falha ao salvar a padronização visual.';
+        reportStorageError(msg);
+        showToast(`Padronização cancelada: ${msg}`);
+        return { ok: false, updatedCount: 0, error: msg };
+      }
+
+      setStories(nextStories);
+      pushSnapshot(nextStories, stateRef.current.currentStoryId, stateRef.current.selectedLayerId);
+      setSaveStatus('saved');
+      setSaveErrorMessage(null);
+      const count = options.targetStoryIds.length;
+      showToast(`Identidade visual aplicada em ${count} ${count === 1 ? 'página' : 'páginas'}!`);
+      return { ok: true, updatedCount: count };
+    },
+    [flushActiveProjectSnapshot, pushSnapshot, reportStorageError, showToast]
+  );
+
   const activateProjectRecord = useCallback(
     (target: ProjectRecord) => {
       stopAudioPreview();
@@ -4453,6 +4499,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     copyStoryStyle,
     pasteStoryStyle,
     applyStoryStyleToAll,
+    styleSyncModalOpen,
+    setStyleSyncModalOpen,
+    applyVisualStandardization,
     projects,
     activeProjectId,
     activeProjectName,

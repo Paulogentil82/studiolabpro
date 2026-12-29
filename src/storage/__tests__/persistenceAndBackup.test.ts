@@ -37,6 +37,12 @@ import {
   persistReusedProject,
 } from '../projectReuse';
 import {
+  applyPageStyleSync,
+  computeLogoPlacement,
+  isStrictLogoLayer,
+  previewPageStyleSync,
+} from '../../canvasEngine/pageStyleSync';
+import {
   applyFramingDragDelta,
   computeCoverDrawRect,
   computePhotoDrawRect,
@@ -4628,6 +4634,220 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     } finally {
       Object.defineProperty(globalThis, 'localStorage', { value: prevLS, configurable: true });
     }
+  });
+
+  it('P15.1 — Padronizar Visual entre Páginas: opções independentes (cores, fontes, estilos, cartões), preservação de textos/fotos, páginas não selecionadas intactas e Story 9:16 / Feed 4:5', () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#10B981', '#F59E0B', '#F8FAFC', '#0F172A'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+      logoAssetId: 'logo_ph_oficial',
+      logoName: 'PH.png',
+    };
+
+    const demos = [{ assetId: 'foto_treino_real', name: 'Treino', dataUrl: 'data:image/png;base64,QQ==' }];
+
+    // Página 1 (Referência): fundo personalizado, fonte Oswald/Plus Jakarta, cartão arredondado
+    const refStory = buildTemplateStory('ph-treino-dia', createDefaultStory('Referência'), demos, brand, {
+      includeBrandLogo: false,
+    });
+    refStory.id = 'st_ref';
+    refStory.bg = '#111827';
+    let stickerOrder = 0;
+    refStory.layers.forEach((l) => {
+      if (l.type === 'sticker' && l.name !== 'Indicação de Logo') {
+        l.fontFamily = stickerOrder === 0 ? 'Oswald' : 'Plus Jakarta Sans';
+        stickerOrder++;
+      }
+    });
+    const refShape = refStory.layers.find((l) => l.type === 'shape' && l.fillColor !== 'transparent');
+    if (refShape && refShape.type === 'shape') {
+      refShape.fillColor = '#845EF7';
+      refShape.radius = 28;
+      refShape.strokeColor = '#F59E0B';
+      refShape.strokeWidth = 3;
+    }
+
+    // Página 2 (Destino selecionado): texto específico, foto não-logo e cartão antigo
+    const targetStory = buildTemplateStory('ph-dica-exercicio', createDefaultStory('Destino'), demos, brand, {
+      includeBrandLogo: false,
+    });
+    targetStory.id = 'st_target';
+    targetStory.bg = '#334155';
+    const targetTextLayer = targetStory.layers.find(
+      (l) => l.type === 'sticker' && l.name !== 'Indicação de Logo'
+    ) as { text: string; fontFamily: string } | undefined;
+    if (targetTextLayer) {
+      targetTextLayer.text = 'Execução individual preservada';
+      targetTextLayer.fontFamily = 'Inter';
+    }
+    const targetImgLayer = targetStory.layers.find((l) => l.type === 'image');
+    assert.ok(targetImgLayer && targetImgLayer.type === 'image');
+    targetImgLayer.assetId = 'foto_aluno_especifica';
+    targetImgLayer.name = 'Foto Principal';
+
+    // Página 3 (Não selecionada): deve permanecer 100% intacta
+    const untouchedStory = createDefaultStory('Não Selecionada');
+    untouchedStory.id = 'st_untouched';
+    untouchedStory.bg = '#1E293B';
+
+    for (const fmt of ['story-9-16', 'feed-4-5'] as const) {
+      const updated = applyPageStyleSync([refStory, targetStory, untouchedStory], brand, fmt, {
+        referenceStoryId: 'st_ref',
+        targetStoryIds: ['st_target'],
+        applyColors: true,
+        applyFonts: true,
+        applyTextStyles: true,
+        applyCardsAndBanners: true,
+        logoAction: 'none',
+        logoAlign: 'bottom-center',
+        existingLogoPolicy: 'replace',
+      });
+
+      const outTarget = updated.find((s) => s.id === 'st_target')!;
+      const outUntouched = updated.find((s) => s.id === 'st_untouched')!;
+
+      // Cores e cartões aplicados na página de destino
+      assert.equal(outTarget.bg, '#111827');
+      const outShape = outTarget.layers.find((l) => l.type === 'shape' && l.fillColor !== 'transparent');
+      if (outShape && outShape.type === 'shape') {
+        assert.equal(outShape.fillColor, '#845EF7');
+        assert.equal(outShape.radius, 28);
+        assert.equal(outShape.strokeColor, '#F59E0B');
+      }
+
+      // Textos, fotos e fontes aplicados sem apagar conteúdo
+      const outText = outTarget.layers.find(
+        (l) => l.type === 'sticker' && l.name !== 'Indicação de Logo'
+      ) as { text: string; fontFamily: string } | undefined;
+      assert.equal(outText?.text, 'Execução individual preservada');
+      assert.notEqual(outText?.fontFamily, 'Inter');
+
+      const outImg = outTarget.layers.find((l) => l.type === 'image' && l.name === 'Foto Principal');
+      assert.ok(outImg && outImg.type === 'image');
+      assert.equal(outImg.assetId, 'foto_aluno_especifica');
+
+      // Página não selecionada intacta
+      assert.equal(outUntouched.bg, '#1E293B');
+    }
+  });
+
+  it('P15.2 — Logo entre páginas: detecção estrita (nunca remove foto), centralização, proporção, política sem duplicar, prévia de avisos e backup', () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#10B981', '#F59E0B', '#F8FAFC', '#0F172A'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+      logoAssetId: 'logo_ph_oficial',
+      logoName: 'LogoPH.png',
+    };
+
+    const ref = createDefaultStory('Referência');
+    ref.id = 'st_logo_ref';
+
+    const pageWithLogoAndPhoto = buildTemplateStory(
+      'ph-treino-dia',
+      createDefaultStory('Com Logo e Foto'),
+      [{ assetId: 'foto_treino_1', name: 'Treino', dataUrl: 'data:image/png;base64,QQ==' }],
+      brand,
+      { includeBrandLogo: true }
+    );
+    pageWithLogoAndPhoto.id = 'st_has_logo';
+
+    const pageWithoutLogo = createDefaultStory('Sem Logo');
+    pageWithoutLogo.id = 'st_no_logo';
+
+    // 1. Prévia identifica página com logo existente e avisos sem marca
+    const preview = previewPageStyleSync(
+      [ref, pageWithLogoAndPhoto, pageWithoutLogo],
+      brand,
+      'story-9-16',
+      {
+        referenceStoryId: ref.id,
+        targetStoryIds: [pageWithLogoAndPhoto.id, pageWithoutLogo.id],
+        applyColors: false,
+        applyFonts: false,
+        applyTextStyles: false,
+        applyCardsAndBanners: false,
+        logoAction: 'add-or-update',
+        logoAlign: 'bottom-center',
+        existingLogoPolicy: 'replace',
+      }
+    );
+    assert.equal(preview.canApply, true);
+    assert.equal(preview.pagesWithExistingLogoCount, 1);
+
+    // 2. Centralização e proporção do logo (ex: logo 400x200 -> aspect 2:1)
+    const placement = computeLogoPlacement('feed-4-5', 400, 200, 'bottom-center');
+    assert.equal(placement.x, 540, 'Logo centralizado horizontalmente em 1080px');
+    assert.equal(Math.round((placement.w / placement.h) * 10), 20, 'Proporção 2:1 preservada');
+
+    // 3. Política 'replace' atualiza/reposiciona sem duplicar e preserva fotos não-logo
+    const synced = applyPageStyleSync(
+      [ref, pageWithLogoAndPhoto, pageWithoutLogo],
+      brand,
+      'feed-4-5',
+      {
+        referenceStoryId: ref.id,
+        targetStoryIds: [pageWithLogoAndPhoto.id, pageWithoutLogo.id],
+        applyColors: false,
+        applyFonts: false,
+        applyTextStyles: false,
+        applyCardsAndBanners: false,
+        logoAction: 'add-or-update',
+        logoAlign: 'bottom-center',
+        existingLogoPolicy: 'replace',
+        logoNaturalWidth: 400,
+        logoNaturalHeight: 200,
+      }
+    );
+
+    const outHasLogo = synced.find((s) => s.id === pageWithLogoAndPhoto.id)!;
+    const logosAfter = outHasLogo.layers.filter((l) => isStrictLogoLayer(l, brand));
+    assert.equal(logosAfter.length, 1, 'Não deve duplicar logo existente');
+    assert.equal(logosAfter[0].x, 540);
+    assert.ok(
+      outHasLogo.layers.some((l) => l.type === 'image' && !isStrictLogoLayer(l, brand)),
+      'Foto não-logo deve permanecer intacta'
+    );
+
+    const outNoLogo = synced.find((s) => s.id === pageWithoutLogo.id)!;
+    assert.equal(outNoLogo.layers.filter((l) => isStrictLogoLayer(l, brand)).length, 1);
+
+    // 4. Remover logo remove apenas o logo, mantendo todas as outras fotos
+    const removed = applyPageStyleSync(synced, brand, 'feed-4-5', {
+      referenceStoryId: ref.id,
+      targetStoryIds: [pageWithLogoAndPhoto.id],
+      applyColors: false,
+      applyFonts: false,
+      applyTextStyles: false,
+      applyCardsAndBanners: false,
+      logoAction: 'remove',
+      logoAlign: 'bottom-center',
+      existingLogoPolicy: 'replace',
+    });
+    const afterRemove = removed.find((s) => s.id === pageWithLogoAndPhoto.id)!;
+    assert.equal(afterRemove.layers.filter((l) => isStrictLogoLayer(l, brand)).length, 0);
+    assert.ok(
+      afterRemove.layers.some((l) => l.type === 'image' && !isStrictLogoLayer(l, brand)),
+      'Remoção de logo nunca pode apagar fotos comuns'
+    );
+
+    // 5. Compatibilidade com backup e restauração
+    const proj: ProjectRecord = {
+      id: 'proj_p152',
+      name: 'Carrossel Padronizado',
+      canvasFormat: 'feed-4-5',
+      brand,
+      stories: synced,
+      currentStoryId: synced[0].id,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    const payload = buildFullBackupExportPayload([proj], [], [], brand, {});
+    const val = validateBackupJson(JSON.stringify(payload), { expectedKind: 'full-backup' });
+    assert.equal(val.valid, true);
   });
 });
 
