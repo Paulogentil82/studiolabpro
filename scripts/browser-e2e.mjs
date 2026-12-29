@@ -5532,6 +5532,131 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B51 — Detecção de colisão de logo, sugestão de posição livre, ajuste fino, Undo/Redo, Feed 4:5 e Celular
+  // -------------------------------------------------------------------------
+  it('B51 — Detecção de colisão de logo: avisa sobreposição no rodapé, sugere posição livre, permite ajuste manual, exporta PNG e funciona em Feed 4:5 e Celular', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-stylesync-b51-'));
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Cadastra logo oficial no Kit de Marca
+      const logoB64 = await page.evaluate(() => {
+        const c = document.createElement('canvas');
+        c.width = 320;
+        c.height = 160;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#845EF7';
+        ctx.fillRect(0, 0, 320, 160);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 38px sans-serif';
+        ctx.fillText('PH LOGO', 44, 92);
+        return c.toDataURL('image/png').split(',')[1];
+      });
+      const logoFile = path.join(tmpDir, 'ph-logo-b51.png');
+      fs.writeFileSync(logoFile, Buffer.from(logoB64, 'base64'));
+      await page.getByRole('button', { name: 'Marca', exact: true }).click();
+      await page.locator('input[type="file"][accept*="image"]').first().setInputFiles(logoFile);
+      await page.waitForTimeout(450);
+
+      // 2. Adiciona sequência PH com texto no rodapé ("Deslize para entender como funciona →")
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^Sequências \(\d+\)$/ }).click();
+      await lib.locator('[data-sequence-id="ph-seq-consultoria"]').click();
+      const confirmAdd = lib.getByRole('button', { name: /Adicionar \d+ páginas/i });
+      if (await confirmAdd.count()) await confirmAdd.click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(800);
+
+      const beforeStores = await readAllRawIDBStores(page);
+      const wsBefore = beforeStores.workspace[0];
+      const targetIdx = Math.max(0, wsBefore.stories.findIndex((s) => s.id === wsBefore.currentStoryId));
+      const targetStoryBefore = wsBefore.stories[targetIdx];
+      const footerLayerBefore = targetStoryBefore.layers.find((l) => l.type === 'sticker' && (l.text || '').includes('Deslize'));
+      assert.ok(footerLayerBefore, 'Página alvo deve conter o texto de rodapé "Deslize..."');
+
+      // 3. Abre Padronizar Visual, escolhe Base Centro -> deve detectar colisão com texto do rodapé
+      await page.getByTestId('topbar-style-sync-btn').click();
+      const modal = page.getByTestId('page-style-sync-modal');
+      await modal.waitFor({ state: 'visible' });
+
+      await modal.getByRole('button', { name: 'Limpar', exact: true }).click();
+      await modal.getByTestId(`style-sync-target-${targetIdx}`).check();
+      await modal.getByTestId('style-sync-logo-apply').click();
+      await modal.getByTestId('style-sync-align-bottom-center').click();
+
+      const conflictBanner = modal.getByTestId('style-sync-logo-conflict-banner');
+      await conflictBanner.waitFor({ state: 'visible' });
+      const conflictText = await conflictBanner.innerText();
+      assert.ok(conflictText.includes('Sobreposição detectada'));
+
+      const previewBeforeSug = await modal.getByTestId('style-sync-preview-after').getAttribute('src');
+
+      // 4. Aceita posição livre sugerida -> banner de conflito some e prévia visual atualiza
+      const sugBtn = modal.getByTestId('style-sync-use-suggested-btn');
+      await sugBtn.waitFor({ state: 'visible' });
+      await sugBtn.click();
+      await conflictBanner.waitFor({ state: 'hidden' });
+
+      const previewAfterSug = await modal.getByTestId('style-sync-preview-after').getAttribute('src');
+      assert.notEqual(previewBeforeSug, previewAfterSug, 'Prévia visual deve refletir a nova posição livre do logo');
+
+      // 5. Aplica, verifica que texto do rodapé não foi movido/apagado e testa Exportar PNG + Undo/Redo
+      await modal.getByTestId('style-sync-confirm-btn').click();
+      await modal.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      const afterApply = await readAllRawIDBStores(page);
+      const updatedStory = afterApply.workspace[0].stories[targetIdx];
+      const footerLayerAfter = updatedStory.layers.find((l) => l.id === footerLayerBefore.id);
+      assert.ok(footerLayerAfter, 'Texto de rodapé não deve ser apagado');
+      assert.equal(footerLayerAfter.y, footerLayerBefore.y, 'Texto de rodapé não deve ser movido automaticamente');
+
+      const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
+      await page.getByRole('button', { name: /Exportar HD/i }).click();
+      const download = await downloadPromise;
+      const outPng = path.join(tmpDir, 'padronizada-b51.png');
+      await download.saveAs(outPng);
+      const pngBytes = fs.readFileSync(outPng);
+      assert.equal(pngBytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      assert.equal(pngBytes.readUInt32BE(16), 1080);
+      assert.equal(pngBytes.readUInt32BE(20), 1920);
+
+      // Undo e Redo
+      await page.locator('button[title^="Desfazer"]').click();
+      await page.waitForTimeout(450);
+      await page.locator('button[title^="Refazer"]').click();
+      await page.waitForTimeout(450);
+
+      // 6. Testa em Feed 4:5 e viewport móvel (390×844)
+      await page.getByRole('button', { name: '4:5', exact: true }).click();
+      await page.waitForTimeout(450);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(250);
+
+      await page.getByTestId('topbar-style-sync-btn').click();
+      const mobModal = page.getByTestId('page-style-sync-modal');
+      await mobModal.waitFor({ state: 'visible' });
+      await mobModal.getByTestId('style-sync-logo-apply').click();
+      await mobModal.getByTestId('style-sync-align-bottom-center').click();
+      await mobModal.getByTestId('style-sync-offset-controls').waitFor({ state: 'visible' });
+
+      const overflow = await page.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      }));
+      assert.ok(overflow.scrollW <= overflow.clientW + 2, 'Modal móvel com controles de colisão/ajuste não deve gerar overflow horizontal');
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 

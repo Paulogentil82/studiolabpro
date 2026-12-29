@@ -49,6 +49,8 @@ export const PageStyleSyncModal: React.FC = () => {
   const [applyCardsAndBanners, setApplyCardsAndBanners] = useState(true);
   const [logoAction, setLogoAction] = useState<LogoSyncAction>('none');
   const [logoAlign, setLogoAlign] = useState<LogoAlignmentId>('bottom-center');
+  const [logoOffsetX, setLogoOffsetX] = useState(0);
+  const [logoOffsetY, setLogoOffsetY] = useState(0);
   const [existingLogoPolicy, setExistingLogoPolicy] = useState<ExistingLogoPolicy>('replace');
   const [confirmedAmbiguousLogoLayerIds, setConfirmedAmbiguousLogoLayerIds] = useState<string[]>([]);
   const [previewStoryId, setPreviewStoryId] = useState<string>('');
@@ -71,11 +73,17 @@ export const PageStyleSyncModal: React.FC = () => {
     setApplyCardsAndBanners(true);
     setLogoAction('none');
     setLogoAlign('bottom-center');
+    setLogoOffsetX(0);
+    setLogoOffsetY(0);
     setExistingLogoPolicy('replace');
     setConfirmedAmbiguousLogoLayerIds([]);
     setApplying(false);
     setErrorMsg(null);
   }, [styleSyncModalOpen, currentStoryId, stories.length]);
+
+  const logoImg = brand.logoAssetId ? assetStore.getImage(brand.logoAssetId) : undefined;
+  const logoNaturalWidth = logoImg?.naturalWidth || undefined;
+  const logoNaturalHeight = logoImg?.naturalHeight || undefined;
 
   const preview = useMemo(() => {
     return previewPageStyleSync(stories, brand, canvasFormat, {
@@ -87,8 +95,12 @@ export const PageStyleSyncModal: React.FC = () => {
       applyCardsAndBanners,
       logoAction,
       logoAlign,
+      logoOffsetX,
+      logoOffsetY,
       existingLogoPolicy,
       confirmedAmbiguousLogoLayerIds,
+      logoNaturalWidth,
+      logoNaturalHeight,
     });
   }, [
     stories,
@@ -102,8 +114,12 @@ export const PageStyleSyncModal: React.FC = () => {
     applyCardsAndBanners,
     logoAction,
     logoAlign,
+    logoOffsetX,
+    logoOffsetY,
     existingLogoPolicy,
     confirmedAmbiguousLogoLayerIds,
+    logoNaturalWidth,
+    logoNaturalHeight,
   ]);
 
   const activePreviewStoryId = targetStoryIds.includes(previewStoryId)
@@ -115,7 +131,6 @@ export const PageStyleSyncModal: React.FC = () => {
     const beforeStory = stories.find((s) => s.id === activePreviewStoryId);
     if (!beforeStory) return null;
 
-    const logoImg = brand.logoAssetId ? assetStore.getImage(brand.logoAssetId) : undefined;
     const updatedStories = applyPageStyleSync(stories, brand, canvasFormat, {
       referenceStoryId,
       targetStoryIds: [activePreviewStoryId],
@@ -125,10 +140,12 @@ export const PageStyleSyncModal: React.FC = () => {
       applyCardsAndBanners,
       logoAction,
       logoAlign,
+      logoOffsetX,
+      logoOffsetY,
       existingLogoPolicy,
       confirmedAmbiguousLogoLayerIds,
-      logoNaturalWidth: logoImg?.naturalWidth || undefined,
-      logoNaturalHeight: logoImg?.naturalHeight || undefined,
+      logoNaturalWidth,
+      logoNaturalHeight,
     });
     const afterStory = updatedStories.find((s) => s.id === activePreviewStoryId);
     if (!afterStory) return null;
@@ -174,8 +191,12 @@ export const PageStyleSyncModal: React.FC = () => {
     applyCardsAndBanners,
     logoAction,
     logoAlign,
+    logoOffsetX,
+    logoOffsetY,
     existingLogoPolicy,
     confirmedAmbiguousLogoLayerIds,
+    logoNaturalWidth,
+    logoNaturalHeight,
   ]);
 
   if (!styleSyncModalOpen) return null;
@@ -206,6 +227,8 @@ export const PageStyleSyncModal: React.FC = () => {
         applyCardsAndBanners,
         logoAction,
         logoAlign,
+        logoOffsetX,
+        logoOffsetY,
         existingLogoPolicy,
         confirmedAmbiguousLogoLayerIds,
       });
@@ -420,7 +443,11 @@ export const PageStyleSyncModal: React.FC = () => {
                             key={a.id}
                             type="button"
                             disabled={applying}
-                            onClick={() => setLogoAlign(a.id)}
+                            onClick={() => {
+                              setLogoAlign(a.id);
+                              setLogoOffsetX(0);
+                              setLogoOffsetY(0);
+                            }}
                             data-testid={`style-sync-align-${a.id}`}
                             className={`min-h-[34px] px-2 py-1 rounded-lg border text-[10.5px] font-semibold transition ${
                               logoAlign === a.id
@@ -433,6 +460,119 @@ export const PageStyleSyncModal: React.FC = () => {
                         ))}
                       </div>
                     </div>
+
+                    {/* Fine Position Adjustment */}
+                    <div
+                      data-testid="style-sync-offset-controls"
+                      className="p-2.5 rounded-lg bg-[#0B1020]/70 border border-white/10 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-semibold text-slate-300">
+                          Ajuste fino de posição ({logoOffsetX > 0 ? `+${logoOffsetX}` : logoOffsetX}px, {logoOffsetY > 0 ? `+${logoOffsetY}` : logoOffsetY}px)
+                        </span>
+                        {(logoOffsetX !== 0 || logoOffsetY !== 0) && (
+                          <button
+                            type="button"
+                            disabled={applying}
+                            onClick={() => {
+                              setLogoOffsetX(0);
+                              setLogoOffsetY(0);
+                            }}
+                            data-testid="style-sync-offset-reset"
+                            className="text-[10.5px] text-[#A78BFA] hover:underline font-semibold"
+                          >
+                            Zerar ajuste
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <label className="space-y-1">
+                          <span className="text-[10px] text-slate-400 block">Horizontal (X)</span>
+                          <input
+                            type="range"
+                            min={-260}
+                            max={260}
+                            step={10}
+                            value={logoOffsetX}
+                            disabled={applying}
+                            onChange={(e) => setLogoOffsetX(Number(e.target.value))}
+                            data-testid="style-sync-offset-x"
+                            className="w-full accent-[#845EF7]"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[10px] text-slate-400 block">Vertical (Y)</span>
+                          <input
+                            type="range"
+                            min={-360}
+                            max={360}
+                            step={10}
+                            value={logoOffsetY}
+                            disabled={applying}
+                            onChange={(e) => setLogoOffsetY(Number(e.target.value))}
+                            data-testid="style-sync-offset-y"
+                            className="w-full accent-[#845EF7]"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Collision Detection Warning & Free-Position Suggestion */}
+                    {preview.hasLogoConflict && (
+                      <div
+                        data-testid="style-sync-logo-conflict-banner"
+                        className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-400/40 space-y-2"
+                      >
+                        <div className="flex items-start gap-1.5 text-[11px] text-rose-200 font-semibold">
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                          <span>
+                            Sobreposição detectada: o logo nesta posição cobre elementos existentes.
+                          </span>
+                        </div>
+                        <ul className="space-y-0.5 pl-5 list-disc text-[10.5px] text-rose-100/90">
+                          {preview.targets
+                            .filter((t) => t.logoConflicts.length > 0 || t.logoOutOfBounds)
+                            .map((t) => (
+                              <li key={t.storyId}>
+                                <strong>{t.storyName}</strong>:{' '}
+                                {t.logoOutOfBounds ? 'ultrapassa os limites da arte' : ''}
+                                {t.logoOutOfBounds && t.logoConflicts.length > 0 ? '; ' : ''}
+                                {t.logoConflicts.length > 0
+                                  ? `sobrepõe ${t.logoConflicts.map((c) => `"${c.layerName}"`).join(', ')}`
+                                  : ''}
+                              </li>
+                            ))}
+                        </ul>
+                        {preview.suggestedFreePlacement ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                            <span className="text-[10.5px] text-emerald-200 font-medium">
+                              Posição livre sugerida: <strong>{preview.suggestedFreePlacement.label}</strong>
+                            </span>
+                            <button
+                              type="button"
+                              disabled={applying}
+                              onClick={() => {
+                                const sug = preview.suggestedFreePlacement!;
+                                setLogoAlign(sug.align);
+                                setLogoOffsetX(sug.offsetX);
+                                setLogoOffsetY(sug.offsetY);
+                              }}
+                              data-testid="style-sync-use-suggested-btn"
+                              className="px-2.5 py-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/50 text-[11px] font-semibold text-emerald-100 transition"
+                            >
+                              Usar posição livre sugerida
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="text-[10.5px] text-amber-200">
+                            Nenhuma posição automática ficou totalmente livre em todas as páginas selecionadas. Escolha outro alinhamento, ajuste X/Y acima ou aplique por sua conta.
+                          </p>
+                        )}
+                        <p className="text-[10px] text-slate-400">
+                          Verificação baseada nas caixas estimadas das camadas (inclui escala e rotação); confira a prévia visual abaixo.
+                        </p>
+                      </div>
+                    )}
 
                     {preview.pagesWithExistingLogoCount > 0 && (
                       <div

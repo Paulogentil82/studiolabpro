@@ -39,6 +39,7 @@ import {
 import {
   applyPageStyleSync,
   computeLogoPlacement,
+  detectLogoPlacementConflicts,
   isAmbiguousLogoLayer,
   isStrictLogoLayer,
   previewPageStyleSync,
@@ -5073,6 +5074,237 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
       'Foto renomeada como "Logo" não confirmada deve continuar preservada'
     );
     assert.equal(confirmedTarget.layers.some((l) => l.id === regularPhoto.id), true);
+  });
+
+  it('P15.4 — Detecção de colisão do logo: texto no rodapé, foto próxima à borda (com escala/rotação), limites do canvas, sugestão livre e caso sem saída automática', () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#10B981', '#F59E0B', '#F8FAFC', '#0F172A'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+      logoAssetId: 'logo_ph_oficial',
+      logoName: 'LogoPH.png',
+    };
+
+    const ref = createDefaultStory('Referência');
+    ref.id = 'ref_p154';
+
+    // 1. Story 9:16 com texto no rodapé na mesma faixa de base-centro
+    const footerPage = createDefaultStory('Com Texto no Rodapé');
+    footerPage.id = 'target_footer_p154';
+    const bottomCenterPlacement = computeLogoPlacement('story-9-16', 320, 160, 'bottom-center');
+    footerPage.layers = [
+      {
+        id: 'footer_cta_text',
+        type: 'sticker',
+        name: 'Deslize para entender',
+        text: 'Deslize para entender como funciona →',
+        x: 540,
+        y: bottomCenterPlacement.y,
+        w: 820,
+        h: 64,
+        scale: 100,
+        rotation: 0,
+        opacity: 1,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        fontFamily: 'Plus Jakarta Sans',
+        fontSize: 30,
+        fontWeight: 600,
+        align: 'center',
+        letterSpacing: 0,
+        lineHeight: 1.24,
+        color: '#FFFFFF',
+        color2: '#845EF7',
+        effect: 'clean',
+        curveRadius: 0,
+        maxWidth: 820,
+        outlineColor: '#000000',
+        outlineWidth: 0,
+      },
+    ];
+
+    const previewConflict = previewPageStyleSync([ref, footerPage], brand, 'story-9-16', {
+      referenceStoryId: ref.id,
+      targetStoryIds: [footerPage.id],
+      applyColors: false,
+      applyFonts: false,
+      applyTextStyles: false,
+      applyCardsAndBanners: false,
+      logoAction: 'add-or-update',
+      logoAlign: 'bottom-center',
+      existingLogoPolicy: 'replace',
+      logoNaturalWidth: 320,
+      logoNaturalHeight: 160,
+    });
+
+    assert.equal(previewConflict.hasLogoConflict, true);
+    assert.equal(previewConflict.targets[0].logoConflicts.length, 1);
+    assert.equal(previewConflict.targets[0].logoConflicts[0].layerId, 'footer_cta_text');
+    assert.ok(previewConflict.suggestedFreePlacement, 'Deve sugerir uma posição livre quando houver canto disponível');
+
+    // Aplicando a sugestão livre não gera colisão e preserva o texto original intacto
+    const sug = previewConflict.suggestedFreePlacement!;
+    const previewResolved = previewPageStyleSync([ref, footerPage], brand, 'story-9-16', {
+      referenceStoryId: ref.id,
+      targetStoryIds: [footerPage.id],
+      applyColors: false,
+      applyFonts: false,
+      applyTextStyles: false,
+      applyCardsAndBanners: false,
+      logoAction: 'add-or-update',
+      logoAlign: sug.align,
+      logoOffsetX: sug.offsetX,
+      logoOffsetY: sug.offsetY,
+      existingLogoPolicy: 'replace',
+      logoNaturalWidth: 320,
+      logoNaturalHeight: 160,
+    });
+    assert.equal(previewResolved.hasLogoConflict, false);
+
+    const applied = applyPageStyleSync([ref, footerPage], brand, 'story-9-16', {
+      referenceStoryId: ref.id,
+      targetStoryIds: [footerPage.id],
+      applyColors: false,
+      applyFonts: false,
+      applyTextStyles: false,
+      applyCardsAndBanners: false,
+      logoAction: 'add-or-update',
+      logoAlign: sug.align,
+      logoOffsetX: sug.offsetX,
+      logoOffsetY: sug.offsetY,
+      existingLogoPolicy: 'replace',
+      logoNaturalWidth: 320,
+      logoNaturalHeight: 160,
+    });
+    const outFooter = applied.find((s) => s.id === footerPage.id)!;
+    const preservedText = outFooter.layers.find((l) => l.id === 'footer_cta_text');
+    assert.ok(preservedText && preservedText.y === bottomCenterPlacement.y, 'Texto do rodapé não deve ser movido nem apagado');
+
+    // 2. Feed 4:5 com foto próxima à borda superior direita com escala 120% e rotação 35°
+    const edgePhotoPage = createDefaultStory('Foto Próxima à Borda');
+    edgePhotoPage.id = 'target_edge_45';
+    const topRight45 = computeLogoPlacement('feed-4-5', 320, 160, 'top-right');
+    edgePhotoPage.layers = [
+      {
+        id: 'edge_photo_rotated',
+        type: 'image',
+        name: 'Logo', // também testa preservação de foto com nome ambíguo
+        assetId: 'foto_treino_borda',
+        x: topRight45.x - 40,
+        y: topRight45.y + 30,
+        w: 260,
+        h: 220,
+        scale: 120,
+        rotation: 35,
+        opacity: 1,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        shape: 'none',
+        radius: 0,
+        borderWidth: 0,
+        borderColor: '#FFFFFF',
+      },
+    ];
+
+    const previewEdge45 = previewPageStyleSync([ref, edgePhotoPage], brand, 'feed-4-5', {
+      referenceStoryId: ref.id,
+      targetStoryIds: [edgePhotoPage.id],
+      applyColors: false,
+      applyFonts: false,
+      applyTextStyles: false,
+      applyCardsAndBanners: false,
+      logoAction: 'add-or-update',
+      logoAlign: 'top-right',
+      existingLogoPolicy: 'replace',
+      logoNaturalWidth: 320,
+      logoNaturalHeight: 160,
+    });
+    assert.equal(previewEdge45.hasLogoConflict, true);
+    assert.equal(previewEdge45.targets[0].logoConflicts[0].layerId, 'edge_photo_rotated');
+    assert.equal(previewEdge45.ambiguousLogos.length, 1);
+
+    // Offset que extrapola os limites do canvas deve sinalizar logoOutOfBounds
+    const outOfBoundsPlacement = computeLogoPlacement('feed-4-5', 320, 160, 'top-right', 300, -250);
+    const boundsAnalysis = detectLogoPlacementConflicts(edgePhotoPage, brand, 'feed-4-5', outOfBoundsPlacement);
+    assert.equal(boundsAnalysis.outOfBounds, true);
+    assert.equal(boundsAnalysis.hasConflict, true);
+
+    // 3. Caso sem posição livre (elementos cobrindo toda a largura no topo e na base)
+    const crowdedPage = createDefaultStory('Página Cheia');
+    crowdedPage.id = 'target_crowded_p154';
+    crowdedPage.layers = [
+      {
+        id: 'full_top_banner',
+        type: 'shape',
+        name: 'Faixa Superior',
+        x: 540,
+        y: 260,
+        w: 980,
+        h: 480,
+        scale: 100,
+        rotation: 0,
+        opacity: 1,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        shapeKind: 'rect',
+        fillMode: 'solid',
+        fillColor: '#1E293B',
+        fillColor2: '#1E293B',
+        strokeColor: '#FFFFFF',
+        strokeWidth: 0,
+        radius: 16,
+      },
+      {
+        id: 'full_bottom_banner',
+        type: 'shape',
+        name: 'Faixa Inferior',
+        x: 540,
+        y: 1660,
+        w: 980,
+        h: 520,
+        scale: 100,
+        rotation: 0,
+        opacity: 1,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        shapeKind: 'rect',
+        fillMode: 'solid',
+        fillColor: '#1E293B',
+        fillColor2: '#1E293B',
+        strokeColor: '#FFFFFF',
+        strokeWidth: 0,
+        radius: 16,
+      },
+    ];
+    const previewCrowded = previewPageStyleSync([ref, crowdedPage], brand, 'story-9-16', {
+      referenceStoryId: ref.id,
+      targetStoryIds: [crowdedPage.id],
+      applyColors: false,
+      applyFonts: false,
+      applyTextStyles: false,
+      applyCardsAndBanners: false,
+      logoAction: 'add-or-update',
+      logoAlign: 'bottom-center',
+      existingLogoPolicy: 'replace',
+      logoNaturalWidth: 320,
+      logoNaturalHeight: 160,
+    });
+    assert.equal(previewCrowded.hasLogoConflict, true);
+    assert.equal(previewCrowded.suggestedFreePlacement, null);
+    assert.equal(previewCrowded.canApply, true, 'Decisão final continua com o usuário');
   });
 });
 
