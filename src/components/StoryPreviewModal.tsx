@@ -427,7 +427,7 @@ export const StoryPreviewModal: React.FC = () => {
           {heartBurstKey > 0 && isLiked && (
             <div
               key={heartBurstKey}
-              className="absolute right-8 bottom-24 z-20 pointer-events-none animate-bounce"
+              className="absolute right-8 bottom-24 z-20 pointer-events-none story-like-burst"
             >
               <Heart className="w-9 h-9 text-[#FF6B8B] fill-[#FF6B8B] drop-shadow-[0_4px_16px_rgba(255,107,139,0.7)]" />
             </div>
