@@ -70,6 +70,7 @@ import {
 import {
   ProjectSaveQueue,
   runSerializedScheduleUpdate,
+  SaveStatusTracker,
 } from '../storage/projectSchedule';
 
 import {
@@ -466,6 +467,24 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const autoSaveTimerRef = useRef<number | null>(null);
   const saveSeqRef = useRef<number>(0);
   const projectSaveQueueRef = useRef<ProjectSaveQueue>(new ProjectSaveQueue());
+  const saveTrackerRef = useRef<SaveStatusTracker>(new SaveStatusTracker());
+
+  const beginTrackedSave = useCallback((scopeKey: string) => {
+    const { opId, snapshot } = saveTrackerRef.current.beginOp(scopeKey);
+    setSaveStatus(snapshot.status);
+    setSaveErrorMessage(snapshot.errorMessage);
+    return opId;
+  }, []);
+
+  const finishTrackedSave = useCallback(
+    (opId: number, scopeKey: string, res: { ok: boolean; error?: string }) => {
+      const snapshot = saveTrackerRef.current.finishOp(opId, scopeKey, res);
+      setSaveStatus(snapshot.status);
+      setSaveErrorMessage(snapshot.errorMessage);
+      return snapshot;
+    },
+    []
+  );
 
   const stateRef = useRef({
     stories,
@@ -760,57 +779,84 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = window.setTimeout(() => {
       const seq = ++saveSeqRef.current;
-      setSaveStatus('saving');
-      setSaveErrorMessage(null);
+      const capturedActiveId = stateRef.current.activeProjectId;
+      const capturedStories = clone(stateRef.current.stories);
+      const capturedCurrentStoryId = stateRef.current.currentStoryId;
+      const capturedBrand = clone(stateRef.current.brand);
+      const capturedFormat = stateRef.current.canvasFormat;
+      const capturedAudio = stateRef.current.projectAudio
+        ? clone(stateRef.current.projectAudio)
+        : null;
+      const capturedCaption = clone(stateRef.current.captionData);
 
-      const targetProjectId = stateRef.current.activeProjectId || '__workspace__';
+      const targetProjectId = capturedActiveId || '__workspace__';
+      const opId = beginTrackedSave(targetProjectId);
+
       projectSaveQueueRef.current
         .enqueue(targetProjectId, async () => {
-          if (seq !== saveSeqRef.current) return;
-          const snap = buildActiveProjectSnapshot({
-            activeProjectId: stateRef.current.activeProjectId,
-            projects: stateRef.current.projects,
-            stories: stateRef.current.stories,
-            currentStoryId: stateRef.current.currentStoryId,
-            brand: stateRef.current.brand,
-            canvasFormat: stateRef.current.canvasFormat,
-            projectAudio: stateRef.current.projectAudio,
-            captionData: stateRef.current.captionData,
-          });
+          if (seq !== saveSeqRef.current && capturedActiveId === stateRef.current.activeProjectId) {
+            finishTrackedSave(opId, targetProjectId, { ok: true });
+            return;
+          }
+          try {
+            const snap = buildActiveProjectSnapshot({
+              activeProjectId: capturedActiveId,
+              projects: stateRef.current.projects,
+              stories: capturedStories,
+              currentStoryId: capturedCurrentStoryId,
+              brand: capturedBrand,
+              canvasFormat: capturedFormat,
+              projectAudio: capturedAudio,
+              captionData: capturedCaption,
+            });
 
-          const wsRes = await saveWorkspaceDB(snap.workspace);
-          const projRes = snap.updatedProject
-            ? await saveProjectDB(snap.updatedProject)
-            : { ok: true as const };
+            const isStillActive = capturedActiveId === stateRef.current.activeProjectId;
+            const wsRes = isStillActive
+              ? await saveWorkspaceDB(snap.workspace)
+              : { ok: true as const };
+            const projRes = snap.updatedProject
+              ? await saveProjectDB(snap.updatedProject)
+              : { ok: true as const };
 
-          if (seq !== saveSeqRef.current) return;
-
-          if (wsRes.ok && projRes.ok) {
-            if (snap.updatedProject) {
-              stateRef.current.projects = snap.updatedProjects;
-              setProjects(snap.updatedProjects);
-            }
-            setSaveErrorMessage(null);
-            setSaveStatus('saved');
-          } else {
+            const ok = wsRes.ok && projRes.ok;
             const errMsg =
               (!projRes.ok && 'error' in projRes && projRes.error) ||
-              (!wsRes.ok && wsRes.error) ||
-              'Falha ao salvar alterações no armazenamento local.';
-            setSaveStatus('error');
-            setSaveErrorMessage(errMsg);
-            showToast(`Erro no salvamento automático: ${errMsg}`);
+              (!wsRes.ok && 'error' in wsRes && wsRes.error) ||
+              undefined;
+
+            if (ok && snap.updatedProject) {
+              const savedProj = snap.updatedProject;
+              const nextList = stateRef.current.projects.map((p) =>
+                p.id === savedProj.id ? savedProj : p
+              );
+              stateRef.current.projects = nextList;
+              setProjects((prev) => prev.map((p) => (p.id === savedProj.id ? savedProj : p)));
+            }
+
+            finishTrackedSave(opId, targetProjectId, { ok, error: errMsg });
+            if (!ok) {
+              showToast(
+                `Erro no salvamento automático: ${errMsg || 'Falha ao salvar alterações no armazenamento local.'}`
+              );
+            }
+          } catch (err) {
+            const msg =
+              err instanceof Error ? err.message : 'Falha ao salvar alterações no armazenamento local.';
+            finishTrackedSave(opId, targetProjectId, { ok: false, error: msg });
+            reportStorageError(err);
           }
         })
         .catch((err) => {
-          if (seq !== saveSeqRef.current) return;
+          const msg =
+            err instanceof Error ? err.message : 'Falha ao salvar alterações no armazenamento local.';
+          finishTrackedSave(opId, targetProjectId, { ok: false, error: msg });
           reportStorageError(err);
         });
     }, 650);
     return () => {
       if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     };
-  }, [ready, stories, currentStoryId, brand, activeProjectId, canvasFormat, projectAudio, captionData, reportStorageError, showToast]);
+  }, [ready, stories, currentStoryId, brand, activeProjectId, canvasFormat, projectAudio, captionData, beginTrackedSave, finishTrackedSave, reportStorageError, showToast]);
 
   const currentStory = useMemo(
     () => stories.find((s) => s.id === currentStoryId) || stories[0],
@@ -2765,7 +2811,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       projectId: string,
       patch: { editorialStatus?: EditorialStatus; scheduledDate?: string; scheduledTime?: string }
     ): Promise<{ ok: boolean; error?: string }> => {
-      setSaveStatus('saving');
+      const opId = beginTrackedSave(projectId);
       const res = await runSerializedScheduleUpdate(
         projectSaveQueueRef.current,
         projectId,
@@ -2793,16 +2839,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
 
       if (!res.ok || !res.project) {
-        reportStorageError(res.error);
+        const errMsg = res.error || 'Falha ao salvar planejamento no armazenamento local.';
+        finishTrackedSave(opId, projectId, { ok: false, error: errMsg });
+        showToast(`Erro ao salvar planejamento: ${errMsg}`);
         return {
           ok: false,
-          error: res.error || 'Falha ao salvar planejamento no armazenamento local.',
+          error: errMsg,
         };
       }
 
       const updated = res.project;
-      setSaveStatus('saved');
-      setSaveErrorMessage(null);
+      finishTrackedSave(opId, projectId, { ok: true });
       if (patch.scheduledDate === '' && patch.scheduledTime === '') {
         showToast(`Data e horário removidos de "${updated.name}".`);
       } else if (patch.scheduledDate === '') {
@@ -2816,7 +2863,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
       return { ok: true };
     },
-    [showToast, reportStorageError]
+    [beginTrackedSave, finishTrackedSave, showToast]
   );
 
   const autoFixStoryAudit = useCallback(
@@ -3509,47 +3556,74 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       autoSaveTimerRef.current = null;
     }
     const seq = ++saveSeqRef.current;
-    const snap = buildActiveProjectSnapshot({
-      activeProjectId: stateRef.current.activeProjectId,
-      projects: stateRef.current.projects,
-      stories: stateRef.current.stories,
-      currentStoryId: stateRef.current.currentStoryId,
-      brand: stateRef.current.brand,
-      canvasFormat: stateRef.current.canvasFormat,
-      projectAudio: stateRef.current.projectAudio,
-      captionData: stateRef.current.captionData,
+    const capturedActiveId = stateRef.current.activeProjectId;
+    const capturedStories = clone(stateRef.current.stories);
+    const capturedCurrentStoryId = stateRef.current.currentStoryId;
+    const capturedBrand = clone(stateRef.current.brand);
+    const capturedFormat = stateRef.current.canvasFormat;
+    const capturedAudio = stateRef.current.projectAudio
+      ? clone(stateRef.current.projectAudio)
+      : null;
+    const capturedCaption = clone(stateRef.current.captionData);
+    const targetProjectId = capturedActiveId || '__workspace__';
+    const opId = beginTrackedSave(targetProjectId);
+
+    return projectSaveQueueRef.current.enqueue(targetProjectId, async () => {
+      try {
+        const snap = buildActiveProjectSnapshot({
+          activeProjectId: capturedActiveId,
+          projects: stateRef.current.projects,
+          stories: capturedStories,
+          currentStoryId: capturedCurrentStoryId,
+          brand: capturedBrand,
+          canvasFormat: capturedFormat,
+          projectAudio: capturedAudio,
+          captionData: capturedCaption,
+        });
+
+        const wsRes = await saveWorkspaceDB(snap.workspace);
+        const projRes = snap.updatedProject
+          ? await saveProjectDB(snap.updatedProject)
+          : { ok: true as const, storage: 'indexeddb' as const };
+
+        const ok = wsRes.ok && projRes.ok;
+        const error =
+          (!projRes.ok && 'error' in projRes && projRes.error) ||
+          (!wsRes.ok && wsRes.error) ||
+          undefined;
+        const quotaExceeded = Boolean(
+          (!projRes.ok && 'quotaExceeded' in projRes && projRes.quotaExceeded) ||
+            (!wsRes.ok && wsRes.quotaExceeded)
+        );
+
+        let finalProjects = snap.updatedProjects;
+        if (ok && snap.updatedProject) {
+          const savedProj = snap.updatedProject;
+          finalProjects = stateRef.current.projects.map((p) =>
+            p.id === savedProj.id ? savedProj : p
+          );
+          stateRef.current.projects = finalProjects;
+          setProjects((prev) => prev.map((p) => (p.id === savedProj.id ? savedProj : p)));
+        }
+
+        finishTrackedSave(opId, targetProjectId, { ok, error });
+        return {
+          ok,
+          seq,
+          error,
+          quotaExceeded,
+          updatedProject: snap.updatedProject,
+          updatedProjects: finalProjects,
+          workspace: snap.workspace,
+        };
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Falha ao salvar alterações no armazenamento local.';
+        finishTrackedSave(opId, targetProjectId, { ok: false, error: msg });
+        throw err;
+      }
     });
-
-    const wsRes = await saveWorkspaceDB(snap.workspace);
-    const projRes = snap.updatedProject
-      ? await saveProjectDB(snap.updatedProject)
-      : { ok: true as const, storage: 'indexeddb' as const };
-
-    const ok = wsRes.ok && projRes.ok;
-    const error =
-      (!projRes.ok && 'error' in projRes && projRes.error) ||
-      (!wsRes.ok && wsRes.error) ||
-      undefined;
-    const quotaExceeded = Boolean(
-      (!projRes.ok && 'quotaExceeded' in projRes && projRes.quotaExceeded) ||
-        (!wsRes.ok && wsRes.quotaExceeded)
-    );
-
-    if (ok && snap.updatedProject) {
-      stateRef.current.projects = snap.updatedProjects;
-      setProjects(snap.updatedProjects);
-    }
-
-    return {
-      ok,
-      seq,
-      error,
-      quotaExceeded,
-      updatedProject: snap.updatedProject,
-      updatedProjects: snap.updatedProjects,
-      workspace: snap.workspace,
-    };
-  }, []);
+  }, [beginTrackedSave, finishTrackedSave]);
 
   const applyVisualStandardization = useCallback(
     async (
@@ -3848,14 +3922,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!target) return false;
       if (!projectOverride && projectId === stateRef.current.activeProjectId) return true;
 
-      setSaveStatus('saving');
-      setSaveErrorMessage(null);
       const flushRes = await flushActiveProjectSnapshot();
       if (!flushRes.ok) {
         // ABORT project switch on persistence failure — keep current edits safe in memory!
         const msg = flushRes.error || 'Falha ao gravar alterações do projeto atual.';
-        setSaveStatus('error');
-        setSaveErrorMessage(msg);
         showToast(`Troca cancelada: ${msg} Suas alterações permanecem abertas.`);
         return false;
       }
@@ -3864,29 +3934,31 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         projectOverride || flushRes.updatedProjects.find((p) => p.id === projectId) || target;
       activateProjectRecord(freshTarget);
 
-      const wsRes = await saveWorkspaceDB({
-        key: 'main',
-        activeProjectId: freshTarget.id,
-        canvasFormat: freshTarget.canvasFormat || 'story-9-16',
-        audio: freshTarget.audio ? clone(freshTarget.audio) : null,
-        captionData: { ...DEFAULT_CAPTION, ...(freshTarget.captionData || {}) },
-        stories: clone(freshTarget.stories),
-        currentStoryId: freshTarget.currentStoryId || freshTarget.stories[0]?.id,
-        brand: { ...DEFAULT_BRAND, ...(freshTarget.brand || {}) },
-        updatedAt: Date.now(),
-      });
+      const wsOpId = beginTrackedSave(freshTarget.id);
+      const wsRes = await projectSaveQueueRef.current.enqueue(freshTarget.id, () =>
+        saveWorkspaceDB({
+          key: 'main',
+          activeProjectId: freshTarget.id,
+          canvasFormat: freshTarget.canvasFormat || 'story-9-16',
+          audio: freshTarget.audio ? clone(freshTarget.audio) : null,
+          captionData: { ...DEFAULT_CAPTION, ...(freshTarget.captionData || {}) },
+          stories: clone(freshTarget.stories),
+          currentStoryId: freshTarget.currentStoryId || freshTarget.stories[0]?.id,
+          brand: { ...DEFAULT_BRAND, ...(freshTarget.brand || {}) },
+          updatedAt: Date.now(),
+        })
+      );
 
+      finishTrackedSave(wsOpId, freshTarget.id, { ok: wsRes.ok, error: wsRes.error });
       if (!wsRes.ok) {
-        reportStorageError(wsRes.error);
+        showToast(`Aviso ao atualizar área de trabalho: ${wsRes.error || 'erro de armazenamento'}`);
         return true;
       }
 
-      setSaveErrorMessage(null);
-      setSaveStatus('saved');
       showToast(`Projeto "${freshTarget.name}" aberto com sucesso!`);
       return true;
     },
-    [flushActiveProjectSnapshot, activateProjectRecord, showToast, reportStorageError]
+    [flushActiveProjectSnapshot, activateProjectRecord, beginTrackedSave, finishTrackedSave, showToast]
   );
 
   const duplicateProject = useCallback(

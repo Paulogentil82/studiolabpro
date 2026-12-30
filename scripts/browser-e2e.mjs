@@ -5891,6 +5891,120 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B55 — Alternância rápida entre Projeto A e Projeto B: sem mistura de arte, legendas ou planejamento após reload
+  // -------------------------------------------------------------------------
+  it('B55 — Alternância rápida A↔B com edições de arte, legendas e planejamento: cada projeto preserva seus dados isolados após reload', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Cria Projeto B ("Campanha B") e volta para Projeto A ("Campanha Principal")
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      await page.locator('input[placeholder*="Nome da nova campanha"]').fill('Campanha B');
+      await page.getByRole('button', { name: 'Novo Projeto' }).click();
+      await page.waitForFunction(
+        () => (document.querySelector('button[title="Abrir Biblioteca de Projetos e Backups"]')?.textContent || '').includes('Campanha B'),
+        null,
+        { timeout: 10000 }
+      );
+      const projDialog = page.locator('div[role="dialog"][aria-label="Biblioteca de Projetos e Backup"]');
+      await projDialog.getByText('Campanha Principal').first().click();
+      await page.waitForFunction(
+        () => (document.querySelector('button[title="Abrir Biblioteca de Projetos e Backups"]')?.textContent || '').includes('Campanha Principal'),
+        null,
+        { timeout: 10000 }
+      );
+      await projDialog.waitFor({ state: 'hidden' });
+
+      // 2. Edita arte, legenda e planejamento no Projeto A
+      await page.locator('button[title="Renomear Story"]').click();
+      const renameA = page.locator('header form input');
+      await renameA.fill('Arte Exclusiva A');
+      await renameA.press('Enter');
+
+      await page.getByTestId('topbar-planner-btn').click();
+      const planner = page.getByTestId('feed-planner-modal');
+      await planner.waitFor({ state: 'visible' });
+      await planner.getByTestId('pub-ig-caption').fill('Legenda A 💪');
+      await planner.getByTestId('pub-wa-message').fill('WA A');
+      await Promise.all([
+        planner.getByTestId('pub-date-input').fill('2026-12-30'),
+        planner.getByTestId('pub-time-input').fill('07:30'),
+        planner.getByTestId('pub-status-pronto').click(),
+      ]);
+      await planner.locator('button[aria-label="Fechar planejador"]').click();
+      await planner.waitFor({ state: 'hidden' });
+
+      // 3. Troca imediatamente para Projeto B enquanto autosave de A pode estar pendente
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      await projDialog.getByText('Campanha B').first().click();
+      await page.waitForFunction(
+        () => (document.querySelector('button[title="Abrir Biblioteca de Projetos e Backups"]')?.textContent || '').includes('Campanha B'),
+        null,
+        { timeout: 10000 }
+      );
+
+      // Edita arte, legenda e planejamento no Projeto B
+      await page.locator('button[title="Renomear Story"]').click();
+      const renameB = page.locator('header form input');
+      await renameB.fill('Arte Exclusiva B');
+      await renameB.press('Enter');
+
+      await page.getByTestId('topbar-planner-btn').click();
+      await planner.waitFor({ state: 'visible' });
+      await planner.getByTestId('pub-ig-caption').fill('Legenda B 🔥');
+      await planner.getByTestId('pub-wa-message').fill('WA B');
+      await Promise.all([
+        planner.getByTestId('pub-date-input').fill('2026-12-31'),
+        planner.getByTestId('pub-time-input').fill('19:15'),
+        planner.getByTestId('pub-status-revisao').click(),
+      ]);
+      await planner.locator('button[aria-label="Fechar planejador"]').click();
+      await planner.waitFor({ state: 'hidden' });
+
+      // 4. Alterna rapidamente A -> B e recarrega o app
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      await projDialog.getByText('Campanha Principal').first().click();
+      await page.waitForFunction(
+        () => (document.querySelector('button[title="Abrir Biblioteca de Projetos e Backups"]')?.textContent || '').includes('Campanha Principal'),
+        null,
+        { timeout: 10000 }
+      );
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      await projDialog.getByText('Campanha B').first().click();
+      await page.waitForTimeout(1000);
+
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 5. Confirma no IndexedDB que A e B mantiveram exatamente seus próprios dados
+      const stores = await readAllRawIDBStores(page);
+      const allProjects = stores.projects || [];
+      const projA = allProjects.find((p) => p.name === 'Campanha Principal');
+      const projB = allProjects.find((p) => p.name === 'Campanha B');
+      assert.ok(projA && projB, 'Ambos os projetos devem existir no IndexedDB');
+
+      assert.equal(projA.stories[0].name, 'Arte Exclusiva A');
+      assert.equal(projA.captionData?.caption, 'Legenda A 💪');
+      assert.equal(projA.captionData?.whatsappMessage, 'WA A');
+      assert.equal(projA.scheduledDate, '2026-12-30');
+      assert.equal(projA.scheduledTime, '07:30');
+      assert.equal(projA.editorialStatus, 'pronto');
+
+      assert.equal(projB.stories[0].name, 'Arte Exclusiva B');
+      assert.equal(projB.captionData?.caption, 'Legenda B 🔥');
+      assert.equal(projB.captionData?.whatsappMessage, 'WA B');
+      assert.equal(projB.scheduledDate, '2026-12-31');
+      assert.equal(projB.scheduledTime, '19:15');
+      assert.equal(projB.editorialStatus, 'revisao');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 

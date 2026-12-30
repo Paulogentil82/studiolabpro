@@ -73,6 +73,7 @@ import {
 import {
   ProjectSaveQueue,
   runSerializedScheduleUpdate,
+  SaveStatusTracker,
 } from '../projectSchedule';
 import JSZip from 'jszip';
 import { adaptStoryToFormat } from '../../canvasEngine/magicResize';
@@ -2047,6 +2048,110 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
     assert.equal(finalRace.scheduledTime, '10:00');
     assert.equal(finalRace.editorialStatus, 'pronto');
     assert.equal(finalOther.name, 'Outro Projeto Intacto');
+  });
+
+  it('P16.4 — SaveStatusTracker e alternância A↔B: indicador "salvo" aguarda todas as gravações pendentes, falha em A não é ocultada por sucesso em B e projetos não misturam dados', async () => {
+    const tracker = new SaveStatusTracker();
+    const opA = tracker.beginOp('projA');
+    const opB = tracker.beginOp('projB');
+    assert.equal(opB.snapshot.status, 'saving');
+    assert.equal(opB.snapshot.pendingCount, 2);
+
+    // B termina antes de A -> ainda deve continuar 'saving' porque A está pendente
+    const afterB = tracker.finishOp(opB.opId, 'projB', { ok: true });
+    assert.equal(afterB.status, 'saving', 'Indicador não pode mostrar "salvo" enquanto A ainda está gravando');
+    assert.equal(afterB.pendingCount, 1);
+
+    // A falha -> status vira 'error' com mensagem de A
+    const afterAFail = tracker.finishOp(opA.opId, 'projA', { ok: false, error: 'Falha ao gravar Projeto A' });
+    assert.equal(afterAFail.status, 'error');
+    assert.match(afterAFail.errorMessage || '', /Falha ao gravar Projeto A/);
+
+    // Nova gravação bem-sucedida em B NÃO pode ocultar a falha pendente de A
+    const opB2 = tracker.beginOp('projB');
+    const afterB2 = tracker.finishOp(opB2.opId, 'projB', { ok: true });
+    assert.equal(afterB2.status, 'error', 'Sucesso em B não deve ocultar erro não resolvido em A');
+    assert.match(afterB2.errorMessage || '', /Falha ao gravar Projeto A/);
+
+    // Somente quando A é gravado com sucesso o indicador volta para 'saved'
+    const opA2 = tracker.beginOp('projA');
+    const afterASuccess = tracker.finishOp(opA2.opId, 'projA', { ok: true });
+    assert.equal(afterASuccess.status, 'saved');
+    assert.equal(afterASuccess.errorMessage, null);
+
+    // Alternância A <-> B com latências invertidas sem misturar dados
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#10B981', '#F59E0B', '#F8FAFC', '#0F172A'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+    const projA: ProjectRecord = {
+      id: 'proj_A_mix',
+      name: 'Projeto A',
+      canvasFormat: 'story-9-16',
+      brand,
+      stories: [createDefaultStory('Arte A')],
+      currentStoryId: 'sA',
+      captionData: { caption: 'Legenda exclusiva A', whatsappMessage: 'WA A', hashtags: '#a' },
+      editorialStatus: 'rascunho',
+      createdAt: 100,
+      updatedAt: 100,
+    };
+    projA.currentStoryId = projA.stories[0].id;
+
+    const projB: ProjectRecord = {
+      id: 'proj_B_mix',
+      name: 'Projeto B',
+      canvasFormat: 'feed-4-5',
+      brand,
+      stories: [createDefaultStory('Arte B')],
+      currentStoryId: 'sB',
+      captionData: { caption: 'Legenda exclusiva B', whatsappMessage: 'WA B', hashtags: '#b' },
+      editorialStatus: 'rascunho',
+      createdAt: 200,
+      updatedAt: 200,
+    };
+    projB.currentStoryId = projB.stories[0].id;
+
+    await saveProjectDB(projA);
+    await saveProjectDB(projB);
+    let memList = [projA, projB];
+
+    const queue = new ProjectSaveQueue();
+    const saveWithProjectLatency = async (p: ProjectRecord) => {
+      await new Promise((r) => setTimeout(r, p.id === 'proj_A_mix' ? 40 : 5));
+      return saveProjectDB(p);
+    };
+
+    const makeDeps = (id: string) => ({
+      getProject: (pid: string) => memList.find((x) => x.id === pid),
+      saveProject: saveWithProjectLatency,
+      onCommitted: (updated: ProjectRecord) => {
+        memList = memList.map((x) => (x.id === updated.id ? updated : x));
+      },
+    });
+
+    await Promise.all([
+      runSerializedScheduleUpdate(queue, 'proj_A_mix', { scheduledDate: '2026-12-30', scheduledTime: '07:00', editorialStatus: 'pronto' }, makeDeps('proj_A_mix')),
+      runSerializedScheduleUpdate(queue, 'proj_B_mix', { scheduledDate: '2026-12-31', scheduledTime: '18:30', editorialStatus: 'revisao' }, makeDeps('proj_B_mix')),
+    ]);
+
+    const stored = await loadAllProjectsDB();
+    const outA = stored.find((x) => x.id === 'proj_A_mix')!;
+    const outB = stored.find((x) => x.id === 'proj_B_mix')!;
+
+    assert.equal(outA.stories[0].name, 'Arte A');
+    assert.equal(outA.captionData?.caption, 'Legenda exclusiva A');
+    assert.equal(outA.scheduledDate, '2026-12-30');
+    assert.equal(outA.scheduledTime, '07:00');
+    assert.equal(outA.editorialStatus, 'pronto');
+
+    assert.equal(outB.stories[0].name, 'Arte B');
+    assert.equal(outB.captionData?.caption, 'Legenda exclusiva B');
+    assert.equal(outB.scheduledDate, '2026-12-31');
+    assert.equal(outB.scheduledTime, '18:30');
+    assert.equal(outB.editorialStatus, 'revisao');
   });
 });
 

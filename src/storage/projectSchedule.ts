@@ -122,3 +122,73 @@ export async function runSerializedScheduleUpdate(
     return { ok: true, project: updated };
   });
 }
+
+export type SaveIndicatorState = 'idle' | 'saving' | 'saved' | 'error';
+
+export interface SaveStatusSnapshot {
+  status: SaveIndicatorState;
+  errorMessage: string | null;
+  pendingCount: number;
+}
+
+/**
+ * Tracks all in-flight save operations and per-scope errors.
+ * - Never reports 'saved' while any save operation is still pending.
+ * - Never hides an unresolved error from scope A just because scope B succeeded.
+ */
+export class SaveStatusTracker {
+  private nextOpId = 1;
+  private inFlight = new Map<number, string>();
+  private errorsByScope = new Map<string, string>();
+  private hasEverSaved = false;
+
+  beginOp(scopeKey: string): { opId: number; snapshot: SaveStatusSnapshot } {
+    const opId = this.nextOpId++;
+    this.inFlight.set(opId, scopeKey);
+    return { opId, snapshot: this.getSnapshot() };
+  }
+
+  finishOp(
+    opId: number,
+    scopeKey: string,
+    result: { ok: boolean; error?: string }
+  ): SaveStatusSnapshot {
+    this.inFlight.delete(opId);
+    if (result.ok) {
+      this.hasEverSaved = true;
+      this.errorsByScope.delete(scopeKey);
+    } else {
+      this.errorsByScope.set(
+        scopeKey,
+        result.error || 'Falha ao salvar alterações no armazenamento local.'
+      );
+    }
+    return this.getSnapshot();
+  }
+
+  clearScopeError(scopeKey: string): SaveStatusSnapshot {
+    this.errorsByScope.delete(scopeKey);
+    return this.getSnapshot();
+  }
+
+  getSnapshot(): SaveStatusSnapshot {
+    const pendingCount = this.inFlight.size;
+    if (pendingCount > 0) {
+      const firstErr = this.errorsByScope.values().next().value ?? null;
+      return { status: 'saving', errorMessage: firstErr, pendingCount };
+    }
+    if (this.errorsByScope.size > 0) {
+      const messages = Array.from(this.errorsByScope.values());
+      return {
+        status: 'error',
+        errorMessage: messages.join(' | '),
+        pendingCount: 0,
+      };
+    }
+    return {
+      status: this.hasEverSaved ? 'saved' : 'idle',
+      errorMessage: null,
+      pendingCount: 0,
+    };
+  }
+}
