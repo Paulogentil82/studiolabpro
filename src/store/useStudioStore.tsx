@@ -67,6 +67,10 @@ import {
   loadLibraryPreferences,
   mergeLibraryPreferences,
 } from '../storage/libraryPreferences';
+import {
+  ProjectSaveQueue,
+  runSerializedScheduleUpdate,
+} from '../storage/projectSchedule';
 
 import {
   BeforeAfterLayer,
@@ -461,6 +465,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toastTimerRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
   const saveSeqRef = useRef<number>(0);
+  const projectSaveQueueRef = useRef<ProjectSaveQueue>(new ProjectSaveQueue());
 
   const stateRef = useRef({
     stories,
@@ -758,8 +763,10 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setSaveStatus('saving');
       setSaveErrorMessage(null);
 
-      (async () => {
-        try {
+      const targetProjectId = stateRef.current.activeProjectId || '__workspace__';
+      projectSaveQueueRef.current
+        .enqueue(targetProjectId, async () => {
+          if (seq !== saveSeqRef.current) return;
           const snap = buildActiveProjectSnapshot({
             activeProjectId: stateRef.current.activeProjectId,
             projects: stateRef.current.projects,
@@ -794,11 +801,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             setSaveErrorMessage(errMsg);
             showToast(`Erro no salvamento automático: ${errMsg}`);
           }
-        } catch (err) {
+        })
+        .catch((err) => {
           if (seq !== saveSeqRef.current) return;
           reportStorageError(err);
-        }
-      })();
+        });
     }, 650);
     return () => {
       if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
@@ -2758,29 +2765,42 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       projectId: string,
       patch: { editorialStatus?: EditorialStatus; scheduledDate?: string; scheduledTime?: string }
     ): Promise<{ ok: boolean; error?: string }> => {
-      const target = stateRef.current.projects.find((p) => p.id === projectId);
-      if (!target) {
-        return { ok: false, error: 'Projeto não encontrado para atualizar planejamento.' };
-      }
-      const updated: ProjectRecord = {
-        ...target,
-        editorialStatus:
-          patch.editorialStatus !== undefined ? patch.editorialStatus : target.editorialStatus || 'rascunho',
-        scheduledDate:
-          patch.scheduledDate !== undefined ? patch.scheduledDate : target.scheduledDate,
-        scheduledTime:
-          patch.scheduledTime !== undefined ? patch.scheduledTime : target.scheduledTime,
-        updatedAt: Date.now(),
-      };
       setSaveStatus('saving');
-      const res = await saveProjectDB(updated);
-      if (!res.ok) {
+      const res = await runSerializedScheduleUpdate(
+        projectSaveQueueRef.current,
+        projectId,
+        patch,
+        {
+          getProject: (id) => stateRef.current.projects.find((p) => p.id === id),
+          getLiveOverlay: () => ({
+            activeProjectId: stateRef.current.activeProjectId,
+            stories: stateRef.current.stories,
+            currentStoryId: stateRef.current.currentStoryId,
+            brand: stateRef.current.brand,
+            canvasFormat: stateRef.current.canvasFormat,
+            projectAudio: stateRef.current.projectAudio,
+            captionData: stateRef.current.captionData,
+          }),
+          saveProject: saveProjectDB,
+          onCommitted: (updated) => {
+            const nextList = stateRef.current.projects.map((p) =>
+              p.id === projectId ? updated : p
+            );
+            stateRef.current.projects = nextList;
+            setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+          },
+        }
+      );
+
+      if (!res.ok || !res.project) {
         reportStorageError(res.error);
-        return { ok: false, error: res.error || 'Falha ao salvar planejamento no armazenamento local.' };
+        return {
+          ok: false,
+          error: res.error || 'Falha ao salvar planejamento no armazenamento local.',
+        };
       }
-      const nextList = stateRef.current.projects.map((p) => (p.id === projectId ? updated : p));
-      stateRef.current.projects = nextList;
-      setProjects(nextList);
+
+      const updated = res.project;
       setSaveStatus('saved');
       setSaveErrorMessage(null);
       if (patch.scheduledDate === '' && patch.scheduledTime === '') {

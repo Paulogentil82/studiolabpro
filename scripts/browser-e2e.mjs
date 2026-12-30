@@ -5844,6 +5844,53 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B54 — Regressão de concorrência: alterações rápidas de data/horário/status + autosave de legenda preservados após reload
+  // -------------------------------------------------------------------------
+  it('B54 — Regressão de concorrência: alterações rápidas de data, horário e status junto com autosave de legenda preservam todos os campos após reload', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      await page.getByTestId('topbar-planner-btn').click();
+      const planner = page.getByTestId('feed-planner-modal');
+      await planner.waitFor({ state: 'visible' });
+
+      const raceCaption = 'Legenda concorrente 💪\nPreservada com data, hora e status!';
+      await planner.getByTestId('pub-ig-caption').fill(raceCaption);
+
+      // Dispara alterações rápidas sem aguardar entre elas enquanto o autosave de legenda está pendente
+      await Promise.all([
+        planner.getByTestId('pub-date-input').fill('2026-12-31'),
+        planner.getByTestId('pub-time-input').fill('09:45'),
+        planner.getByTestId('pub-status-pronto').click(),
+      ]);
+
+      await page.waitForTimeout(1200);
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      const stores = await readAllRawIDBStores(page);
+      const activeProj = stores.workspace[0].projects?.find(
+        (p) => p.id === stores.workspace[0].activeProjectId
+      ) || stores.projects?.[0];
+      assert.equal(activeProj?.scheduledDate, '2026-12-31');
+      assert.equal(activeProj?.scheduledTime, '09:45');
+      assert.equal(activeProj?.editorialStatus, 'pronto');
+      assert.equal(activeProj?.captionData?.caption, raceCaption);
+
+      await page.getByTestId('topbar-planner-btn').click();
+      await planner.waitFor({ state: 'visible' });
+      assert.equal(await planner.getByTestId('pub-ig-caption').inputValue(), raceCaption);
+      assert.equal(await planner.getByTestId('pub-date-input').inputValue(), '2026-12-31');
+      assert.equal(await planner.getByTestId('pub-time-input').inputValue(), '09:45');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 

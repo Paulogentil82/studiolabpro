@@ -283,7 +283,7 @@ export const FeedPlannerModal: React.FC = () => {
     scheduledDate?: string;
     scheduledTime?: string;
   }) => {
-    if (!activeProjectId || savingSchedule) return;
+    if (!activeProjectId) return;
     setSavingSchedule(true);
     setScheduleError(null);
     try {
@@ -886,7 +886,7 @@ export const FeedPlannerModal: React.FC = () => {
                     <button
                       key={st.id}
                       type="button"
-                      disabled={savingSchedule || !activeProjectRecord}
+                      disabled={!activeProjectRecord}
                       onClick={() => handleManualSchedulePatch({ editorialStatus: st.id })}
                       data-testid={`pub-status-${st.id}`}
                       className={`min-h-[36px] px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
@@ -907,7 +907,7 @@ export const FeedPlannerModal: React.FC = () => {
                   <input
                     type="date"
                     value={activeProjectRecord?.scheduledDate || ''}
-                    disabled={savingSchedule || !activeProjectRecord}
+                    disabled={!activeProjectRecord}
                     onChange={(e) => handleManualSchedulePatch({ scheduledDate: e.target.value })}
                     data-testid="pub-date-input"
                     className="w-full min-h-[38px] bg-[#0B1020] border border-white/15 focus:border-[#845EF7] rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"
@@ -918,7 +918,7 @@ export const FeedPlannerModal: React.FC = () => {
                   <input
                     type="time"
                     value={activeProjectRecord?.scheduledTime || ''}
-                    disabled={savingSchedule || !activeProjectRecord}
+                    disabled={!activeProjectRecord}
                     onChange={(e) => handleManualSchedulePatch({ scheduledTime: e.target.value })}
                     data-testid="pub-time-input"
                     className="w-full min-h-[38px] bg-[#0B1020] border border-white/15 focus:border-[#845EF7] rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"

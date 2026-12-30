@@ -70,6 +70,10 @@ import {
   sanitizeExportFilename,
   shareImageFileSafely,
 } from '../exportManager';
+import {
+  ProjectSaveQueue,
+  runSerializedScheduleUpdate,
+} from '../projectSchedule';
 import JSZip from 'jszip';
 import { adaptStoryToFormat } from '../../canvasEngine/magicResize';
 import {
@@ -1910,6 +1914,139 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
     const legacyVal = validateBackupJson(JSON.stringify(legacyPayload), { expectedKind: 'full-backup' });
     assert.equal(legacyVal.valid, true);
     assert.equal(legacyVal.normalized?.projects[0].captionData?.caption, 'Legenda antiga');
+  });
+
+  it('P16.3 — Concorrência em updateProjectSchedule + autosave: chamadas simultâneas com latências invertidas, edição de legenda/arte em voo e falha parcial preservam todos os campos', async () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#10B981', '#F59E0B', '#F8FAFC', '#0F172A'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+    const s1 = createDefaultStory('Capa Original');
+    const otherProj: ProjectRecord = {
+      id: 'proj_other_p163',
+      name: 'Outro Projeto Intacto',
+      canvasFormat: 'story-9-16',
+      brand,
+      stories: [createDefaultStory('Outro')],
+      currentStoryId: 's_other',
+      createdAt: 100,
+      updatedAt: 100,
+    };
+    await saveProjectDB(otherProj);
+
+    let memProjects: ProjectRecord[] = [
+      otherProj,
+      {
+        id: 'proj_race_p163',
+        name: 'Projeto Concorrência',
+        canvasFormat: 'feed-4-5',
+        brand,
+        stories: [s1],
+        currentStoryId: s1.id,
+        editorialStatus: 'rascunho',
+        captionData: { caption: 'Inicial', hashtags: '' },
+        createdAt: 200,
+        updatedAt: 200,
+      },
+    ];
+    await saveProjectDB(memProjects[1]);
+
+    // Simula edição de legenda e arte ainda em memória antes do autosave terminar
+    let liveCaption = { caption: 'Legenda editada em voo 💪', whatsappMessage: 'WhatsApp em voo 🔥', hashtags: '#ph' };
+    let liveStories = [{ ...s1, name: 'Capa Editada em Voo' }];
+
+    const queue = new ProjectSaveQueue();
+    const delays = [35, 10, 5]; // latências invertidas se não estivessem serializadas
+    let callIdx = 0;
+
+    const saveWithVariableDelay = async (proj: ProjectRecord) => {
+      const ms = delays[callIdx++] ?? 5;
+      await new Promise((r) => setTimeout(r, ms));
+      return saveProjectDB(proj);
+    };
+
+    const deps = {
+      getProject: (id: string) => memProjects.find((p) => p.id === id),
+      getLiveOverlay: () => ({
+        activeProjectId: 'proj_race_p163',
+        stories: liveStories,
+        currentStoryId: s1.id,
+        brand,
+        canvasFormat: 'feed-4-5' as const,
+        projectAudio: null,
+        captionData: liveCaption,
+      }),
+      saveProject: saveWithVariableDelay,
+      onCommitted: (updated: ProjectRecord) => {
+        memProjects = memProjects.map((p) => (p.id === updated.id ? updated : p));
+      },
+    };
+
+    // 1. Dispara 3 atualizações no mesmo tick (data, horário, estado)
+    const [rDate, rTime, rStatus] = await Promise.all([
+      runSerializedScheduleUpdate(queue, 'proj_race_p163', { scheduledDate: '2026-12-31' }, deps),
+      runSerializedScheduleUpdate(queue, 'proj_race_p163', { scheduledTime: '08:45' }, deps),
+      runSerializedScheduleUpdate(queue, 'proj_race_p163', { editorialStatus: 'pronto' }, deps),
+    ]);
+
+    assert.equal(rDate.ok, true);
+    assert.equal(rTime.ok, true);
+    assert.equal(rStatus.ok, true);
+
+    const allStored = await loadAllProjectsDB();
+    const persisted = allStored.find((p) => p.id === 'proj_race_p163')!;
+    assert.equal(persisted.scheduledDate, '2026-12-31');
+    assert.equal(persisted.scheduledTime, '08:45');
+    assert.equal(persisted.editorialStatus, 'pronto');
+    assert.equal(persisted.captionData?.caption, 'Legenda editada em voo 💪');
+    assert.equal(persisted.captionData?.whatsappMessage, 'WhatsApp em voo 🔥');
+    assert.equal(persisted.stories[0].name, 'Capa Editada em Voo');
+
+    // 2. Autosave enfileirado após updateProjectSchedule lê o estado já atualizado e não sobrescreve data/horário/status
+    await queue.enqueue('proj_race_p163', async () => {
+      const latest = memProjects.find((p) => p.id === 'proj_race_p163')!;
+      assert.equal(latest.scheduledDate, '2026-12-31');
+      assert.equal(latest.scheduledTime, '08:45');
+      assert.equal(latest.editorialStatus, 'pronto');
+      const res = await saveProjectDB({ ...latest, updatedAt: Date.now() });
+      assert.equal(res.ok, true);
+    });
+
+    // 3. Falha intermediária na gravação não corrompe estado anterior nem trava a fila
+    const failRes = await runSerializedScheduleUpdate(
+      queue,
+      'proj_race_p163',
+      { editorialStatus: 'publicado' },
+      {
+        ...deps,
+        saveProject: async () => ({ ok: false, error: 'Erro simulado de gravação' }),
+      }
+    );
+    assert.equal(failRes.ok, false);
+    assert.match(failRes.error || '', /Erro simulado/);
+    assert.equal(
+      memProjects.find((p) => p.id === 'proj_race_p163')!.editorialStatus,
+      'pronto',
+      'Estado não deve mudar para Publicado após falha de gravação'
+    );
+
+    // Nova tentativa após falha continua funcionando normalmente e outro projeto segue intacto
+    const recoverRes = await runSerializedScheduleUpdate(
+      queue,
+      'proj_race_p163',
+      { scheduledTime: '10:00' },
+      deps
+    );
+    assert.equal(recoverRes.ok, true);
+    const finalAll = await loadAllProjectsDB();
+    const finalRace = finalAll.find((p) => p.id === 'proj_race_p163')!;
+    const finalOther = finalAll.find((p) => p.id === 'proj_other_p163')!;
+    assert.equal(finalRace.scheduledDate, '2026-12-31');
+    assert.equal(finalRace.scheduledTime, '10:00');
+    assert.equal(finalRace.editorialStatus, 'pronto');
+    assert.equal(finalOther.name, 'Outro Projeto Intacto');
   });
 });
 
