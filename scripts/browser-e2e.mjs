@@ -6168,6 +6168,300 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B58 — Validação direcionada de Modelos Pessoais: fotos distintas, logo do Kit de Marca, fechar/reabrir, PNG visual, backup/restauração em contexto limpo, exclusão da origem e falha de gravação
+  // -------------------------------------------------------------------------
+  it('B58 — Modelos Pessoais: preserva fotos distintas e logo após fechar/reabrir, backup/restauração em contexto limpo, exclusão do projeto de origem e falha de salvamento', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-personal-tpl-full-'));
+    tmpDirs.push(tmpDir);
+
+    const PNG_YELLOW =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const dataUrlToBuf = (d) => Buffer.from(d.split(',')[1], 'base64');
+
+    const logoPng = { dataUrl: PNG_RED, buf: dataUrlToBuf(PNG_RED) };
+    const capaPng = { dataUrl: PNG_YELLOW, buf: dataUrlToBuf(PNG_YELLOW) };
+    const antesPng = { dataUrl: PNG_BLUE, buf: dataUrlToBuf(PNG_BLUE) };
+    const depoisPng = { dataUrl: PNG_GREEN, buf: dataUrlToBuf(PNG_GREEN) };
+
+    const logoPath = path.join(tmpDir, 'logo-marca-ph.png');
+    const capaPath = path.join(tmpDir, 'foto-capa-ph.png');
+    const antesPath = path.join(tmpDir, 'foto-antes-ph.png');
+    const depoisPath = path.join(tmpDir, 'foto-depois-ph.png');
+    fs.writeFileSync(logoPath, logoPng.buf);
+    fs.writeFileSync(capaPath, capaPng.buf);
+    fs.writeFileSync(antesPath, antesPng.buf);
+    fs.writeFileSync(depoisPath, depoisPng.buf);
+
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    let backupPath = '';
+
+    try {
+      let page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Envia logo oficial ao Kit de Marca
+      await page.locator('aside').last().getByRole('button', { name: 'Marca', exact: true }).click();
+      await page.locator('label:has-text("Enviar Logo PNG") input[type="file"]').setInputFiles(logoPath);
+      await page.waitForFunction(() => document.body.innerText.includes('logo-marca-ph'), null, { timeout: 10000 });
+
+      // Aplica modelo com foto + logo da marca na Página 1 e troca a foto da moldura para capaPng
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^PH Personal \(\d+\)$/ }).click();
+      await lib.locator('[data-template-id="ph-treino-dia"]').click();
+      const confirm1 = lib.getByRole('alertdialog');
+      if (await confirm1.isVisible({ timeout: 1500 }).catch(() => false)) {
+        await confirm1.getByRole('button', { name: 'Substituir página atual' }).click();
+      }
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(500);
+
+      // Seleciona a camada de foto na barra de camadas e troca a foto pela capaPng
+      await page.locator('aside').getByText('Foto Principal do Treino').first().evaluate((el) => {
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+      });
+      await page.locator('label[title*="Trocar foto desta camada"] input[type="file"]').setInputFiles(capaPath);
+      await page.waitForTimeout(600);
+
+      // Adiciona Página 2 com Antes e Depois e envia fotos distintas (antesPng e depoisPng)
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^PH Personal \(\d+\)$/ }).click();
+      await lib.locator('[data-template-id="ph-antes-depois"]').click();
+      await lib.getByRole('button', { name: /Criar nova página/ }).click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(500);
+
+      await page.getByText('Comparativo Antes & Depois', { exact: false }).first().click();
+      await page.getByRole('button', { name: /Editar|Ajustar/i }).first().click();
+      const qm = page.locator('div[role="dialog"][aria-label="Edição Rápida"]');
+      if (await qm.isVisible({ timeout: 1500 }).catch(() => false)) {
+        await qm.locator('label:has-text("Trocar Foto Antes") input[type="file"]').setInputFiles(antesPath);
+        await page.waitForTimeout(300);
+        await qm.locator('label:has-text("Trocar Foto Depois") input[type="file"]').setInputFiles(depoisPath);
+        await page.waitForTimeout(300);
+        await qm.getByRole('button', { name: 'Concluir Edição' }).click();
+        await qm.waitFor({ state: 'hidden' });
+      }
+      await page.waitForTimeout(900);
+
+      // 2. Salva a sequência completa (2 páginas) como Modelo Pessoal
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByTestId('library-header-save-tpl-btn').click();
+      const saveDlg = page.locator('div[role="dialog"][aria-label="Salvar como Modelo Pessoal"]');
+      await saveDlg.waitFor({ state: 'visible' });
+      await saveDlg.getByTestId('save-tpl-scope-all').click();
+      await saveDlg.getByTestId('save-tpl-name-input').fill('Sequência Foto Logo PH');
+      await saveDlg.getByTestId('save-tpl-confirm-btn').click();
+      await saveDlg.waitFor({ state: 'hidden' });
+      await lib.getByRole('button', { name: 'Fechar Biblioteca de Modelos' }).click();
+
+      // Fecha a aba e reabre o aplicativo em uma nova aba do mesmo contexto
+      await page.close();
+      page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // Cria novo projeto a partir do modelo pessoal salvo
+      const libReopen = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      await libReopen.waitFor({ state: 'visible' });
+      await libReopen.getByTestId('library-tab-meus-modelos').click();
+      await libReopen.locator('[data-testid^="use-personal-tpl-"]').first().click();
+      const reuseDlg = page.locator('div[role="dialog"][aria-label^="Reutilizar modelo"]');
+      await reuseDlg.waitFor({ state: 'visible' });
+      await reuseDlg.getByTestId('reuse-tpl-new-project-btn').click();
+      await reuseDlg.waitFor({ state: 'hidden' });
+      await libReopen.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      // Verifica arquivos no IndexedDB: todas as 4 imagens (logo, capa, antes, depois) estão presentes e corretas
+      const storesReopen = await readAllRawIDBStores(page);
+      const assetMapReopen = new Map(storesReopen.assets.map((a) => [a.id, a.dataUrl]));
+      const activeWsReopen = storesReopen.workspace[0];
+      assert.equal(activeWsReopen.stories.length, 2, 'Cópia do modelo deve ter 2 páginas');
+      const p1Layers = activeWsReopen.stories[0].layers;
+      const p2Layers = activeWsReopen.stories[1].layers;
+      assert.ok(
+        p1Layers.some((l) => l.type === 'image' && assetMapReopen.get(l.assetId) === logoPng.dataUrl),
+        'Logo do Kit de Marca deve estar presente na página 1 da cópia'
+      );
+      assert.ok(
+        p1Layers.some((l) => l.type === 'image' && assetMapReopen.get(l.assetId) === capaPng.dataUrl),
+        'Foto da página 1 deve estar presente na cópia'
+      );
+      const baReopen = p2Layers.find((l) => l.type === 'before-after');
+      assert.ok(baReopen, 'Página 2 deve conter camada Antes e Depois');
+      assert.equal(assetMapReopen.get(baReopen.beforeAssetId), antesPng.dataUrl, 'Foto Antes preservada na cópia');
+      assert.equal(assetMapReopen.get(baReopen.afterAssetId), depoisPng.dataUrl, 'Foto Depois preservada na cópia');
+
+      // Verifica visualmente exportando PNG da página 1
+      const dlPngPromise = page.waitForEvent('download', { timeout: 15000 });
+      await page.getByRole('button', { name: 'Exportar HD' }).first().click();
+      const dlPng = await dlPngPromise;
+      const exportedPngPath = path.join(tmpDir, 'copia-modelo-p1.png');
+      await dlPng.saveAs(exportedPngPath);
+      const pngBytes = fs.readFileSync(exportedPngPath);
+      const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      assert.ok(pngBytes.subarray(0, 8).equals(PNG_MAGIC), 'PNG exportado da cópia deve ter assinatura válida');
+      assert.ok(pngBytes.length > 50_000, `PNG exportado deve conter conteúdo renderizado (${pngBytes.length} bytes)`);
+      assert.equal(pngBytes.readUInt32BE(16), 1080);
+      assert.equal(pngBytes.readUInt32BE(20), 1920);
+
+      // 3. Exporta Backup Completo
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      const projDialog = page.locator('div[role="dialog"][aria-label="Biblioteca de Projetos e Backup"]');
+      await projDialog.waitFor({ state: 'visible' });
+      const dlBackupPromise = page.waitForEvent('download', { timeout: 15000 });
+      await projDialog.getByRole('button', { name: /Backup Geral/i }).click();
+      const dlBackup = await dlBackupPromise;
+      backupPath = path.join(tmpDir, 'backup-modelos-pessoais.json');
+      await dlBackup.saveAs(backupPath);
+      await projDialog.locator('button[aria-label="Fechar Biblioteca de Projetos"]').click().catch(async () => {
+        await page.keyboard.press('Escape');
+      });
+
+      // 4. Testa exclusão do projeto de origem: modelo e assets necessários continuam disponíveis
+      await page.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      await projDialog.waitFor({ state: 'visible' });
+      await projDialog.locator('button[title="Excluir projeto"]').first().click();
+      await page.waitForTimeout(500);
+      const storesAfterOriginDel = await readAllRawIDBStores(page);
+      assert.equal(storesAfterOriginDel.templates.length, 1, 'Modelo pessoal deve sobreviver à exclusão do projeto de origem');
+      const tplAssetsAfterOriginDel = new Set(storesAfterOriginDel.assets.map((a) => a.id));
+      assert.ok(tplAssetsAfterOriginDel.has(storesAfterOriginDel.templates[0].thumbnailAssetId));
+      await page.keyboard.press('Escape');
+
+      // 5. Simula falha ao salvar modelo pessoal (IDB put + fallback localStorage falham): informa erro sem sucesso falso e sem criar modelo incompleto
+      await page.evaluate(() => {
+        window.__origIdbPutB58 = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (...args) {
+          if (this.name === 'templates') {
+            throw new DOMException('QuotaExceededError simulada', 'QuotaExceededError');
+          }
+          return window.__origIdbPutB58.apply(this, args);
+        };
+        window.__origLsSetItemB58 = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (k, v) {
+          if (String(k).includes('templates')) {
+            throw new DOMException('QuotaExceededError localStorage simulada', 'QuotaExceededError');
+          }
+          return window.__origLsSetItemB58.call(this, k, v);
+        };
+      });
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      await libReopen.waitFor({ state: 'visible' });
+      await libReopen.getByTestId('library-header-save-tpl-btn').click();
+      const saveDlgFail = page.locator('div[role="dialog"][aria-label="Salvar como Modelo Pessoal"]');
+      await saveDlgFail.waitFor({ state: 'visible' });
+      await saveDlgFail.getByTestId('save-tpl-name-input').fill('Modelo Falha Storage');
+      await saveDlgFail.getByTestId('save-tpl-confirm-btn').click();
+      await saveDlgFail.locator('[role="alert"]').waitFor({ state: 'visible', timeout: 5000 });
+      const storesAfterSaveFail = await readAllRawIDBStores(page);
+      assert.equal(
+        storesAfterSaveFail.templates.some((t) => t.name === 'Modelo Falha Storage'),
+        false,
+        'Falha ao salvar não deve criar modelo incompleto no IndexedDB'
+      );
+      await page.evaluate(() => {
+        if (window.__origIdbPutB58) {
+          IDBObjectStore.prototype.put = window.__origIdbPutB58;
+        }
+        if (window.__origLsSetItemB58) {
+          Storage.prototype.setItem = window.__origLsSetItemB58;
+        }
+      });
+    } finally {
+      await context.close();
+    }
+
+    // 6. Restaura Backup Completo em contexto totalmente limpo (sem IndexedDB/cache anterior)
+    const cleanContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    try {
+      const cleanPage = await cleanContext.newPage();
+      await cleanPage.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(cleanPage);
+
+      await cleanPage.locator('button[title="Abrir Biblioteca de Projetos e Backups"]').click();
+      await cleanPage.locator('label[title*="Restaurar backup geral"] input[type="file"]').setInputFiles(backupPath);
+      const confirmRestore = cleanPage.locator('div[role="dialog"][aria-label="Confirmar Restauração de Backup"]');
+      await confirmRestore.waitFor({ state: 'visible', timeout: 10000 });
+      await confirmRestore.getByRole('button', { name: 'Mesclar e Restaurar' }).click();
+      await confirmRestore.waitFor({ state: 'hidden', timeout: 15000 });
+      const projDlgClean = cleanPage.locator('div[role="dialog"][aria-label="Biblioteca de Projetos e Backup"]');
+      if (await projDlgClean.isVisible().catch(() => false)) {
+        await projDlgClean.locator('button').first().click();
+        await projDlgClean.waitFor({ state: 'hidden', timeout: 5000 });
+      }
+      await cleanPage.waitForTimeout(700);
+
+      // Reutiliza o modelo restaurado em um novo projeto e valida imagens, logo, ordem e edição independente
+      await cleanPage.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const libClean = cleanPage.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await libClean.waitFor({ state: 'visible' });
+      await libClean.getByTestId('library-tab-meus-modelos').click();
+      await libClean.getByText('Sequência Foto Logo PH').first().waitFor({ state: 'visible' });
+      await libClean.locator('[data-testid^="use-personal-tpl-"]').first().click();
+      const reuseClean = cleanPage.locator('div[role="dialog"][aria-label^="Reutilizar modelo"]');
+      await reuseClean.waitFor({ state: 'visible' });
+      await reuseClean.getByTestId('reuse-tpl-new-project-btn').click();
+      await reuseClean.waitFor({ state: 'hidden' });
+      await libClean.waitFor({ state: 'hidden' });
+      await cleanPage.waitForTimeout(900);
+
+      const cleanStores = await readAllRawIDBStores(cleanPage);
+      const cleanAssetMap = new Map(cleanStores.assets.map((a) => [a.id, a.dataUrl]));
+      const cleanWs = cleanStores.workspace[0];
+      assert.equal(cleanWs.stories.length, 2, 'Modelo restaurado deve manter 2 páginas na ordem');
+      assert.ok(
+        cleanWs.stories[0].layers.some((l) => l.type === 'image' && cleanAssetMap.get(l.assetId) === logoPng.dataUrl),
+        'Logo preservado após backup e restauração em contexto limpo'
+      );
+      assert.ok(
+        cleanWs.stories[0].layers.some((l) => l.type === 'image' && cleanAssetMap.get(l.assetId) === capaPng.dataUrl),
+        'Foto da página 1 preservada após backup e restauração em contexto limpo'
+      );
+      const cleanBa = cleanWs.stories[1].layers.find((l) => l.type === 'before-after');
+      assert.ok(cleanBa);
+      assert.equal(cleanAssetMap.get(cleanBa.beforeAssetId), antesPng.dataUrl);
+      assert.equal(cleanAssetMap.get(cleanBa.afterAssetId), depoisPng.dataUrl);
+
+      // Edita texto na cópia restaurada e confirma que o modelo salvo não foi alterado
+      await cleanPage.locator('button[title="Renomear Story"]').click();
+      const renameInput = cleanPage.locator('header form input');
+      await renameInput.fill('Cópia Restaurada Editada');
+      await renameInput.press('Enter');
+      await cleanPage.waitForTimeout(900);
+
+      const storesAfterEdit = await readAllRawIDBStores(cleanPage);
+      const savedTpl = storesAfterEdit.templates.find((t) => t.name === 'Sequência Foto Logo PH');
+      assert.ok(savedTpl);
+      assert.notEqual(savedTpl.storySnapshot.name, 'Cópia Restaurada Editada', 'Edição na cópia não pode alterar o modelo salvo');
+
+      // Exclui o modelo pessoal e confirma que os projetos existentes permanecem íntegros
+      const projCountBeforeTplDel = storesAfterEdit.projects.length;
+      await cleanPage.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      await libClean.waitFor({ state: 'visible' });
+      await libClean.getByTestId('library-tab-meus-modelos').click();
+      await libClean.locator('[data-testid^="delete-personal-tpl-"]').first().click();
+      const delDlgClean = cleanPage.locator('div[role="alertdialog"][aria-label="Confirmar exclusão de modelo pessoal"]');
+      await delDlgClean.waitFor({ state: 'visible' });
+      await delDlgClean.getByTestId('confirm-delete-personal-tpl-btn').click();
+      await delDlgClean.waitFor({ state: 'hidden' });
+
+      const storesFinal = await readAllRawIDBStores(cleanPage);
+      assert.equal(storesFinal.templates.length, 0);
+      assert.equal(storesFinal.projects.length, projCountBeforeTplDel, 'Excluir modelo não pode remover nem danificar outros projetos');
+    } finally {
+      await cleanContext.close();
+    }
+  });
 });
 
 
