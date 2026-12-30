@@ -65,6 +65,7 @@ import { persistNewQuickProject } from '../quickCreateProject';
 import {
   buildOrganizedExportFileName,
   buildOrganizedZipBlob,
+  buildPublicationNotesText,
   resolveSelectedStoriesForExport,
   sanitizeExportFilename,
   shareImageFileSafely,
@@ -1835,6 +1836,80 @@ describe('StudioLabPro — Persistência, Backup Consistente, Restauração Atô
       /genai|gemini|openai|anthropic|huggingface|replicate|stability|langchain/i.test(dep)
     );
     assert.deepEqual(forbidden, [], 'Nenhuma dependência de geração por IA pode estar presente');
+  });
+
+  it('P16.2 — Persistência, duplicação e backup/restauração de legendas (IG/WhatsApp), planejamento manual e compatibilidade com backups antigos', async () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      colors: ['#845EF7', '#10B981', '#F59E0B', '#F8FAFC', '#0F172A'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+    const s1 = createDefaultStory('Capa');
+    const orig: ProjectRecord = {
+      id: 'proj_pub_orig',
+      name: 'Post Treino Sexta',
+      canvasFormat: 'feed-4-5',
+      brand,
+      stories: [s1],
+      currentStoryId: s1.id,
+      editorialStatus: 'pronto',
+      scheduledDate: '2026-12-31',
+      scheduledTime: '09:15',
+      captionData: {
+        caption: 'Legenda IG\nCom quebra 💪',
+        whatsappMessage: 'Aviso comunidade WhatsApp 🚀',
+        hashtags: '#phpersonal',
+        referenceLink: 'https://exemplo.com/materia',
+        personalNotes: 'Nota privada',
+      },
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+
+    const saveRes = await saveProjectDB(orig);
+    assert.equal(saveRes.ok, true);
+    const loaded = await loadAllProjectsDB();
+    const reopened = loaded.find((p) => p.id === orig.id)!;
+    assert.equal(reopened.editorialStatus, 'pronto');
+    assert.equal(reopened.scheduledDate, '2026-12-31');
+    assert.equal(reopened.scheduledTime, '09:15');
+    assert.equal(reopened.captionData?.whatsappMessage, 'Aviso comunidade WhatsApp 🚀');
+    assert.equal(reopened.captionData?.referenceLink, 'https://exemplo.com/materia');
+    assert.equal(reopened.captionData?.personalNotes, 'Nota privada');
+
+    const copy = buildReusedProjectRecord(reopened, {
+      name: 'Post Treino Sexta (Cópia)',
+      selectedStoryIds: [s1.id],
+      prepMode: 'keep',
+      cleanFields: [],
+    });
+    assert.equal(copy.editorialStatus, 'pronto');
+    assert.equal(copy.scheduledTime, '09:15');
+    assert.equal(copy.captionData?.whatsappMessage, 'Aviso comunidade WhatsApp 🚀');
+
+    const payload = buildFullBackupExportPayload([reopened], [], [], brand, {});
+    const val = validateBackupJson(JSON.stringify(payload), { expectedKind: 'full-backup' });
+    assert.equal(val.valid, true);
+    assert.equal(val.normalized?.projects[0].scheduledTime, '09:15');
+    assert.equal(val.normalized?.projects[0].captionData?.whatsappMessage, 'Aviso comunidade WhatsApp 🚀');
+    assert.equal(val.normalized?.projects[0].captionData?.personalNotes, 'Nota privada');
+
+    const legacyProj: ProjectRecord = {
+      id: 'proj_legacy_pub',
+      name: 'Legado Sem WhatsApp',
+      canvasFormat: 'story-9-16',
+      brand,
+      stories: [s1],
+      currentStoryId: s1.id,
+      captionData: { caption: 'Legenda antiga', hashtags: '#antigo' },
+      createdAt: 500,
+      updatedAt: 500,
+    };
+    const legacyPayload = buildFullBackupExportPayload([legacyProj], [], [], brand, {});
+    const legacyVal = validateBackupJson(JSON.stringify(legacyPayload), { expectedKind: 'full-backup' });
+    assert.equal(legacyVal.valid, true);
+    assert.equal(legacyVal.normalized?.projects[0].captionData?.caption, 'Legenda antiga');
   });
 });
 
@@ -5305,6 +5380,77 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     assert.equal(previewCrowded.hasLogoConflict, true);
     assert.equal(previewCrowded.suggestedFreePlacement, null);
     assert.equal(previewCrowded.canApply, true, 'Decisão final continua com o usuário');
+  });
+
+  it('P16.1 — Organizar Conteúdo para Publicação: texto .txt no ZIP preserva acentos, emojis, quebras de linha, ordem das páginas, omite vazios e exclui observações pessoais por padrão', async () => {
+    const s1 = createDefaultStory('01 · Capa Treino');
+    const s2 = createDefaultStory('02 · Execução & Dicas');
+
+    // 1. Tudo vazio -> não gera arquivo de texto
+    const emptyTxt = buildPublicationNotesText({
+      projectName: 'Treino Vazio',
+      canvasFormatLabel: 'Feed 4:5 (1080×1350)',
+      stories: [s1, s2],
+      captionData: { caption: '', hashtags: '', bio: '', whatsappMessage: '', referenceLink: '', personalNotes: '' },
+    });
+    assert.equal(emptyTxt, null, 'Campos vazios não devem gerar arquivo de texto');
+
+    // 2. Com observações pessoais preenchidas mas includePersonalNotes=false -> omite observações pessoais
+    const fullCaption = {
+      caption: 'Treino de força 💪\n\nLinha 2 com acentuação: ação, coração & café!',
+      whatsappMessage: 'Fala pessoal da comunidade! 🔥\nConfira o treino completo.',
+      hashtags: '#phpersonal #musculacao',
+      referenceLink: '', // vazio: deve ser omitido
+      personalNotes: 'Lembrete interno: confirmar foto com aluno antes de postar.',
+    };
+    const withoutNotes = buildPublicationNotesText({
+      projectName: 'Campanha Semana 12',
+      canvasFormatLabel: 'Feed 4:5 (1080×1350)',
+      stories: [s1, s2],
+      captionData: fullCaption,
+      editorialStatus: 'pronto',
+      scheduledDate: '2026-12-31',
+      scheduledTime: '08:30',
+      includePersonalNotes: false,
+    });
+    assert.ok(withoutNotes);
+    assert.ok(withoutNotes.includes('01. 01 · Capa Treino'));
+    assert.ok(withoutNotes.includes('02. 02 · Execução & Dicas'));
+    assert.ok(withoutNotes.indexOf('01. 01 · Capa Treino') < withoutNotes.indexOf('02. 02 · Execução & Dicas'));
+    assert.ok(withoutNotes.includes('Treino de força 💪\n\nLinha 2 com acentuação: ação, coração & café!'));
+    assert.ok(withoutNotes.includes('Fala pessoal da comunidade! 🔥\nConfira o treino completo.'));
+    assert.ok(withoutNotes.includes('Estado: Pronto'));
+    assert.ok(withoutNotes.includes('Data prevista: 2026-12-31'));
+    assert.ok(withoutNotes.includes('Horário previsto: 08:30'));
+    assert.equal(withoutNotes.includes('LINK DA MATÉRIA'), false, 'Link vazio deve ser omitido');
+    assert.equal(withoutNotes.includes('OBSERVAÇÕES PESSOAIS'), false, 'Observações pessoais não devem entrar sem escolha explícita');
+
+    // 3. Com includePersonalNotes=true -> inclui observações pessoais e empacota no ZIP junto aos PNGs
+    const withNotes = buildPublicationNotesText({
+      projectName: 'Campanha Semana 12',
+      canvasFormatLabel: 'Feed 4:5 (1080×1350)',
+      stories: [s1, s2],
+      captionData: fullCaption,
+      editorialStatus: 'revisao',
+      includePersonalNotes: true,
+    });
+    assert.ok(withNotes && withNotes.includes('Lembrete interno: confirmar foto com aluno antes de postar.'));
+
+    const pngBlob = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' });
+    const zipRes = await buildOrganizedZipBlob([
+      { fileName: '00_legendas-e-publicacao.txt', blob: withoutNotes },
+      { fileName: '01_campanha-semana-12.png', blob: pngBlob },
+      { fileName: '02_campanha-semana-12.png', blob: pngBlob },
+    ]);
+    assert.equal(zipRes.ok, true);
+    const loaded = await JSZip.loadAsync(await zipRes.blob!.arrayBuffer());
+    assert.deepEqual(Object.keys(loaded.files).sort(), [
+      '00_legendas-e-publicacao.txt',
+      '01_campanha-semana-12.png',
+      '02_campanha-semana-12.png',
+    ]);
+    const extractedTxt = await loaded.file('00_legendas-e-publicacao.txt')!.async('string');
+    assert.equal(extractedTxt, withoutNotes);
   });
 });
 

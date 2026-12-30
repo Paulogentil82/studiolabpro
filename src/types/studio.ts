@@ -531,12 +531,22 @@ export interface StoryDoc {
   effects: StoryEffectsConfig;
 }
 
-export type EditorialStatus = 'ideia' | 'producao' | 'revisao' | 'agendado' | 'publicado';
+export type EditorialStatus =
+  | 'rascunho'
+  | 'ideia'
+  | 'producao'
+  | 'revisao'
+  | 'pronto'
+  | 'agendado'
+  | 'publicado';
 
 export interface ProjectCaptionData {
   caption: string;
   hashtags: string;
   bio?: string;
+  whatsappMessage?: string;
+  referenceLink?: string;
+  personalNotes?: string;
 }
 
 export interface ProjectRecord {
@@ -547,6 +557,7 @@ export interface ProjectRecord {
   captionData?: ProjectCaptionData;
   editorialStatus?: EditorialStatus;
   scheduledDate?: string; // YYYY-MM-DD
+  scheduledTime?: string; // HH:mm
   stories: StoryDoc[];
   currentStoryId: string;
   brand: BrandKit;

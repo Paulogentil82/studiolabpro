@@ -33,11 +33,20 @@ const EDITORIAL_STATUS_META: Array<{
   badgeClass: string;
   dotColor: string;
 }> = [
+  { id: 'rascunho', label: 'Rascunho', badgeClass: 'bg-slate-700/80 text-slate-200 border-slate-500/40', dotColor: '#94A3B8' },
+  { id: 'revisao', label: 'Em revisão', badgeClass: 'bg-purple-500/20 text-purple-200 border-purple-400/40', dotColor: '#A855F7' },
+  { id: 'pronto', label: 'Pronto', badgeClass: 'bg-sky-500/20 text-sky-200 border-sky-400/40', dotColor: '#38BDF8' },
+  { id: 'publicado', label: 'Publicado', badgeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40', dotColor: '#34D399' },
   { id: 'ideia', label: 'Ideia', badgeClass: 'bg-slate-700/80 text-slate-200 border-slate-500/40', dotColor: '#94A3B8' },
   { id: 'producao', label: 'Produção', badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-400/40', dotColor: '#F59E0B' },
-  { id: 'revisao', label: 'Revisão', badgeClass: 'bg-purple-500/20 text-purple-200 border-purple-400/40', dotColor: '#A855F7' },
-  { id: 'agendado', label: 'Agendado', badgeClass: 'bg-sky-500/20 text-sky-200 border-sky-400/40', dotColor: '#38BDF8' },
-  { id: 'publicado', label: 'Publicado', badgeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40', dotColor: '#34D399' },
+  { id: 'agendado', label: 'Planejado', badgeClass: 'bg-sky-500/20 text-sky-200 border-sky-400/40', dotColor: '#38BDF8' },
+];
+
+const MANUAL_PUBLICATION_STATUSES: Array<{ id: EditorialStatus; label: string }> = [
+  { id: 'rascunho', label: 'Rascunho' },
+  { id: 'revisao', label: 'Em revisão' },
+  { id: 'pronto', label: 'Pronto' },
+  { id: 'publicado', label: 'Publicado' },
 ];
 
 const WEEKDAYS_PT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -137,10 +146,17 @@ export const FeedPlannerModal: React.FC = () => {
     showToast,
   } = useStudio();
 
-  const [plannerTab, setPlannerTab] = useState<'grid' | 'calendar'>('grid');
+  const [plannerTab, setPlannerTab] = useState<'grid' | 'publish' | 'calendar'>('grid');
   const [gridAspect, setGridAspect] = useState<'4:5' | '1:1'>('4:5');
   const [tileOrder, setTileOrder] = useState<string[]>([]);
-  const [copiedFull, setCopiedFull] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+
+  const activeProjectRecord = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) || null,
+    [projects, activeProjectId]
+  );
 
   // Editorial Calendar state
   const today = useMemo(() => new Date(), []);
@@ -235,18 +251,48 @@ export const FeedPlannerModal: React.FC = () => {
   const charCount = fullCaptionText.length;
   const hashtagCount = (captionData.hashtags.match(/#[^\s#]+/g) || []).length;
 
-  const copyText = async (text: string, label: string) => {
+  const copyText = async (text: string, label: string, key = 'full') => {
     if (!text.trim()) {
-      showToast('Escreva uma legenda ou adicione hashtags primeiro.');
+      showToast(`Preencha "${label}" antes de copiar.`);
       return;
     }
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedFull(true);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedKey(key);
       showToast(`${label} copiada para a área de transferência!`);
-      window.setTimeout(() => setCopiedFull(false), 1800);
+      window.setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1800);
     } catch {
       showToast('Não foi possível copiar automaticamente.');
+    }
+  };
+
+  const handleManualSchedulePatch = async (patch: {
+    editorialStatus?: EditorialStatus;
+    scheduledDate?: string;
+    scheduledTime?: string;
+  }) => {
+    if (!activeProjectId || savingSchedule) return;
+    setSavingSchedule(true);
+    setScheduleError(null);
+    try {
+      const res = await updateProjectSchedule(activeProjectId, patch);
+      if (!res.ok) {
+        setScheduleError(res.error || 'Não foi possível salvar no armazenamento local.');
+      }
+    } finally {
+      setSavingSchedule(false);
     }
   };
 
@@ -257,34 +303,45 @@ export const FeedPlannerModal: React.FC = () => {
   return (
     <div
       onClick={() => setFeedPlannerOpen(false)}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Organizar Publicação e Feed 3×3"
+      data-testid="feed-planner-modal"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-5xl max-h-[92vh] studio-panel rounded-2xl border border-white/15 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-5xl max-h-[92dvh] studio-panel rounded-2xl border border-white/15 shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-4 sm:px-5 py-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0 flex-wrap">
+        <div className="px-4 sm:px-5 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0 flex-wrap">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl accent-grad flex items-center justify-center text-white shrink-0">
-              {plannerTab === 'calendar' ? <CalendarDays className="w-4 h-4" /> : <Grid3x3 className="w-4 h-4" />}
+              {plannerTab === 'calendar' ? (
+                <CalendarDays className="w-4 h-4" />
+              ) : plannerTab === 'publish' ? (
+                <FileText className="w-4 h-4" />
+              ) : (
+                <Grid3x3 className="w-4 h-4" />
+              )}
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
-                Planejador de Feed 3×3 & Calendário Editorial
+                Organizar Publicação &amp; Feed 3×3
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
-                Simule seu perfil, salve legendas + hashtags e organize datas e status das campanhas
+                Legendas, WhatsApp, planejamento manual (offline) e simulação do perfil
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
             <div className="flex items-center bg-[#090D18] border border-white/10 rounded-xl p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setPlannerTab('grid')}
-                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
+                data-testid="planner-tab-grid"
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
                   plannerTab === 'grid' ? 'bg-[#845EF7] text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -293,8 +350,20 @@ export const FeedPlannerModal: React.FC = () => {
               </button>
               <button
                 type="button"
+                onClick={() => setPlannerTab('publish')}
+                data-testid="planner-tab-publish"
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
+                  plannerTab === 'publish' ? 'bg-[#10B981] text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Publicação
+              </button>
+              <button
+                type="button"
                 onClick={() => setPlannerTab('calendar')}
-                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
+                data-testid="planner-tab-calendar"
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition ${
                   plannerTab === 'calendar' ? 'bg-[#FF6B8B] text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -592,7 +661,7 @@ export const FeedPlannerModal: React.FC = () => {
         /* Two-column Body: Feed 3x3 & Captions */
         <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-white/10">
           {/* LEFT: Instagram Profile & 3×3 Grid Simulator */}
-          <div className="lg:col-span-6 p-4 sm:p-5 space-y-4">
+          <div className={`${plannerTab === 'publish' ? 'hidden lg:block ' : ''}lg:col-span-6 p-4 sm:p-5 space-y-4`}>
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
                 <Grid3x3 className="w-3.5 h-3.5 text-[#845EF7]" />
@@ -757,15 +826,20 @@ export const FeedPlannerModal: React.FC = () => {
             </p>
           </div>
 
-          {/* RIGHT: Saved Caption & Hashtags Block */}
-          <div className="lg:col-span-6 p-4 sm:p-5 flex flex-col gap-4 text-xs">
+          {/* RIGHT: Organizar Conteúdo para Publicação */}
+          <div
+            data-testid="publication-organizer-panel"
+            className="lg:col-span-6 p-4 sm:p-5 flex flex-col gap-3.5 text-xs"
+          >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-bold text-slate-100 flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-[#FF6B8B]" />
-                Legenda & Hashtags · <span className="text-purple-300">{activeProjectName}</span>
+              <span className="font-bold text-slate-100 flex items-center gap-1.5 min-w-0 truncate">
+                <FileText className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                <span className="truncate">
+                  Publicação · <span className="text-purple-300">{activeProjectName}</span>
+                </span>
               </span>
               <span
-                className={`text-[10.5px] font-mono tabular-nums font-bold ${
+                className={`text-[10.5px] font-mono tabular-nums font-bold shrink-0 ${
                   charCount > 2200 ? 'text-rose-400' : 'text-slate-400'
                 }`}
               >
@@ -773,20 +847,118 @@ export const FeedPlannerModal: React.FC = () => {
               </span>
             </div>
 
-            {/* Caption Box */}
+            {/* Organizational & Local Storage Notice */}
+            <div
+              data-testid="pub-local-notice"
+              className="p-2.5 rounded-xl bg-sky-500/10 border border-sky-400/25 text-[10.5px] text-sky-100/90 leading-relaxed space-y-0.5"
+            >
+              <div>
+                <strong>Apenas organizacional:</strong> o StudioLabPro não agenda nem publica automaticamente no Instagram ou WhatsApp.
+              </div>
+              <div className="text-slate-300">
+                Os textos e datas ficam salvos apenas no armazenamento local deste navegador (não sincronizam automaticamente entre celular e computador).
+              </div>
+            </div>
+
+            {/* Manual Planning: Status, Date, Time */}
+            <div className="p-3 rounded-xl bg-[#090D18]/85 border border-white/10 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-200 uppercase tracking-wider">
+                  Planejamento manual
+                </span>
+                {(activeProjectRecord?.scheduledDate || activeProjectRecord?.scheduledTime) && (
+                  <button
+                    type="button"
+                    disabled={savingSchedule}
+                    onClick={() => handleManualSchedulePatch({ scheduledDate: '', scheduledTime: '' })}
+                    data-testid="pub-clear-schedule"
+                    className="text-[10.5px] text-slate-400 hover:text-white underline font-semibold"
+                  >
+                    Limpar data e hora
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {MANUAL_PUBLICATION_STATUSES.map((st) => {
+                  const isActive = (activeProjectRecord?.editorialStatus || 'rascunho') === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      disabled={savingSchedule || !activeProjectRecord}
+                      onClick={() => handleManualSchedulePatch({ editorialStatus: st.id })}
+                      data-testid={`pub-status-${st.id}`}
+                      className={`min-h-[36px] px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
+                        isActive
+                          ? 'bg-[#845EF7]/25 border-[#845EF7] text-white'
+                          : 'bg-[#0B1020] border-white/10 text-slate-300 hover:border-white/25'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="space-y-1">
+                  <span className="text-[10.5px] text-slate-400 block">Data prevista (opcional)</span>
+                  <input
+                    type="date"
+                    value={activeProjectRecord?.scheduledDate || ''}
+                    disabled={savingSchedule || !activeProjectRecord}
+                    onChange={(e) => handleManualSchedulePatch({ scheduledDate: e.target.value })}
+                    data-testid="pub-date-input"
+                    className="w-full min-h-[38px] bg-[#0B1020] border border-white/15 focus:border-[#845EF7] rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10.5px] text-slate-400 block">Horário previsto (opcional)</span>
+                  <input
+                    type="time"
+                    value={activeProjectRecord?.scheduledTime || ''}
+                    disabled={savingSchedule || !activeProjectRecord}
+                    onChange={(e) => handleManualSchedulePatch({ scheduledTime: e.target.value })}
+                    data-testid="pub-time-input"
+                    className="w-full min-h-[38px] bg-[#0B1020] border border-white/15 focus:border-[#845EF7] rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none"
+                  />
+                </label>
+              </div>
+
+              {scheduleError && (
+                <div
+                  role="alert"
+                  data-testid="pub-storage-error"
+                  className="p-2 rounded-lg bg-rose-500/15 border border-rose-400/40 text-[11px] text-rose-200"
+                >
+                  {scheduleError}
+                </div>
+              )}
+            </div>
+
+            {/* Instagram Caption */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-slate-300 font-semibold">Legenda do Post / Carrossel</label>
-                <span className="text-[10px] text-emerald-400 font-semibold">Salva automaticamente</span>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-slate-200 font-semibold">Legenda do Instagram</label>
+                <button
+                  type="button"
+                  onClick={() => copyText(captionData.caption, 'Legenda do Instagram', 'ig')}
+                  data-testid="pub-copy-ig"
+                  className="min-h-[30px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center gap-1 transition"
+                >
+                  {copiedKey === 'ig' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedKey === 'ig' ? 'Copiado!' : 'Copiar'}</span>
+                </button>
               </div>
               <textarea
-                rows={6}
+                rows={4}
                 value={captionData.caption}
                 onChange={(e) => updateCaptionData({ caption: e.target.value })}
-                placeholder="Escreva a legenda deste projeto aqui... Ela fica salva offline junto com suas artes!"
-                className="w-full bg-[#090D18] border border-white/15 focus:border-[#845EF7] rounded-xl p-3 text-xs text-white leading-relaxed outline-none resize-y"
+                data-testid="pub-ig-caption"
+                placeholder="Escreva a legenda do Instagram aqui (quebras de linha, acentos e emojis são preservados)..."
+                className="w-full bg-[#090D18] border border-white/15 focus:border-[#845EF7] rounded-xl p-2.5 text-xs text-white leading-relaxed outline-none resize-y"
               />
-              {/* Quick CTA Chips */}
               <div className="flex flex-wrap gap-1">
                 {CAPTION_CTA_SNIPPETS.map((snippet, idx) => (
                   <button
@@ -807,81 +979,179 @@ export const FeedPlannerModal: React.FC = () => {
               </div>
             </div>
 
-            {/* Hashtags Box */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="text-slate-300 font-semibold flex items-center gap-1">
-                  <Hash className="w-3.5 h-3.5 text-[#845EF7]" />
-                  Bloco de Hashtags
-                </label>
-                <span
-                  className={`text-[10.5px] font-mono tabular-nums font-semibold ${
-                    hashtagCount > 30 ? 'text-rose-400' : 'text-slate-400'
-                  }`}
+            {/* WhatsApp Community Message */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-slate-200 font-semibold">Mensagem da comunidade do WhatsApp</label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyText(captionData.whatsappMessage || '', 'Mensagem do WhatsApp', 'wa')
+                  }
+                  data-testid="pub-copy-wa"
+                  className="min-h-[30px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center gap-1 transition"
                 >
-                  {hashtagCount} / 30 tags
-                </span>
+                  {copiedKey === 'wa' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedKey === 'wa' ? 'Copiado!' : 'Copiar'}</span>
+                </button>
               </div>
               <textarea
                 rows={3}
+                value={captionData.whatsappMessage || ''}
+                onChange={(e) => updateCaptionData({ whatsappMessage: e.target.value })}
+                data-testid="pub-wa-message"
+                placeholder="Escreva a mensagem separada para a comunidade do WhatsApp..."
+                className="w-full bg-[#090D18] border border-white/15 focus:border-[#10B981] rounded-xl p-2.5 text-xs text-white leading-relaxed outline-none resize-y"
+              />
+            </div>
+
+            {/* Hashtags */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-slate-200 font-semibold flex items-center gap-1">
+                  <Hash className="w-3.5 h-3.5 text-[#845EF7]" />
+                  Hashtags (opcional)
+                  <span
+                    className={`ml-1 text-[10px] font-mono tabular-nums ${
+                      hashtagCount > 30 ? 'text-rose-400' : 'text-slate-400'
+                    }`}
+                  >
+                    ({hashtagCount}/30)
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => copyText(captionData.hashtags, 'Hashtags', 'tags')}
+                  data-testid="pub-copy-tags"
+                  className="min-h-[30px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center gap-1 transition"
+                >
+                  {copiedKey === 'tags' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedKey === 'tags' ? 'Copiado!' : 'Copiar'}</span>
+                </button>
+              </div>
+              <textarea
+                rows={2}
                 value={captionData.hashtags}
                 onChange={(e) => updateCaptionData({ hashtags: e.target.value })}
-                placeholder="#storylab #instagram #criacaodeconteudo ..."
-                className="w-full bg-[#090D18] border border-white/15 focus:border-[#845EF7] rounded-xl p-3 text-xs text-purple-200 leading-relaxed outline-none resize-y"
+                data-testid="pub-hashtags"
+                placeholder="#treino #phpersonal #consultoria ..."
+                className="w-full bg-[#090D18] border border-white/15 focus:border-[#845EF7] rounded-xl p-2.5 text-xs text-purple-200 leading-relaxed outline-none resize-y"
               />
-
-              {/* Quick Hashtag Packs */}
-              <div className="space-y-1">
-                <span className="text-[10.5px] text-slate-400 block">Inserir pacote rápido:</span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {HASHTAG_PACKS.map((pk) => (
-                    <button
-                      key={pk.label}
-                      type="button"
-                      onClick={() =>
-                        updateCaptionData({
-                          hashtags: captionData.hashtags.trim()
-                            ? `${captionData.hashtags.trim()} ${pk.tags}`
-                            : pk.tags,
-                        })
-                      }
-                      className="px-2.5 py-1.5 rounded-lg bg-[#0B1020] hover:bg-slate-800 border border-white/10 text-[10.5px] font-semibold text-slate-200 text-left truncate transition"
-                    >
-                      + {pk.label}
-                    </button>
-                  ))}
-                </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {HASHTAG_PACKS.map((pk) => (
+                  <button
+                    key={pk.label}
+                    type="button"
+                    onClick={() =>
+                      updateCaptionData({
+                        hashtags: captionData.hashtags.trim()
+                          ? `${captionData.hashtags.trim()} ${pk.tags}`
+                          : pk.tags,
+                      })
+                    }
+                    className="px-2 py-1.5 rounded-lg bg-[#0B1020] hover:bg-slate-800 border border-white/10 text-[10px] font-semibold text-slate-300 text-left truncate transition"
+                  >
+                    + {pk.label}
+                  </button>
+                ))}
               </div>
+            </div>
+
+            {/* Reference Link */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-slate-200 font-semibold">Link da matéria / referência (opcional)</label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyText(captionData.referenceLink || '', 'Link de referência', 'link')
+                  }
+                  data-testid="pub-copy-link"
+                  className="min-h-[30px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center gap-1 transition"
+                >
+                  {copiedKey === 'link' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedKey === 'link' ? 'Copiado!' : 'Copiar'}</span>
+                </button>
+              </div>
+              <input
+                type="url"
+                value={captionData.referenceLink || ''}
+                onChange={(e) => updateCaptionData({ referenceLink: e.target.value })}
+                data-testid="pub-ref-link"
+                placeholder="https://..."
+                className="w-full min-h-[38px] bg-[#090D18] border border-white/15 focus:border-[#845EF7] rounded-xl px-3 py-2 text-xs text-sky-200 outline-none"
+              />
+            </div>
+
+            {/* Personal Notes */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-slate-200 font-semibold">
+                  Observações pessoais (opcional · fora do ZIP por padrão)
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyText(captionData.personalNotes || '', 'Observações pessoais', 'notes')
+                  }
+                  data-testid="pub-copy-notes"
+                  className="min-h-[30px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10.5px] font-semibold text-slate-200 flex items-center gap-1 transition"
+                >
+                  {copiedKey === 'notes' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedKey === 'notes' ? 'Copiado!' : 'Copiar'}</span>
+                </button>
+              </div>
+              <textarea
+                rows={2}
+                value={captionData.personalNotes || ''}
+                onChange={(e) => updateCaptionData({ personalNotes: e.target.value })}
+                data-testid="pub-personal-notes"
+                placeholder="Lembretes internos sobre este post (não entram no pacote ZIP sem sua marcação)..."
+                className="w-full bg-[#090D18] border border-white/15 focus:border-amber-400/70 rounded-xl p-2.5 text-xs text-amber-100 leading-relaxed outline-none resize-y"
+              />
             </div>
 
             {/* Copy Action Footer */}
             <div className="mt-auto pt-2 border-t border-white/10 space-y-2">
               <button
                 type="button"
-                onClick={() => copyText(fullCaptionText, 'Legenda completa + hashtags')}
-                className="w-full py-2.5 px-4 rounded-xl accent-grad hover:opacity-95 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#845EF7]/25 transition"
+                onClick={() => copyText(fullCaptionText, 'Legenda completa + hashtags', 'full')}
+                data-testid="pub-copy-full"
+                className="w-full min-h-[42px] py-2.5 px-4 rounded-xl accent-grad hover:opacity-95 text-white font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#845EF7]/25 transition"
               >
-                {copiedFull ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                <span>{copiedFull ? 'Copiado! Pronto para colar no Instagram' : 'Copiar Legenda + Hashtags'}</span>
+                {copiedKey === 'full' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                <span>
+                  {copiedKey === 'full'
+                    ? 'Copiado! Pronto para colar no Instagram'
+                    : 'Copiar Legenda + Hashtags (Instagram)'}
+                </span>
               </button>
 
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => copyText(captionData.caption, 'Legenda')}
-                  className="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-semibold transition"
+                  onClick={() =>
+                    copyText(captionData.whatsappMessage || '', 'Mensagem do WhatsApp', 'wa-footer')
+                  }
+                  className="min-h-[38px] py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-slate-200 font-semibold transition"
                 >
-                  Copiar Só Legenda
+                  {copiedKey === 'wa-footer' ? 'WhatsApp copiado!' : 'Copiar WhatsApp'}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    updateCaptionData({ caption: '', hashtags: '' });
-                    showToast('Legenda e hashtags limpas.');
+                    updateCaptionData({
+                      caption: '',
+                      hashtags: '',
+                      whatsappMessage: '',
+                      referenceLink: '',
+                      personalNotes: '',
+                    });
+                    showToast('Textos de publicação limpos.');
                   }}
-                  className="py-2 px-3 rounded-xl bg-slate-800/80 hover:bg-rose-500/20 border border-white/10 text-slate-400 hover:text-rose-200 font-semibold flex items-center justify-center gap-1.5 transition"
+                  className="min-h-[38px] py-2 px-3 rounded-xl bg-slate-800/80 hover:bg-rose-500/20 border border-white/10 text-slate-400 hover:text-rose-200 font-semibold flex items-center justify-center gap-1.5 transition"
                 >
-                  <Trash2 className="w-3.5 h-3.5" /> Limpar Bloco
+                  <Trash2 className="w-3.5 h-3.5" /> Limpar Textos
                 </button>
               </div>
             </div>

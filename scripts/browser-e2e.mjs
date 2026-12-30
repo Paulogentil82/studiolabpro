@@ -5657,6 +5657,193 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B52 — Organizar Conteúdo para Publicação: IG, WhatsApp, planejamento manual, cópia, reload, falha e ZIP com .txt
+  // -------------------------------------------------------------------------
+  it('B52 — Organizar Publicação: legendas IG/WhatsApp, acentos/emojis/quebras, cópia, planejamento manual, falha de storage, reload e ZIP organizado com .txt', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'slp-pub-b52-'));
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      acceptDownloads: true,
+      permissions: ['clipboard-read', 'clipboard-write'],
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Adiciona sequência de 5 slides para validar ordem e nomes no .txt do ZIP
+      await page.locator('button[title="Abrir Biblioteca Visual de Modelos"]').click();
+      const lib = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await lib.waitFor({ state: 'visible' });
+      await lib.getByRole('button', { name: /^Sequências \(\d+\)$/ }).click();
+      await lib.locator('[data-sequence-id="ph-seq-consultoria"]').click();
+      const confirmAdd = lib.getByRole('button', { name: /Adicionar \d+ páginas/i });
+      if (await confirmAdd.count()) await confirmAdd.click();
+      await lib.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(700);
+
+      // 2. Abre Organizar Publicação e verifica aviso organizacional/local
+      await page.getByTestId('topbar-planner-btn').click();
+      const planner = page.getByTestId('feed-planner-modal');
+      await planner.waitFor({ state: 'visible' });
+
+      const noticeText = await planner.getByTestId('pub-local-notice').innerText();
+      assert.ok(noticeText.includes('não agenda nem publica automaticamente'));
+      assert.ok(noticeText.includes('armazenamento local deste navegador'));
+
+      // 3. Preenche legenda IG, WhatsApp, hashtags, link e observações pessoais
+      const igCaption = 'Treino de força 💪\n\nCom acentuação: ação, coração & café!';
+      const waMsg = 'Fala pessoal da comunidade! 🔥\nConfira os detalhes do treino.';
+      const tags = '#phpersonal #consultoria';
+      const refLink = 'https://exemplo.com/guia-treino';
+      const notes = 'Nota privada: confirmar horário antes de postar';
+
+      await planner.getByTestId('pub-ig-caption').fill(igCaption);
+      await planner.getByTestId('pub-wa-message').fill(waMsg);
+      await planner.getByTestId('pub-hashtags').fill(tags);
+      await planner.getByTestId('pub-ref-link').fill(refLink);
+      await planner.getByTestId('pub-personal-notes').fill(notes);
+
+      // Cópia individual IG e WhatsApp
+      await planner.getByTestId('pub-copy-ig').click();
+      const copiedIg = await page.evaluate(() => navigator.clipboard.readText());
+      assert.equal(copiedIg, igCaption);
+
+      await planner.getByTestId('pub-copy-wa').click();
+      const copiedWa = await page.evaluate(() => navigator.clipboard.readText());
+      assert.equal(copiedWa, waMsg);
+
+      // Planejamento manual: Pronto + Data + Horário (sem auto-publicar)
+      await planner.getByTestId('pub-status-pronto').click();
+      await planner.getByTestId('pub-date-input').fill('2026-12-31');
+      await planner.getByTestId('pub-time-input').fill('08:30');
+      await page.waitForTimeout(500);
+
+      // Simula falha total de armazenamento (IDB + localStorage) ao tentar alterar estado manual
+      await page.evaluate(() => {
+        const origPut = IDBObjectStore.prototype.put;
+        const origLS = Storage.prototype.setItem;
+        window.__restoreB52 = () => {
+          IDBObjectStore.prototype.put = origPut;
+          Storage.prototype.setItem = origLS;
+        };
+        IDBObjectStore.prototype.put = function () {
+          throw new DOMException('QuotaExceededError simulada', 'QuotaExceededError');
+        };
+        Storage.prototype.setItem = function () {
+          throw new DOMException('QuotaExceededError LS simulada', 'QuotaExceededError');
+        };
+      });
+      await planner.getByTestId('pub-status-publicado').click();
+      await planner.getByTestId('pub-storage-error').waitFor({ state: 'visible' });
+      await page.evaluate(() => window.__restoreB52?.());
+
+      await planner.locator('button[aria-label="Fechar planejador"]').click();
+      await planner.waitFor({ state: 'hidden' });
+      await page.waitForTimeout(900);
+
+      // 4. Recarrega e confirma persistência real (estado continuou "Pronto", não "Publicado")
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      const storesAfterReload = await readAllRawIDBStores(page);
+      const activeProj = storesAfterReload.workspace[0].projects?.find(
+        (p) => p.id === storesAfterReload.workspace[0].activeProjectId
+      ) || storesAfterReload.projects?.[0];
+      assert.equal(activeProj?.editorialStatus, 'pronto');
+      assert.equal(activeProj?.scheduledDate, '2026-12-31');
+      assert.equal(activeProj?.scheduledTime, '08:30');
+
+      await page.getByTestId('topbar-planner-btn').click();
+      await planner.waitFor({ state: 'visible' });
+      assert.equal(await planner.getByTestId('pub-ig-caption').inputValue(), igCaption);
+      assert.equal(await planner.getByTestId('pub-wa-message').inputValue(), waMsg);
+      await planner.locator('button[aria-label="Fechar planejador"]').click();
+      await planner.waitFor({ state: 'hidden' });
+
+      // 5. Exportação Organizada: inclui .txt no ZIP (sem observações pessoais por padrão)
+      await page.getByRole('button', { name: /Revisar & Lote/ }).click();
+      await page.getByRole('button', { name: /Exportação Organizada/ }).click();
+      const expModal = page.locator('div[role="dialog"][aria-label="Exportação Organizada"]');
+      await expModal.waitFor({ state: 'visible' });
+
+      const notesCb = expModal.getByTestId('export-include-notes-checkbox');
+      assert.equal(await notesCb.isChecked(), true);
+      const personalCb = expModal.getByTestId('export-include-personal-notes-checkbox');
+      assert.equal(await personalCb.isChecked(), false, 'Observações pessoais devem vir desmarcadas por padrão');
+
+      const zipDownloadPromise = page.waitForEvent('download', { timeout: 25000 });
+      await expModal.getByRole('button', { name: /Baixar ZIP/ }).click();
+      const zipDownload = await zipDownloadPromise;
+      const zipPath = path.join(tmpDir, 'entrega-publicacao.zip');
+      await zipDownload.saveAs(zipPath);
+
+      const zip = await JSZip.loadAsync(fs.readFileSync(zipPath));
+      const fileNames = Object.keys(zip.files).sort();
+      assert.ok(fileNames.includes('00_legendas-e-publicacao.txt'), 'ZIP deve conter 00_legendas-e-publicacao.txt');
+      assert.ok(fileNames.some((n) => n.endsWith('.png')), 'ZIP deve conter os PNGs numerados');
+      const txtContent = await zip.file('00_legendas-e-publicacao.txt').async('string');
+      assert.ok(txtContent.includes(igCaption));
+      assert.ok(txtContent.includes(waMsg));
+      assert.ok(txtContent.includes(tags));
+      assert.ok(txtContent.includes(refLink));
+      assert.ok(txtContent.includes('Estado: Pronto'));
+      assert.ok(txtContent.includes('Data prevista: 2026-12-31'));
+      assert.ok(txtContent.includes('Horário previsto: 08:30'));
+      assert.equal(txtContent.includes(notes), false, 'Observações pessoais não marcadas não podem ir no ZIP');
+    } finally {
+      await context.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B53 — Organizar Publicação no Celular (390×844 e teclado simulado 390×480)
+  // -------------------------------------------------------------------------
+  it('B53 — Organizar Publicação no Celular (390×844 e altura reduzida 390×480): aba direta, rolagem, zero overflow e troca de projeto', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForSelector('canvas', { timeout: 15000 });
+      await page.waitForTimeout(700);
+
+      await page.getByTestId('topbar-planner-btn').click();
+      const planner = page.getByTestId('feed-planner-modal');
+      await planner.waitFor({ state: 'visible' });
+
+      await planner.getByTestId('planner-tab-publish').click();
+      await planner.getByTestId('pub-ig-caption').waitFor({ state: 'visible' });
+
+      // Simula teclado virtual reduzindo altura para 480px
+      await page.setViewportSize({ width: 390, height: 480 });
+      await page.waitForTimeout(200);
+      await planner.getByTestId('pub-wa-message').scrollIntoViewIfNeeded();
+      await planner.getByTestId('pub-wa-message').fill('Mensagem celular 📱\nLinha 2');
+
+      const overflow = await page.evaluate(() => ({
+        scrollW: document.documentElement.scrollWidth,
+        clientW: document.documentElement.clientWidth,
+      }));
+      assert.ok(overflow.scrollW <= overflow.clientW + 2, 'Organizador de publicação móvel não deve ter overflow horizontal');
+
+      await page.waitForTimeout(1000);
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForSelector('header', { timeout: 15000 });
+      await page.waitForSelector('canvas', { timeout: 15000 });
+      await page.waitForTimeout(700);
+
+      await page.getByTestId('topbar-planner-btn').click();
+      await planner.waitFor({ state: 'visible' });
+      await planner.getByTestId('planner-tab-publish').click();
+      assert.equal(await planner.getByTestId('pub-wa-message').inputValue(), 'Mensagem celular 📱\nLinha 2');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 

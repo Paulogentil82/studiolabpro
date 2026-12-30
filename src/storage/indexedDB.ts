@@ -59,6 +59,7 @@ export interface WorkspacePayload extends VersionedStorageMeta {
   captionData?: ProjectCaptionData;
   editorialStatus?: EditorialStatus;
   scheduledDate?: string;
+  scheduledTime?: string;
   stories: StoryDoc[];
   currentStoryId: string;
   brand: BrandKit;

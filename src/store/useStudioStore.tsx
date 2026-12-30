@@ -107,6 +107,9 @@ const DEFAULT_CAPTION: ProjectCaptionData = {
   caption: '',
   hashtags: '',
   bio: '',
+  whatsappMessage: '',
+  referenceLink: '',
+  personalNotes: '',
 };
 
 const DEFAULT_BRAND: BrandKit = {
@@ -368,8 +371,8 @@ interface StudioContextValue {
   updateReelsCaptions: (patch: Partial<ReelsCaptionsConfig>, commit?: boolean) => void;
   updateProjectSchedule: (
     projectId: string,
-    patch: { editorialStatus?: EditorialStatus; scheduledDate?: string }
-  ) => Promise<void>;
+    patch: { editorialStatus?: EditorialStatus; scheduledDate?: string; scheduledTime?: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
   autoFixStoryAudit: (action: 'fix-contrast' | 'fix-safe-zone') => void;
 }
 
@@ -2753,34 +2756,45 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const updateProjectSchedule = useCallback(
     async (
       projectId: string,
-      patch: { editorialStatus?: EditorialStatus; scheduledDate?: string }
-    ) => {
+      patch: { editorialStatus?: EditorialStatus; scheduledDate?: string; scheduledTime?: string }
+    ): Promise<{ ok: boolean; error?: string }> => {
       const target = stateRef.current.projects.find((p) => p.id === projectId);
-      if (!target) return;
+      if (!target) {
+        return { ok: false, error: 'Projeto não encontrado para atualizar planejamento.' };
+      }
       const updated: ProjectRecord = {
         ...target,
         editorialStatus:
-          patch.editorialStatus !== undefined ? patch.editorialStatus : target.editorialStatus || 'producao',
+          patch.editorialStatus !== undefined ? patch.editorialStatus : target.editorialStatus || 'rascunho',
         scheduledDate:
           patch.scheduledDate !== undefined ? patch.scheduledDate : target.scheduledDate,
+        scheduledTime:
+          patch.scheduledTime !== undefined ? patch.scheduledTime : target.scheduledTime,
         updatedAt: Date.now(),
       };
       setSaveStatus('saving');
       const res = await saveProjectDB(updated);
       if (!res.ok) {
         reportStorageError(res.error);
-        return;
+        return { ok: false, error: res.error || 'Falha ao salvar planejamento no armazenamento local.' };
       }
-      setProjects((prev) => prev.map((p) => (p.id === projectId ? updated : p)));
+      const nextList = stateRef.current.projects.map((p) => (p.id === projectId ? updated : p));
+      stateRef.current.projects = nextList;
+      setProjects(nextList);
       setSaveStatus('saved');
       setSaveErrorMessage(null);
-      if (patch.scheduledDate === '') {
-        showToast(`Agendamento removido de "${updated.name}".`);
+      if (patch.scheduledDate === '' && patch.scheduledTime === '') {
+        showToast(`Data e horário removidos de "${updated.name}".`);
+      } else if (patch.scheduledDate === '') {
+        showToast(`Data removida de "${updated.name}".`);
       } else if (patch.scheduledDate) {
-        showToast(`"${updated.name}" agendado no calendário!`);
+        showToast(`Data salva em "${updated.name}" (planejamento manual).`);
+      } else if (patch.scheduledTime !== undefined) {
+        showToast(`Horário salvo em "${updated.name}" (planejamento manual).`);
       } else if (patch.editorialStatus) {
-        showToast(`Status de "${updated.name}" atualizado!`);
+        showToast(`Estado manual de "${updated.name}" atualizado!`);
       }
+      return { ok: true };
     },
     [showToast, reportStorageError]
   );

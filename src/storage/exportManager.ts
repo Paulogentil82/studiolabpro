@@ -1,7 +1,107 @@
 import JSZip from 'jszip';
-import { StoryDoc } from '../types/studio';
+import { EditorialStatus, ProjectCaptionData, StoryDoc } from '../types/studio';
 
 export type OrganizedExportSelectionMode = 'current' | 'selected' | 'all';
+
+const STATUS_LABEL_MAP: Record<EditorialStatus, string> = {
+  rascunho: 'Rascunho',
+  ideia: 'Ideia',
+  producao: 'Em produção',
+  revisao: 'Em revisão',
+  pronto: 'Pronto',
+  agendado: 'Planejado',
+  publicado: 'Publicado',
+};
+
+export interface PublicationNotesInput {
+  projectName: string;
+  canvasFormatLabel: string;
+  stories: StoryDoc[];
+  captionData?: ProjectCaptionData;
+  editorialStatus?: EditorialStatus;
+  scheduledDate?: string;
+  scheduledTime?: string;
+  includePersonalNotes?: boolean;
+}
+
+export function buildPublicationNotesText(input: PublicationNotesInput): string | null {
+  const cap = input.captionData;
+  const igCaption = cap?.caption ?? '';
+  const whatsappMsg = cap?.whatsappMessage ?? '';
+  const hashtags = cap?.hashtags ?? '';
+  const refLink = cap?.referenceLink ?? '';
+  const personalNotes = cap?.personalNotes ?? '';
+
+  const hasIg = igCaption.trim().length > 0;
+  const hasWa = whatsappMsg.trim().length > 0;
+  const hasTags = hashtags.trim().length > 0;
+  const hasLink = refLink.trim().length > 0;
+  const hasNotes = Boolean(input.includePersonalNotes && personalNotes.trim().length > 0);
+  const hasDate = Boolean(input.scheduledDate && input.scheduledDate.trim().length > 0);
+  const hasTime = Boolean(input.scheduledTime && input.scheduledTime.trim().length > 0);
+  const hasStatus = Boolean(input.editorialStatus);
+
+  if (!hasIg && !hasWa && !hasTags && !hasLink && !hasNotes && !hasDate && !hasTime && !hasStatus) {
+    return null;
+  }
+
+  const lines: string[] = [];
+  lines.push(`PROJETO: ${input.projectName}`);
+  lines.push(`FORMATO: ${input.canvasFormatLabel}`);
+  if (input.stories.length > 0) {
+    lines.push('PÁGINAS EXPORTADAS (NA ORDEM):');
+    input.stories.forEach((st, idx) => {
+      const num = String(idx + 1).padStart(2, '0');
+      lines.push(`  ${num}. ${st.name}`);
+    });
+  }
+
+  if (hasStatus || hasDate || hasTime) {
+    lines.push('');
+    lines.push('--- PLANEJAMENTO MANUAL ---');
+    if (input.editorialStatus) {
+      lines.push(`Estado: ${STATUS_LABEL_MAP[input.editorialStatus] || input.editorialStatus}`);
+    }
+    if (hasDate) {
+      lines.push(`Data prevista: ${input.scheduledDate!.trim()}`);
+    }
+    if (hasTime) {
+      lines.push(`Horário previsto: ${input.scheduledTime!.trim()}`);
+    }
+  }
+
+  if (hasIg) {
+    lines.push('');
+    lines.push('--- LEGENDA DO INSTAGRAM ---');
+    lines.push(igCaption);
+  }
+
+  if (hasWa) {
+    lines.push('');
+    lines.push('--- MENSAGEM DA COMUNIDADE DO WHATSAPP ---');
+    lines.push(whatsappMsg);
+  }
+
+  if (hasTags) {
+    lines.push('');
+    lines.push('--- HASHTAGS ---');
+    lines.push(hashtags);
+  }
+
+  if (hasLink) {
+    lines.push('');
+    lines.push('--- LINK DA MATÉRIA / REFERÊNCIA ---');
+    lines.push(refLink.trim());
+  }
+
+  if (hasNotes) {
+    lines.push('');
+    lines.push('--- OBSERVAÇÕES PESSOAIS ---');
+    lines.push(personalNotes);
+  }
+
+  return `${lines.join('\n')}\n`;
+}
 
 export function sanitizeExportFilename(raw: string, fallback = 'arte-ph'): string {
   const normalized = (raw || '')
@@ -47,7 +147,7 @@ export function resolveSelectedStoriesForExport(
 }
 
 export async function buildOrganizedZipBlob(
-  entries: Array<{ fileName: string; blob: Blob }>
+  entries: Array<{ fileName: string; blob: Blob | string }>
 ): Promise<{ ok: boolean; blob?: Blob; error?: string }> {
   if (!entries.length) {
     return { ok: false, error: 'Nenhuma página selecionada para gerar o ZIP.' };

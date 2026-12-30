@@ -374,11 +374,12 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileLayers }) => {
         <button
           type="button"
           onClick={() => setFeedPlannerOpen(true)}
-          title="Prévia da grade Feed 3×3 do Instagram e Bloco de Legenda + Hashtags"
+          data-testid="topbar-planner-btn"
+          title="Organizar Publicação (Legendas, WhatsApp, Planejamento Manual) e Feed 3×3"
           className="px-2.5 sm:px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-semibold text-slate-100 flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
         >
           <Grid3x3 className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="hidden lg:inline">Feed 3×3</span>
+          <span className="hidden lg:inline">Publicar</span>
         </button>
 
         <button

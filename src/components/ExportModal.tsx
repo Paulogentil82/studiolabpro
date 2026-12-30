@@ -13,6 +13,7 @@ import { adaptStoryToFormat } from '../canvasEngine/magicResize';
 import {
   buildOrganizedExportFileName,
   buildOrganizedZipBlob,
+  buildPublicationNotesText,
   OrganizedExportSelectionMode,
   resolveSelectedStoriesForExport,
   sanitizeExportFilename,
@@ -70,6 +71,7 @@ export const ExportModal: React.FC = () => {
     canvasFormat,
     projects,
     activeProjectId,
+    captionData,
     renderStoryToOffscreenCanvas,
     triggerBlobDownload,
     showToast,
@@ -78,6 +80,8 @@ export const ExportModal: React.FC = () => {
   const [selectionMode, setSelectionMode] = useState<OrganizedExportSelectionMode>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [outputFormat, setOutputFormat] = useState<CanvasFormatId>(canvasFormat);
+  const [includePublicationNotes, setIncludePublicationNotes] = useState(false);
+  const [includePersonalNotes, setIncludePersonalNotes] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -90,18 +94,34 @@ export const ExportModal: React.FC = () => {
   );
   const projectName = activeProject?.name || 'studiolab-ph';
 
+  const hasNonPersonalPublicationText = useMemo(() => {
+    return Boolean(
+      captionData.caption.trim() ||
+        (captionData.whatsappMessage || '').trim() ||
+        captionData.hashtags.trim() ||
+        (captionData.referenceLink || '').trim() ||
+        activeProject?.scheduledDate ||
+        activeProject?.scheduledTime ||
+        activeProject?.editorialStatus
+    );
+  }, [captionData, activeProject]);
+
+  const hasPersonalNotes = Boolean((captionData.personalNotes || '').trim());
+
   useEffect(() => {
     if (exportModalOpen) {
       setSelectionMode(stories.length > 1 ? 'all' : 'current');
       setSelectedIds(stories.map((s) => s.id));
       setOutputFormat(canvasFormat);
+      setIncludePublicationNotes(hasNonPersonalPublicationText);
+      setIncludePersonalNotes(false);
       setIsExporting(false);
       setErrorMsg(null);
       setStatusMsg(null);
       setShareFallbackVisible(false);
       exportingRef.current = false;
     }
-  }, [exportModalOpen, stories, canvasFormat]);
+  }, [exportModalOpen, stories, canvasFormat, hasNonPersonalPublicationText]);
 
   const selectedStories = useMemo(
     () => resolveSelectedStoriesForExport(stories, selectionMode, currentStoryId, selectedIds),
@@ -180,7 +200,7 @@ export const ExportModal: React.FC = () => {
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const entries: Array<{ fileName: string; blob: Blob }> = [];
+      const entries: Array<{ fileName: string; blob: Blob | string }> = [];
       for (let i = 0; i < selectedStories.length; i++) {
         const st = selectedStories[i];
         const blob = await renderStoryBlob(st);
@@ -198,6 +218,27 @@ export const ExportModal: React.FC = () => {
         });
       }
 
+      let includedNotesFile = false;
+      if (includePublicationNotes) {
+        const notesTxt = buildPublicationNotesText({
+          projectName,
+          canvasFormatLabel: `${outputSpec.label} (${outputSpec.width}×${outputSpec.height})`,
+          stories: selectedStories,
+          captionData,
+          editorialStatus: activeProject?.editorialStatus,
+          scheduledDate: activeProject?.scheduledDate,
+          scheduledTime: activeProject?.scheduledTime,
+          includePersonalNotes,
+        });
+        if (notesTxt) {
+          entries.unshift({
+            fileName: '00_legendas-e-publicacao.txt',
+            blob: notesTxt,
+          });
+          includedNotesFile = true;
+        }
+      }
+
       const zipRes = await buildOrganizedZipBlob(entries);
       if (!zipRes.ok || !zipRes.blob) {
         setErrorMsg(zipRes.error || 'Falha ao gerar o pacote ZIP.');
@@ -208,7 +249,7 @@ export const ExportModal: React.FC = () => {
       const zipName = `${zipSlug}-${outputSpec.id}-${selectedStories.length}-paginas.zip`;
       triggerBlobDownload(zipRes.blob, zipName);
       setStatusMsg(
-        `ZIP gerado com ${selectedStories.length} página(s) em ${outputSpec.width}×${outputSpec.height}: ${zipName}`
+        `ZIP gerado com ${selectedStories.length} página(s)${includedNotesFile ? ' + arquivo de legendas (.txt)' : ''} em ${outputSpec.width}×${outputSpec.height}: ${zipName}`
       );
       showToast(`ZIP com ${selectedStories.length} páginas — Download solicitado`);
     } catch (err) {
@@ -497,6 +538,49 @@ export const ExportModal: React.FC = () => {
                   );
                 })}
               </div>
+            )}
+          </section>
+
+          {/* Optional Publication Text File in ZIP */}
+          <section
+            data-testid="export-publication-notes-box"
+            className="p-3 rounded-xl bg-[#090D18]/90 border border-white/10 space-y-2"
+          >
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includePublicationNotes}
+                disabled={isExporting}
+                onChange={(e) => setIncludePublicationNotes(e.target.checked)}
+                data-testid="export-include-notes-checkbox"
+                className="accent-[#845EF7] w-4 h-4 mt-0.5 shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-white">
+                  Incluir arquivo de texto com legendas e informações no ZIP (.txt)
+                </div>
+                <div className="text-[10.5px] text-slate-400">
+                  {hasNonPersonalPublicationText
+                    ? 'Inclui legenda do Instagram, WhatsApp, hashtags, link e planejamento preenchidos (omite campos vazios).'
+                    : 'Nenhum texto de publicação preenchido ainda. Campos vazios não são incluídos.'}
+                </div>
+              </div>
+            </label>
+
+            {includePublicationNotes && hasPersonalNotes && (
+              <label className="flex items-start gap-2.5 pl-6 pt-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includePersonalNotes}
+                  disabled={isExporting}
+                  onChange={(e) => setIncludePersonalNotes(e.target.checked)}
+                  data-testid="export-include-personal-notes-checkbox"
+                  className="accent-amber-400 w-4 h-4 mt-0.5 shrink-0"
+                />
+                <div className="text-[11px] text-amber-200">
+                  Incluir também minhas <strong>observações pessoais</strong> no arquivo .txt
+                </div>
+              </label>
             )}
           </section>
         </div>
