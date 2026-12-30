@@ -47,10 +47,17 @@ import {
 } from '../storage/indexedDB';
 import { persistNewQuickProject } from '../storage/quickCreateProject';
 import {
+  type CleanableFieldKey,
   persistReusedProject,
   type PersistReuseProjectResult,
+  type ReusePrepMode,
   type ReuseProjectOptions,
 } from '../storage/projectReuse';
+import {
+  buildPersonalTemplateRecord,
+  cloneTemplateStoriesForProject,
+  getTemplateFormat,
+} from '../storage/personalTemplates';
 import { shareImageFileSafely } from '../storage/exportManager';
 import {
   BackupSummary,
@@ -303,6 +310,8 @@ interface StudioContextValue {
   // Templates, Visual Library & Quick Create
   templateLibraryOpen: boolean;
   setTemplateLibraryOpen: (open: boolean) => void;
+  saveTemplateModalOpen: boolean;
+  setSaveTemplateModalOpen: (open: boolean) => void;
   quickCreateOpen: boolean;
   setQuickCreateOpen: (open: boolean) => void;
   exportModalOpen: boolean;
@@ -325,9 +334,27 @@ interface StudioContextValue {
     opts?: { mode?: 'replace' | 'add-pages'; includeBrandLogo?: boolean }
   ) => void;
   applyCarouselAutoBadges: (mode: 'both' | 'numbers' | 'arrows' | 'clear') => void;
-  saveCurrentAsTemplate: (name: string) => Promise<void>;
-  applyUserTemplate: (tpl: UserTemplate) => void;
-  deleteUserTemplate: (id: string) => Promise<void>;
+  saveCurrentAsTemplate: (
+    name: string,
+    options?: { scope?: 'current' | 'all'; category?: string; description?: string }
+  ) => Promise<{ ok: boolean; error?: string; template?: UserTemplate }>;
+  renameUserTemplate: (
+    id: string,
+    name: string,
+    updates?: { category?: string; description?: string }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  applyUserTemplate: (
+    tpl: UserTemplate,
+    options?: {
+      mode?: 'replace' | 'add-pages' | 'new-project';
+      targetFormat?: CanvasFormatId;
+      prepMode?: ReusePrepMode;
+      cleanFields?: CleanableFieldKey[];
+      selectedCleanLayerIds?: string[];
+      reuseProjectId?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string; orphanProjectId?: string; rollbackFailed?: boolean }>;
+  deleteUserTemplate: (id: string) => Promise<{ ok: boolean; error?: string }>;
 
   // Sticker library
   savePngToLibrary: (dataUrl: string, name: string, category: StickerCategory, width: number, height: number) => Promise<SavedSticker>;
@@ -449,6 +476,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
   const [templateLibraryOpen, setTemplateLibraryOpen] = useState(false);
+  const [saveTemplateModalOpen, setSaveTemplateModalOpen] = useState(false);
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
 
@@ -2298,9 +2326,19 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   const saveCurrentAsTemplate = useCallback(
-    async (name: string) => {
-      const cur = stateRef.current.stories.find((s) => s.id === stateRef.current.currentStoryId);
-      if (!cur) return;
+    async (
+      name: string,
+      options?: { scope?: 'current' | 'all'; category?: string; description?: string }
+    ): Promise<{ ok: boolean; error?: string; template?: UserTemplate }> => {
+      const allStories = stateRef.current.stories;
+      const cur = allStories.find((s) => s.id === stateRef.current.currentStoryId);
+      const scope = options?.scope === 'all' && allStories.length > 1 ? 'all' : 'current';
+      const targetStories = scope === 'all' ? allStories : cur ? [cur] : [];
+      if (!targetStories.length) {
+        return { ok: false, error: 'Nenhuma página disponível para salvar como modelo.' };
+      }
+
+      const coverStory = targetStories[0];
       const fmt = stateRef.current.canvasFormat;
       const spec = getCanvasFormatSpec(fmt);
       const off = document.createElement('canvas');
@@ -2308,7 +2346,11 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       off.height = spec.height;
       const oCtx = off.getContext('2d');
       if (oCtx) {
-        renderStoryCanvas(oCtx, cur, { isExport: true, brand: stateRef.current.brand, canvasFormat: fmt });
+        renderStoryCanvas(oCtx, coverStory, {
+          isExport: true,
+          brand: stateRef.current.brand,
+          canvasFormat: fmt,
+        });
       }
       const thumbW = 270;
       const thumbH = Math.round((spec.height / spec.width) * thumbW);
@@ -2318,62 +2360,235 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const tCtx = thumb.getContext('2d');
       if (tCtx) tCtx.drawImage(off, 0, 0, thumbW, thumbH);
       const thumbUrl = thumb.toDataURL('image/jpeg', 0.84);
+
+      const resolvedName = name.trim() || `Meu Modelo ${stateRef.current.userTemplates.length + 1}`;
       setSaveStatus('saving');
       try {
-        const thumbnailAssetId = await assetStore.registerAsset(thumbUrl, `Thumb ${name}`);
-
-        const tpl: UserTemplate = {
-          id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-          name: name.trim() || `Meu Template ${userTemplates.length + 1}`,
-          createdAt: Date.now(),
+        const thumbnailAssetId = await assetStore.registerAsset(thumbUrl, `Thumb ${resolvedName}`);
+        const tpl = buildPersonalTemplateRecord({
+          name: resolvedName,
+          category: options?.category,
+          description: options?.description,
+          canvasFormat: fmt,
+          stories: targetStories,
           thumbnailAssetId,
-          storySnapshot: clone(cur),
-        };
+          brandLogoAssetId: stateRef.current.brand.logoAssetId,
+        });
+
         const res = await saveTemplateDB(tpl);
         if (!res.ok) {
-          reportStorageError(res.error);
-          return;
+          const msg = res.error || 'Erro ao salvar modelo pessoal no armazenamento local.';
+          reportStorageError(msg);
+          return { ok: false, error: msg };
         }
         setUserTemplates((prev) => [tpl, ...prev]);
         setSaveStatus('saved');
         setSaveErrorMessage(null);
-        showToast(`"${tpl.name}" salvo em Meus Templates`);
+        showToast(
+          targetStories.length > 1
+            ? `"${tpl.name}" (${targetStories.length} páginas) salvo em Meus Modelos!`
+            : `"${tpl.name}" salvo em Meus Modelos!`
+        );
+        return { ok: true, template: tpl };
       } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erro ao salvar modelo pessoal.';
         reportStorageError(err);
+        return { ok: false, error: msg };
       }
     },
-    [userTemplates.length, showToast, reportStorageError]
+    [showToast, reportStorageError]
+  );
+
+  const renameUserTemplate = useCallback(
+    async (
+      id: string,
+      name: string,
+      updates?: { category?: string; description?: string }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const existing = stateRef.current.userTemplates.find((t) => t.id === id);
+      if (!existing) {
+        return { ok: false, error: 'Modelo pessoal não encontrado.' };
+      }
+      const trimmedName = name.trim();
+      if (!trimmedName) {
+        return { ok: false, error: 'Informe um nome válido para o modelo.' };
+      }
+
+      const nextTpl: UserTemplate = {
+        ...existing,
+        name: trimmedName,
+        ...(updates?.category !== undefined ? { category: updates.category } : {}),
+        ...(updates?.description !== undefined
+          ? { description: updates.description.trim() || undefined }
+          : {}),
+      };
+
+      setSaveStatus('saving');
+      try {
+        const res = await saveTemplateDB(nextTpl);
+        if (!res.ok) {
+          const msg = res.error || 'Erro ao renomear modelo pessoal.';
+          reportStorageError(msg);
+          return { ok: false, error: msg };
+        }
+        setUserTemplates((prev) => prev.map((t) => (t.id === id ? nextTpl : t)));
+        setSaveStatus('saved');
+        setSaveErrorMessage(null);
+        showToast(`Modelo renomeado para "${trimmedName}"`);
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erro ao renomear modelo.';
+        reportStorageError(err);
+        return { ok: false, error: msg };
+      }
+    },
+    [showToast, reportStorageError]
   );
 
   const applyUserTemplate = useCallback(
-    (tpl: UserTemplate) => {
-      const curId = stateRef.current.currentStoryId;
-      const cur = stateRef.current.stories.find((s) => s.id === curId);
-      const applied: StoryDoc = {
-        ...clone(tpl.storySnapshot),
-        id: curId,
-        name: cur?.name || tpl.name,
-      };
-      setStories((prev) => {
-        const next = prev.map((s) => (s.id === curId ? applied : s));
-        pushSnapshot(next, curId, null);
-        return next;
+    async (
+      tpl: UserTemplate,
+      options?: {
+        mode?: 'replace' | 'add-pages' | 'new-project';
+        targetFormat?: CanvasFormatId;
+        prepMode?: ReusePrepMode;
+        cleanFields?: CleanableFieldKey[];
+        selectedCleanLayerIds?: string[];
+        reuseProjectId?: string;
+      }
+    ): Promise<{ ok: boolean; error?: string; orphanProjectId?: string; rollbackFailed?: boolean }> => {
+      const mode = options?.mode || 'replace';
+      const tplFmt = getTemplateFormat(tpl);
+      const curFmt = stateRef.current.canvasFormat;
+
+      if (mode === 'new-project') {
+        const targetFmt = options?.targetFormat || tplFmt;
+        const clonedStories = cloneTemplateStoriesForProject(tpl, targetFmt, {
+          prepMode: options?.prepMode,
+          cleanFields: options?.cleanFields,
+          selectedCleanLayerIds: options?.selectedCleanLayerIds,
+        });
+        const spec = getCanvasFormatSpec(targetFmt);
+        setSaveStatus('saving');
+        try {
+          const res = await persistNewQuickProject(
+            {
+              stories: clonedStories,
+              format: targetFmt,
+              formatShortLabel: spec.shortLabel,
+              brand: stateRef.current.brand,
+              defaultCaption: DEFAULT_CAPTION,
+              reuseProjectId: options?.reuseProjectId,
+            },
+            {
+              flushPrevious: flushActiveProjectSnapshot,
+              saveProject: saveProjectDB,
+              saveWorkspace: saveWorkspaceDB,
+              deleteProject: deleteProjectDB,
+            }
+          );
+
+          if (!res.ok || !res.newProject || !res.updatedProjects) {
+            const msg = res.error || 'Falha ao salvar o novo projeto no armazenamento local.';
+            setSaveStatus('error');
+            setSaveErrorMessage(msg);
+            showToast(`Não foi possível criar projeto: ${msg}`);
+            return {
+              ok: false,
+              error: msg,
+              orphanProjectId: res.orphanProjectId,
+              rollbackFailed: res.rollbackFailed,
+            };
+          }
+
+          stateRef.current.projects = res.updatedProjects;
+          setProjects(res.updatedProjects);
+          activateProjectRecord(res.newProject);
+          pushSnapshot(res.newProject.stories, res.newProject.currentStoryId, null);
+          setSaveStatus('saved');
+          setSaveErrorMessage(null);
+          showToast(`Novo projeto criado a partir de "${tpl.name}" (${spec.label})!`);
+          return { ok: true };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Erro ao criar novo projeto.';
+          setSaveStatus('error');
+          setSaveErrorMessage(msg);
+          return { ok: false, error: msg };
+        }
+      }
+
+      if (mode === 'add-pages') {
+        const clonedStories = cloneTemplateStoriesForProject(tpl, curFmt, {
+          prepMode: options?.prepMode,
+          cleanFields: options?.cleanFields,
+          selectedCleanLayerIds: options?.selectedCleanLayerIds,
+        });
+        const firstNewId = clonedStories[0].id;
+        setStories((prev) => {
+          const next = [...prev, ...clonedStories];
+          pushSnapshot(next, firstNewId, null);
+          return next;
+        });
+        setCurrentStoryId(firstNewId);
+        setSelectionIds([]);
+        setActiveGridCellIdx(null);
+        const spec = getCanvasFormatSpec(curFmt);
+        showToast(
+          `${clonedStories.length} ${clonedStories.length === 1 ? 'página adicionada' : 'páginas adicionadas'} de "${tpl.name}" (${spec.shortLabel})!`
+        );
+        return { ok: true };
+      }
+
+      // mode === 'replace'
+      const clonedStories = cloneTemplateStoriesForProject(tpl, curFmt, {
+        prepMode: options?.prepMode,
+        cleanFields: options?.cleanFields,
+        selectedCleanLayerIds: options?.selectedCleanLayerIds,
       });
+
+      if (clonedStories.length === 1) {
+        const curId = stateRef.current.currentStoryId;
+        const cur = stateRef.current.stories.find((s) => s.id === curId);
+        const applied: StoryDoc = {
+          ...clonedStories[0],
+          id: curId,
+          name: cur?.name || tpl.name,
+        };
+        setStories((prev) => {
+          const next = prev.map((s) => (s.id === curId ? applied : s));
+          pushSnapshot(next, curId, null);
+          return next;
+        });
+      } else {
+        setStories(clonedStories);
+        setCurrentStoryId(clonedStories[0].id);
+        pushSnapshot(clonedStories, clonedStories[0].id, null);
+      }
       setSelectionIds([]);
-      showToast(`Template "${tpl.name}" aplicado`);
+      setActiveGridCellIdx(null);
+      showToast(`Modelo "${tpl.name}" aplicado!`);
+      return { ok: true };
     },
     [pushSnapshot, setSelectionIds, showToast]
   );
 
   const deleteUserTemplate = useCallback(
-    async (id: string) => {
-      const res = await deleteTemplateDB(id);
-      if (!res.ok) {
-        reportStorageError(res.error);
-        return;
+    async (id: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await deleteTemplateDB(id);
+        if (!res.ok) {
+          const msg = res.error || 'Erro ao excluir modelo pessoal.';
+          reportStorageError(msg);
+          return { ok: false, error: msg };
+        }
+        setUserTemplates((prev) => prev.filter((t) => t.id !== id));
+        showToast('Modelo pessoal excluído');
+        return { ok: true };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erro ao excluir modelo pessoal.';
+        reportStorageError(err);
+        return { ok: false, error: msg };
       }
-      setUserTemplates((prev) => prev.filter((t) => t.id !== id));
-      showToast('Template excluído');
     },
     [showToast, reportStorageError]
   );
@@ -4656,6 +4871,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     clearBrushLayers,
     templateLibraryOpen,
     setTemplateLibraryOpen,
+    saveTemplateModalOpen,
+    setSaveTemplateModalOpen,
     quickCreateOpen,
     setQuickCreateOpen,
     exportModalOpen,
@@ -4668,6 +4885,7 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     applySequencePack,
     applyCarouselAutoBadges,
     saveCurrentAsTemplate,
+    renameUserTemplate,
     applyUserTemplate,
     deleteUserTemplate,
     savePngToLibrary,

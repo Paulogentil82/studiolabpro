@@ -674,12 +674,27 @@ export interface SavedSticker {
   height: number;
 }
 
+export type PersonalTemplateCategory =
+  | 'PH Personal'
+  | 'Treinos'
+  | 'Rankings'
+  | 'Antes e Depois'
+  | 'Educativo'
+  | 'Agenda'
+  | 'Geral';
+
 export interface UserTemplate {
   id: string;
   name: string;
   createdAt: number;
   thumbnailAssetId: string;
   storySnapshot: StoryDoc;
+  category?: PersonalTemplateCategory | string;
+  description?: string;
+  canvasFormat?: CanvasFormatId;
+  storiesSnapshot?: StoryDoc[];
+  includesPhotos?: boolean;
+  includesBrandLogo?: boolean;
 }
 
 export interface AssetRecord {

@@ -11,6 +11,7 @@ import { QuickCreateModal } from './components/QuickCreateModal';
 import { QuickEditModal } from './components/QuickEditModal';
 import { RestoreConfirmModal } from './components/RestoreConfirmModal';
 import { ReuseProjectModal } from './components/ReuseProjectModal';
+import { SavePersonalTemplateModal } from './components/SavePersonalTemplateModal';
 import { StoryPreviewModal } from './components/StoryPreviewModal';
 import { TemplateLibraryModal } from './components/TemplateLibraryModal';
 import { LayersSidebar } from './components/Sidebar/LayersSidebar';
@@ -46,6 +47,7 @@ const StudioWorkspace: React.FC = () => {
 
       <QuickEditModal />
       <TemplateLibraryModal />
+      <SavePersonalTemplateModal />
       <QuickCreateModal />
       <ExportModal />
       <StoryPreviewModal />

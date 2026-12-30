@@ -94,6 +94,7 @@ export const ModelosTab: React.FC = () => {
     currentStory,
     applyBuiltInTemplate,
     setTemplateLibraryOpen,
+    setSaveTemplateModalOpen,
     setQuickCreateOpen,
     applySequencePack,
     applyCarouselAutoBadges,
@@ -154,9 +155,16 @@ export const ModelosTab: React.FC = () => {
         <div className="flex items-center justify-between gap-2">
           <span className="font-bold text-white flex items-center gap-1.5">
             <BookmarkPlus className="w-3.5 h-3.5 text-emerald-400" />
-            Meus Templates ({userTemplates.length})
+            Meus Modelos ({userTemplates.length})
           </span>
-          <span className="text-[10px] text-emerald-300 font-semibold">Reutilizáveis offline</span>
+          <button
+            type="button"
+            data-testid="inspector-open-save-template-btn"
+            onClick={() => setSaveTemplateModalOpen(true)}
+            className="text-[10px] px-2 py-0.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 font-bold transition"
+          >
+            Salvar com opções
+          </button>
         </div>
         <form onSubmit={handleSave} className="flex gap-1.5">
           <input

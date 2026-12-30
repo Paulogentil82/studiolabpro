@@ -75,6 +75,14 @@ import {
   runSerializedScheduleUpdate,
   SaveStatusTracker,
 } from '../projectSchedule';
+import {
+  buildPersonalTemplateRecord,
+  cloneTemplateStoriesForProject,
+  getTemplateFormat,
+  getTemplatePageCount,
+  inspectPersonalTemplateFields,
+  inspectTemplateMediaInfo,
+} from '../personalTemplates';
 import JSZip from 'jszip';
 import { adaptStoryToFormat } from '../../canvasEngine/magicResize';
 import {
@@ -5693,6 +5701,267 @@ describe('P6.4 — proteção de páginas personalizadas', () => {
     ]);
     const extractedTxt = await loaded.file('00_legendas-e-publicacao.txt')!.async('string');
     assert.equal(extractedTxt, withoutNotes);
+  });
+
+  it('P17.1 — Modelos Pessoais Reutilizáveis: sequência multi-página com foto/logo, limpeza opcional, adaptação de formato, independência e backup/restauração compatível com legado', async () => {
+    const brand: BrandKit = {
+      handle: '@phpersonalmg',
+      logoAssetId: 'ast_brand_logo_p17',
+      colors: ['#845EF7', '#10B981', '#F59E0B', '#FFFFFF', '#0F172A'],
+      primaryFont: 'Oswald',
+      secondaryFont: 'Plus Jakarta Sans',
+    };
+
+    const s1 = createDefaultStory('Capa Modelo');
+    s1.layers.push(
+      {
+        id: 'lay_photo_1',
+        type: 'image',
+        name: 'Foto Treino',
+        assetId: 'ast_photo_p17_1',
+        x: 540,
+        y: 960,
+        w: 800,
+        h: 900,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        shape: 'none',
+        radius: 24,
+      },
+      {
+        id: 'lay_logo_1',
+        type: 'image',
+        name: 'Logo PH',
+        assetId: 'ast_brand_logo_p17',
+        x: 540,
+        y: 1750,
+        w: 220,
+        h: 110,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        shape: 'none',
+        radius: 0,
+      },
+      {
+        id: 'lay_period_1',
+        type: 'sticker',
+        name: 'Período do Ranking',
+        text: 'Semana 10/12 a 16/12',
+        x: 540,
+        y: 260,
+        w: 700,
+        h: 90,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        fontFamily: 'Oswald',
+        fontSize: 44,
+        fontWeight: 700,
+        align: 'center',
+        letterSpacing: 0,
+        lineHeight: 1.2,
+        color: '#FFFFFF',
+        color2: '#000000',
+        effect: 'clean',
+        curveRadius: 0,
+        maxWidth: 700,
+        outlineColor: '#000000',
+        outlineWidth: 0,
+      },
+      {
+        id: 'lay_title_fixed',
+        type: 'sticker',
+        name: 'Título Fixo',
+        text: 'DESTAQUES PH PERSONAL',
+        x: 540,
+        y: 160,
+        w: 800,
+        h: 100,
+        scale: 100,
+        rotation: 0,
+        opacity: 100,
+        blend: 'source-over',
+        shadowPreset: 'none',
+        shadowBlur: 0,
+        visible: true,
+        locked: false,
+        fontFamily: 'Oswald',
+        fontSize: 54,
+        fontWeight: 800,
+        align: 'center',
+        letterSpacing: 0,
+        lineHeight: 1.2,
+        color: '#FFFFFF',
+        color2: '#000000',
+        effect: 'clean',
+        curveRadius: 0,
+        maxWidth: 800,
+        outlineColor: '#000000',
+        outlineWidth: 0,
+      }
+    );
+
+    const s2 = createDefaultStory('Slide 2 Ranking');
+    s2.layers.push({
+      id: 'lay_rank_name_1',
+      type: 'sticker',
+      name: 'Nomes 1',
+      text: 'Aluno Exemplo',
+      x: 540,
+      y: 600,
+      w: 700,
+      h: 90,
+      scale: 100,
+      rotation: 0,
+      opacity: 100,
+      blend: 'source-over',
+      shadowPreset: 'none',
+      shadowBlur: 0,
+      visible: true,
+      locked: false,
+      fontFamily: 'Oswald',
+      fontSize: 42,
+      fontWeight: 700,
+      align: 'center',
+      letterSpacing: 0,
+      lineHeight: 1.2,
+      color: '#FFFFFF',
+      color2: '#000000',
+      effect: 'clean',
+      curveRadius: 0,
+      maxWidth: 700,
+      outlineColor: '#000000',
+      outlineWidth: 0,
+    });
+
+    const mediaInfo = inspectTemplateMediaInfo([s1, s2], brand.logoAssetId);
+    assert.equal(mediaInfo.pageCount, 2);
+    assert.equal(mediaInfo.photoCount, 1);
+    assert.equal(mediaInfo.includesPhotos, true);
+    assert.equal(mediaInfo.includesBrandLogo, true);
+    assert.equal(mediaInfo.textCount, 3);
+
+    const tpl = buildPersonalTemplateRecord({
+      id: 'tpl_p17_multi',
+      name: 'Sequência Semanal PH',
+      category: 'Rankings',
+      description: 'Modelo reutilizável de 2 páginas',
+      canvasFormat: 'story-9-16',
+      stories: [s1, s2],
+      thumbnailAssetId: 'ast_thumb_p17',
+      brandLogoAssetId: brand.logoAssetId,
+      now: 1735580000000,
+    });
+
+    assert.equal(getTemplatePageCount(tpl), 2);
+    assert.equal(getTemplateFormat(tpl), 'story-9-16');
+    assert.equal(tpl.includesPhotos, true);
+    assert.equal(tpl.includesBrandLogo, true);
+
+    const inspection = inspectPersonalTemplateFields(tpl);
+    assert.equal(inspection.matchedItems.length, 2, 'Deve detectar Período do Ranking e Nomes 1');
+
+    // Clonar adaptando para Feed 4:5 e limpando apenas lay_period_1 (desmarcando lay_rank_name_1)
+    const clonedStories = cloneTemplateStoriesForProject(tpl, 'feed-4-5', {
+      prepMode: 'clean-selected',
+      cleanFields: ['period', 'ranking_entries'],
+      selectedCleanLayerIds: ['lay_period_1'],
+    });
+    assert.equal(clonedStories.length, 2);
+    assert.notEqual(clonedStories[0].id, s1.id);
+    assert.notEqual(clonedStories[1].id, s2.id);
+
+    const clonedPeriod = clonedStories[0].layers.find((l) => l.name === 'Período do Ranking');
+    const clonedFixed = clonedStories[0].layers.find((l) => l.name === 'Título Fixo');
+    const clonedRankName = clonedStories[1].layers.find((l) => l.name === 'Nomes 1');
+    assert.equal(clonedPeriod?.type === 'sticker' ? clonedPeriod.text : '', 'Informe o período');
+    assert.equal(clonedFixed?.type === 'sticker' ? clonedFixed.text : '', 'DESTAQUES PH PERSONAL');
+    assert.equal(clonedRankName?.type === 'sticker' ? clonedRankName.text : '', 'Aluno Exemplo');
+
+    // Modelo original permanece intocado
+    assert.equal(
+      (tpl.storySnapshot.layers.find((l) => l.name === 'Período do Ranking') as { text?: string })?.text,
+      'Semana 10/12 a 16/12'
+    );
+
+    // Backup completo inclui todos os assets da sequência (thumbnail + foto + logo) e restaura remapeando colisões
+    const baseProj: ProjectRecord = {
+      id: 'proj_p17_base',
+      name: 'Projeto Base',
+      canvasFormat: 'story-9-16',
+      brand,
+      stories: [createDefaultStory('Página Base')],
+      currentStoryId: 'base',
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+    const assetsMap: Record<string, string> = {
+      ast_thumb_p17: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      ast_photo_p17_1: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      ast_brand_logo_p17: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==',
+    };
+    const neededIds = collectAssetIdsFromProjects([baseProj], [], [tpl], brand);
+    assert.ok(neededIds.includes('ast_thumb_p17'));
+    assert.ok(neededIds.includes('ast_photo_p17_1'));
+    assert.ok(neededIds.includes('ast_brand_logo_p17'));
+
+    const backupPayload = buildFullBackupExportPayload([baseProj], [], [tpl], brand, assetsMap);
+    const jsonStr = JSON.stringify(backupPayload);
+    const validated = validateBackupJson(jsonStr);
+    assert.deepEqual(validated.errors, []);
+    assert.equal(validated.valid, true);
+    assert.equal(validated.normalized?.userTemplates.length, 1);
+    assert.equal(validated.normalized?.userTemplates[0].storiesSnapshot?.length, 2);
+
+    const plan = planMergedRestore(validated.normalized!, {
+      projects: [],
+      stickers: [],
+      templates: [tpl],
+      knownAssets: new Map([
+        ['ast_photo_p17_1', 'data:image/png;base64,DIFFERENT_EXISTING_BYTES'],
+      ]),
+    });
+    assert.equal(plan.collisions.templates, 1);
+    assert.equal(plan.batch.templates[0].storiesSnapshot?.length, 2);
+    const remappedPhotoLayer = plan.batch.templates[0].storiesSnapshot![0].layers.find(
+      (l) => l.name === 'Foto Treino'
+    );
+    assert.ok(
+      remappedPhotoLayer?.type === 'image' && remappedPhotoLayer.assetId !== 'ast_photo_p17_1',
+      'Referência de foto em storiesSnapshot deve ser remapeada em colisão de asset'
+    );
+
+    // Compatibilidade com modelo legado (sem storiesSnapshot, category, description, canvasFormat)
+    const legacyTpl: UserTemplate = {
+      id: 'tpl_legacy_only',
+      name: 'Legado Simples',
+      createdAt: 500,
+      thumbnailAssetId: 'ast_thumb_p17',
+      storySnapshot: createDefaultStory('Legado'),
+    };
+    assert.equal(getTemplatePageCount(legacyTpl), 1);
+    assert.equal(getTemplateFormat(legacyTpl), 'story-9-16');
+    const legacyBackup = buildFullBackupExportPayload([baseProj], [], [legacyTpl], brand, {
+      ast_thumb_p17: assetsMap.ast_thumb_p17,
+    });
+    assert.equal(validateBackupJson(JSON.stringify(legacyBackup)).valid, true);
   });
 });
 

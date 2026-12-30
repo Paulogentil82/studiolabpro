@@ -191,6 +191,9 @@ export function collectAssetIdsFromStories(
     if (!t) return;
     if (isNonEmptyString(t.thumbnailAssetId)) ids.add(t.thumbnailAssetId);
     if (t.storySnapshot) scanStory(t.storySnapshot);
+    if (Array.isArray(t.storiesSnapshot)) {
+      t.storiesSnapshot.forEach((st) => scanStory(st));
+    }
   });
   if (brand && isNonEmptyString(brand.logoAssetId)) ids.add(brand.logoAssetId);
   if (audio && isNonEmptyString(audio.assetId)) ids.add(audio.assetId);
@@ -493,13 +496,26 @@ export function validateBackupJson(
     } else {
       for (let i = 0; i < parsed.userTemplates.length; i++) {
         const tp = parsed.userTemplates[i];
-        if (
-          !isPlainObject(tp) ||
-          !isNonEmptyString(tp.id) ||
-          !isNonEmptyString(tp.name) ||
-          !isNonEmptyString(tp.thumbnailAssetId) ||
-          !validateStory(tp.storySnapshot, `userTemplates[${i}].storySnapshot`, errors)
-        ) {
+        const snapshotValid =
+          isPlainObject(tp) &&
+          isNonEmptyString(tp.id) &&
+          isNonEmptyString(tp.name) &&
+          isNonEmptyString(tp.thumbnailAssetId) &&
+          validateStory(tp.storySnapshot, `userTemplates[${i}].storySnapshot`, errors);
+        let multiValid = true;
+        if (snapshotValid && tp.storiesSnapshot !== undefined) {
+          if (!Array.isArray(tp.storiesSnapshot) || tp.storiesSnapshot.length === 0) {
+            errors.push(`userTemplates[${i}].storiesSnapshot deve ser uma lista não vazia.`);
+            multiValid = false;
+          } else {
+            for (let sIdx = 0; sIdx < tp.storiesSnapshot.length; sIdx++) {
+              if (!validateStory(tp.storiesSnapshot[sIdx], `userTemplates[${i}].storiesSnapshot[${sIdx}]`, errors)) {
+                multiValid = false;
+              }
+            }
+          }
+        }
+        if (!snapshotValid || !multiValid) {
           errors.push(`userTemplates[${i}]: template de usuário inválido.`);
         } else {
           validTemplates.push(deepClone(tp as unknown as UserTemplate));
@@ -710,6 +726,9 @@ export function planMergedRestore(
     const cloned = deepClone(rawTpl);
     const mappedThumbId = assetIdMap.get(cloned.thumbnailAssetId) || cloned.thumbnailAssetId;
     const mappedStory = rewriteAssetIdsInStory(cloned.storySnapshot, assetIdMap);
+    const mappedStoriesSnapshot = Array.isArray(cloned.storiesSnapshot)
+      ? cloned.storiesSnapshot.map((st) => rewriteAssetIdsInStory(st, assetIdMap))
+      : undefined;
     let finalId = cloned.id;
     if (usedTemplateIds.has(finalId)) {
       finalId = nextUniqueId('tpl_rest', usedTemplateIds);
@@ -722,6 +741,7 @@ export function planMergedRestore(
       id: finalId,
       thumbnailAssetId: mappedThumbId,
       storySnapshot: mappedStory,
+      ...(mappedStoriesSnapshot ? { storiesSnapshot: mappedStoriesSnapshot } : {}),
     });
   }
 

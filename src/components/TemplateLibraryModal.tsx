@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookmarkPlus,
   Check,
   Clock,
   Eye,
@@ -14,6 +15,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { PersonalTemplatesSection } from './PersonalTemplatesSection';
 import { renderStoryCanvas } from '../canvasEngine/renderer';
 import { adaptStoryToFormat } from '../canvasEngine/magicResize';
 import {
@@ -238,7 +240,7 @@ const TemplatePreviewCanvas: React.FC<{
 
 TemplatePreviewCanvas.displayName = 'TemplatePreviewCanvas';
 
-type LibraryCollectionFilter = 'Todos' | 'Sequências' | 'Favoritos' | 'Recentes' | TemplateCategory;
+type LibraryCollectionFilter = 'Todos' | 'Meus Modelos' | 'Sequências' | 'Favoritos' | 'Recentes' | TemplateCategory;
 type FormatFilter = 'all' | 'story-9-16' | 'feed-4-5' | 'post-1-1';
 
 type PendingAction =
@@ -257,6 +259,7 @@ export const TemplateLibraryModal: React.FC = () => {
   const {
     templateLibraryOpen,
     setTemplateLibraryOpen,
+    setSaveTemplateModalOpen,
     setQuickCreateOpen,
     setActiveTab,
     stories,
@@ -265,6 +268,7 @@ export const TemplateLibraryModal: React.FC = () => {
     demoPhotos,
     brand,
     assetRevision,
+    userTemplates,
     applyBuiltInTemplate,
     applySequencePack,
     createBlankStory,
@@ -477,6 +481,16 @@ export const TemplateLibraryModal: React.FC = () => {
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
+              data-testid="library-header-save-tpl-btn"
+              onClick={() => setSaveTemplateModalOpen(true)}
+              className="min-h-[40px] px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-xs font-bold text-emerald-100 flex items-center gap-1.5 transition whitespace-nowrap"
+              title="Salvar arte ou sequência atual como modelo pessoal reutilizável"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5 text-emerald-300" />
+              <span className="hidden sm:inline">Salvar modelo</span>
+            </button>
+            <button
+              type="button"
               onClick={handleOpenQuickCreate}
               className="min-h-[40px] px-3 rounded-xl accent-grad hover:opacity-95 text-xs font-bold text-white flex items-center gap-1.5 shadow transition whitespace-nowrap"
             >
@@ -504,7 +518,7 @@ export const TemplateLibraryModal: React.FC = () => {
 
         {/* Category filter bar + Search + Format filter + Brand Logo option */}
         <div className="px-3.5 sm:px-5 py-2.5 border-b border-white/10 bg-[#0B1020] space-y-2 shrink-0">
-          {/* Row 1: Collections (Todos, Favoritos, Recentes, Categories) */}
+          {/* Row 1: Collections (Todos, Meus Modelos, Sequências, Favoritos, Recentes, Categories) */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <button
               type="button"
@@ -516,6 +530,19 @@ export const TemplateLibraryModal: React.FC = () => {
               }`}
             >
               Todos ({BUILTIN_TEMPLATES.length})
+            </button>
+            <button
+              type="button"
+              data-testid="library-tab-meus-modelos"
+              onClick={() => setCategory('Meus Modelos')}
+              className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1 transition ${
+                category === 'Meus Modelos'
+                  ? 'bg-emerald-500 text-slate-950 shadow'
+                  : 'bg-[#090D18] text-emerald-200 hover:text-white hover:bg-slate-800 border border-emerald-400/35'
+              }`}
+            >
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              <span>Meus Modelos ({userTemplates.length})</span>
             </button>
             <button
               type="button"
@@ -757,7 +784,17 @@ export const TemplateLibraryModal: React.FC = () => {
 
         {/* Template / Sequence Grid */}
         <div className="flex-1 overflow-y-auto p-3.5 sm:p-5">
-          {category === 'Sequências' ? (
+          {category === 'Meus Modelos' ? (
+            <PersonalTemplatesSection
+              searchQuery={searchQuery}
+              formatFilter={formatFilter}
+              onResetFilters={() => {
+                setSearchQuery('');
+                setFormatFilter('all');
+              }}
+              onCloseLibrary={() => setTemplateLibraryOpen(false)}
+            />
+          ) : category === 'Sequências' ? (
             visibleSequences.length === 0 ? (
               <div className="py-12 flex flex-col items-center justify-center gap-3 text-center">
                 <p className="text-sm font-semibold text-slate-300">

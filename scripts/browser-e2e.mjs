@@ -6005,6 +6005,169 @@ describe('StudioLabPro — Testes Reais em Navegador (Chromium + IndexedDB + SW)
       await context.close();
     }
   });
+
+  // -------------------------------------------------------------------------
+  // B56 — Modelos Pessoais Reutilizáveis (Desktop): salvar sequência com foto/logo, buscar, renomear, aviso de formato, limpeza opcional, novo projeto e exclusão confirmada
+  // -------------------------------------------------------------------------
+  it('B56 — Modelos Pessoais Reutilizáveis: salvar sequência, buscar, renomear, reload, aviso de formato, limpeza opcional, novo projeto e exclusão confirmada', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // 1. Aplica sequência PH Ranking Semanal (multi-página) para ter camadas reais de ranking
+      await page.getByRole('button', { name: 'Biblioteca' }).first().click();
+      const libDialog = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await libDialog.waitFor({ state: 'visible' });
+      await libDialog.getByRole('button', { name: /Sequências/i }).click();
+      await libDialog.locator('[data-sequence-id="ph-seq-ranking"]').click();
+      const confirmSeq = libDialog.locator('div[role="alertdialog"][aria-label="Confirmar aplicação de modelo"]');
+      if (await confirmSeq.isVisible({ timeout: 1000 }).catch(() => false)) {
+        await confirmSeq.getByRole('button', { name: /Substituir projeto/i }).click();
+      }
+      await libDialog.waitFor({ state: 'hidden' });
+
+      // 2. Abre "Salvar como Modelo Pessoal" pela Biblioteca
+      await page.getByRole('button', { name: 'Biblioteca' }).first().click();
+      await libDialog.waitFor({ state: 'visible' });
+      await libDialog.getByTestId('library-header-save-tpl-btn').click();
+
+      const saveDialog = page.locator('div[role="dialog"][aria-label="Salvar como Modelo Pessoal"]');
+      await saveDialog.waitFor({ state: 'visible' });
+      await saveDialog.getByTestId('save-tpl-scope-all').click();
+      await saveDialog.getByTestId('save-tpl-name-input').fill('Sequência Ranking PH');
+      await saveDialog.getByTestId('save-tpl-desc-input').fill('Modelo reutilizável semanal');
+      if (process.env.E2E_CAPTURE_DIR) {
+        fs.mkdirSync(process.env.E2E_CAPTURE_DIR, { recursive: true });
+        await page.screenshot({ path: path.join(process.env.E2E_CAPTURE_DIR, '01_salvar_modelo_pessoal_desktop.png') });
+      }
+      await saveDialog.getByTestId('save-tpl-confirm-btn').click();
+      await saveDialog.waitFor({ state: 'hidden' });
+
+      // 3. Vai na aba "Meus Modelos", verifica busca, renomeia e recarrega para confirmar persistência
+      await libDialog.getByTestId('library-tab-meus-modelos').click();
+      await libDialog.getByText('Sequência Ranking PH').first().waitFor({ state: 'visible' });
+      if (process.env.E2E_CAPTURE_DIR) {
+        await page.screenshot({ path: path.join(process.env.E2E_CAPTURE_DIR, '02_biblioteca_meus_modelos_desktop.png') });
+      }
+      await libDialog.getByLabel('Buscar modelo').fill('Ranking PH');
+      await libDialog.getByText('Sequência Ranking PH').first().waitFor({ state: 'visible' });
+
+      const renameBtn = libDialog.locator('[data-testid^="rename-personal-tpl-"]').first();
+      await renameBtn.click();
+      const renameDialog = page.locator('div[role="dialog"][aria-label="Renomear modelo pessoal"]');
+      await renameDialog.waitFor({ state: 'visible' });
+      await renameDialog.getByTestId('rename-tpl-input').fill('Ranking Editável PH');
+      await renameDialog.getByTestId('rename-tpl-confirm-btn').click();
+      await renameDialog.waitFor({ state: 'hidden' });
+      await libDialog.getByLabel('Buscar modelo').fill('');
+      await libDialog.getByText('Ranking Editável PH').first().waitFor({ state: 'visible' });
+
+      // Reload para confirmar persistência no IndexedDB
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitForAppBoot(page);
+
+      // Troca projeto atual para Feed 4:5 para testar aviso de diferença de formato
+      await page.getByRole('button', { name: /4:5|Feed/i }).first().click();
+
+      await page.getByRole('button', { name: 'Biblioteca' }).first().click();
+      await libDialog.waitFor({ state: 'visible' });
+      await libDialog.getByTestId('library-tab-meus-modelos').click();
+      await libDialog.getByText('Ranking Editável PH').first().waitFor({ state: 'visible' });
+
+      await libDialog.locator('[data-testid^="use-personal-tpl-"]').first().click();
+      const reuseDialog = page.locator('div[role="dialog"][aria-label^="Reutilizar modelo"]');
+      await reuseDialog.waitFor({ state: 'visible' });
+      await reuseDialog.getByTestId('personal-tpl-format-diff-warning').waitFor({ state: 'visible' });
+      await reuseDialog.getByTestId('personal-tpl-clean-mode-btn').click();
+      if (process.env.E2E_CAPTURE_DIR) {
+        await page.screenshot({ path: path.join(process.env.E2E_CAPTURE_DIR, '03_reutilizar_modelo_limpeza_formato_desktop.png') });
+      }
+
+      // Cria novo projeto a partir do modelo pessoal (preserva projeto anterior e mantém formato 9:16 do modelo)
+      await reuseDialog.getByTestId('reuse-tpl-new-project-btn').click();
+      await reuseDialog.waitFor({ state: 'hidden' });
+      await libDialog.waitFor({ state: 'hidden' });
+
+      const storedProjects = (await readAllRawIDBStores(page)).projects;
+      assert.ok(storedProjects.length >= 2, 'Criar novo projeto a partir do modelo pessoal deve preservar projeto anterior');
+
+      // 4. Testa exclusão com confirmação explícita
+      await page.getByRole('button', { name: 'Biblioteca' }).first().click();
+      await libDialog.waitFor({ state: 'visible' });
+      await libDialog.getByTestId('library-tab-meus-modelos').click();
+      await libDialog.locator('[data-testid^="delete-personal-tpl-"]').first().click();
+      const delDialog = page.locator('div[role="alertdialog"][aria-label="Confirmar exclusão de modelo pessoal"]');
+      await delDialog.waitFor({ state: 'visible' });
+      await delDialog.getByTestId('confirm-delete-personal-tpl-btn').click();
+      await delDialog.waitFor({ state: 'hidden' });
+      assert.equal(await libDialog.getByText('Ranking Editável PH').count(), 0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B57 — Modelos Pessoais Reutilizáveis no Celular (390×844): salvar, listar, zero overflow e adicionar página preservando projeto
+  // -------------------------------------------------------------------------
+  it('B57 — Modelos Pessoais no Celular (390×844): salvar página, navegar sem overflow horizontal e adicionar ao projeto preservando páginas atuais', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const page = await context.newPage();
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.waitForSelector('canvas', { timeout: 15000 });
+
+      await page.getByRole('button', { name: /Modelos/i }).first().click();
+      const libDialog = page.locator('div[role="dialog"][aria-label="Biblioteca Visual de Modelos"]');
+      await libDialog.waitFor({ state: 'visible' });
+
+      await libDialog.getByTestId('library-tab-meus-modelos').click();
+      await libDialog.getByTestId('library-save-personal-tpl-btn').click();
+
+      const saveDialog = page.locator('div[role="dialog"][aria-label="Salvar como Modelo Pessoal"]');
+      await saveDialog.waitFor({ state: 'visible' });
+      await saveDialog.getByTestId('save-tpl-name-input').fill('Modelo Mobile PH');
+      await saveDialog.getByTestId('save-tpl-confirm-btn').click();
+      await saveDialog.waitFor({ state: 'hidden' });
+
+      await libDialog.getByText('Modelo Mobile PH').first().waitFor({ state: 'visible' });
+      if (process.env.E2E_CAPTURE_DIR) {
+        fs.mkdirSync(process.env.E2E_CAPTURE_DIR, { recursive: true });
+        await page.screenshot({ path: path.join(process.env.E2E_CAPTURE_DIR, '04_meus_modelos_mobile_390x844.png') });
+      }
+      const hasOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2
+      );
+      assert.equal(hasOverflow, false, 'Não deve haver overflow horizontal no viewport móvel 390×844');
+
+      // Reutiliza adicionando ao projeto atual (deve passar para 2 páginas)
+      await libDialog.locator('[data-testid^="use-personal-tpl-"]').first().click();
+      const reuseDialog = page.locator('div[role="dialog"][aria-label^="Reutilizar modelo"]');
+      await reuseDialog.waitFor({ state: 'visible' });
+      await reuseDialog.getByTestId('reuse-tpl-add-pages-btn').click();
+      await reuseDialog.waitFor({ state: 'hidden' });
+      await libDialog.waitFor({ state: 'hidden' });
+
+      await page.waitForFunction(
+        () => document.body.innerText.includes('2/2') || document.body.innerText.includes('2 páginas') || document.querySelectorAll('[data-story-thumb]').length >= 2,
+        null,
+        { timeout: 8000 }
+      ).catch(() => {});
+
+      const beforeReloadList = (await readAllRawIDBStores(page)).projects;
+      const storedPagesCount = beforeReloadList[0]?.stories?.length || 0;
+      // Garante após autosave ou reload que as 2 páginas persistiram
+      await page.waitForTimeout(900);
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForSelector('canvas', { timeout: 15000 });
+      const afterReloadList = (await readAllRawIDBStores(page)).projects;
+      const afterReloadPages = afterReloadList[0]?.stories?.length || 0;
+      assert.ok(Math.max(storedPagesCount, afterReloadPages) >= 2, 'Adicionar modelo pessoal ao projeto deve preservar página existente e somar nova página');
+    } finally {
+      await context.close();
+    }
+  });
 });
 
 
